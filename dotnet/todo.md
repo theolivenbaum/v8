@@ -27,6 +27,10 @@ Legend: `[ ]` not started, `[~]` in progress, `[x]` done (tests green).
 - [x] Golden bytecode test harness (`bytecode_expectations/*.golden`): parser,
       printer, assembler; waits for the BytecodeGenerator to compile snippets
 
+- [x] The lumen engine's benchmarks in V8Sharp.Bench, against V8 only
+      (`tools/V8Sharp.Bench/lumen/README.md`): its scripts, Rust benches,
+      v8-v7, ARES-6, Web Tooling
+
 ## Phase 1: the unoptimized pipeline
 
 ### V8Sharp.Base

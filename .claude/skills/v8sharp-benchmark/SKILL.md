@@ -52,6 +52,17 @@ hour and every other agent waits. Work in two loops:
 - Never queue more than one session at a time per agent, and cancel queued
   sessions you no longer need: a waiting session still takes its turn.
 
+## Beyond Octane: the lumen suites
+
+`lumen` / `lumen-warm` (45 scripts of common application kernels),
+`lumen-engine`, `v8-v7`, `ares6`, `web-tooling` (18 real tools: parsers,
+compilers, linters). Fetch the inputs once per container with
+`tools/V8Sharp.Bench/lumen/fetch-lumen-inputs.sh`; see
+`tools/V8Sharp.Bench/lumen/README.md`. `compare` checks the results the
+scripts compute against V8's and prints `WRONG RESULT` for differences: treat
+one, or an ERROR on V8Sharp only, as an engine bug before looking at the
+numbers. `web-tooling` runs about a minute per target on V8Sharp; pick targets.
+
 ## Compile time is not scored (warm suites)
 
 V8 ships its builtins precompiled and compiles JavaScript on background
