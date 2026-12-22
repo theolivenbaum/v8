@@ -481,8 +481,6 @@ public sealed partial class MaglevGraphBuilder
         // The direct entry's arity (MaglevCodeGenerator.DefineFastCallEntry).
         if (MaglevCodeGenerator.ReadsActualArguments(bytecode)) formal = MaglevFastCalls.kMaxArity;
         if (args.Length > formal) return null;
-        // The slow path takes the arguments from consecutive registers or as values.
-        if (!argsFirst.IsValid && args.Length > 3) return null;
         var info = new KnownCallInfo
         {
             Target = target,
@@ -490,7 +488,6 @@ public sealed partial class MaglevGraphBuilder
             FormalCount = formal,
             Argc = args.Length,
             Mode = mode,
-            ArgsFirst = args.Length == 0 ? Register.InvalidValue() : argsFirst,
         };
         var inputs = new List<ValueNode>(args.Length + 2) { GetTaggedValue(receiver) };
         foreach (ValueNode arg in args) inputs.Add(GetTaggedValue(arg));

@@ -765,7 +765,9 @@ public static class MaglevBuiltins
     // ---- Strings -------------------------------------------------------------------------------------------
 
     [MethodImpl(Inline)]
-    public static int StringLength(JSValue s) => Unsafe.As<JSString>(s._obj!).Length;
+    public static int StringLength(JSValue s) => 
+        // (A flat string's length without a virtual call; ropes and slices are rarer.)
+        s._obj is SeqString seq ? seq.Value.Length : Unsafe.As<JSString>(s._obj!).Length;
 
     [MethodImpl(Inline)]
     public static int StringCharCodeAt(JSValue s, int index)

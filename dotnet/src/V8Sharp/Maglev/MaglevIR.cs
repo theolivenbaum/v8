@@ -805,8 +805,6 @@ public sealed class KnownCallInfo
     public bool CheckReceiver;
     /// <summary>The last input is the receiver the callee sees (statically converted).</summary>
     public bool HasConvertedReceiver;
-    /// <summary>The arguments' consecutive registers (the slow path's register list), or invalid.</summary>
-    public Interpreter.Register ArgsFirst = Interpreter.Register.InvalidValue();
 }
 
 /// <summary>The kind of an elidable arguments object.</summary>

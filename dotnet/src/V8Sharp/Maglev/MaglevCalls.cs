@@ -254,6 +254,11 @@ public static class MaglevCalls
         return false;
     }
 
+    /// <summary>The receiver a sloppy <paramref name="function"/> sees (CallKnownJSFunction with CheckReceiver).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static JSValue SloppyReceiver(Isolate isolate, JSFunction function, JSValue receiver) =>
+        MaglevBuiltins.IsJSReceiver(receiver) ? receiver : InterpreterCalls.ConvertReceiver(isolate, function, receiver);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static bool IsBuiltin(JSValue callee) => AsJSFunction(callee) is { } f && f.Shared.BuiltinId != Builtins.Builtin.NoBuiltinId;
 

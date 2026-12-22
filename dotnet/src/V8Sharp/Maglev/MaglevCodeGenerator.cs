@@ -172,7 +172,6 @@ internal sealed partial class MaglevCodeGenerator
     static readonly FieldInfo s_markedForDeoptimization = typeof(MaglevCode).GetField(nameof(MaglevCode.MarkedForDeoptimization))!;
     static readonly FieldInfo s_deoptScratch = typeof(Isolate).GetField(nameof(Isolate.MaglevDeoptScratch))!;
     static readonly FieldInfo s_propertyCellValue = typeof(PropertyCell).GetField(nameof(PropertyCell.Value))!;
-    static readonly MethodInfo s_storeSlot = typeof(Baseline.BaselineBuiltins).GetMethod(nameof(Baseline.BaselineBuiltins.StoreSlot))!;
     static readonly MethodInfo s_doubleToInt64Bits = typeof(BitConverter).GetMethod(nameof(BitConverter.DoubleToInt64Bits), [typeof(double)])!;
 
     /// <summary>Time spent creating the code's type and delegate (V8SHARP_JIT_STATS).</summary>
@@ -1862,16 +1861,6 @@ internal sealed partial class MaglevCodeGenerator
     /// </remarks>
     void EmitStoreTagged(ValueNode value)
     {
-        if (_hasCatchBlocks)
-        {
-            // Deviation (RyuJIT, not V8): in a method with exception handlers
-            // the shared byref and value locals below make RyuJIT take seconds
-            // (mjsunit compiler/constructor-inlining: 15 s per compile of a
-            // 20 KB method); the inlined helper keeps them JIT temporaries.
-            Load(value, ValueRepresentation.kTagged);
-            _il.Emit(OpCodes.Call, s_storeSlot);
-            return;
-        }
         _storeAddress ??= _il.DeclareLocal(typeof(JSValue).MakeByRefType());
         _il.Emit(OpCodes.Stloc, _storeAddress);
         bool untaggedNumber = !value.IsConstant &&
@@ -2598,7 +2587,7 @@ internal sealed partial class MaglevCodeGenerator
                 Load(node.Inputs[1], ValueRepresentation.kFloat64);
                 Call(nameof(MaglevBuiltins.StoreDoubleFieldFloat64));
                 return;
-            case Opcode.StoreMapTransition when node.Int0 < JSObject.kPropertyArrayStorageBase && InObjectLayout.IsContiguous && !s_noInlineTransitions && !_hasCatchBlocks:
+            case Opcode.StoreMapTransition when node.Int0 < JSObject.kPropertyArrayStorageBase && InObjectLayout.IsContiguous && !s_noInlineTransitions:
             {
                 // An in-object field (a constructor's this.x = ...): the value
                 // into the slot the map already has, then the map (StoreMap +
@@ -2628,7 +2617,17 @@ internal sealed partial class MaglevCodeGenerator
                 }
                 else
                 {
-                    EmitStoreTagged(UntaggedNumberSource(node.Inputs[1]));
+                    // (The slot is new: nothing to compare the value with, as in EmitStoreTagged.)
+                    ValueNode value = UntaggedNumberSource(node.Inputs[1]);
+                    if (value.Representation == ValueRepresentation.kTagged && !(value.IsConstant && value.TryGetFloat64Constant(out _)))
+                    {
+                        Load(value, ValueRepresentation.kTagged);
+                        _il.Emit(OpCodes.Stobj, typeof(JSValue));
+                    }
+                    else
+                    {
+                        EmitStoreTagged(value);
+                    }
                 }
                 // (The next transition of the object writes the map: MarkOverwrittenMapStores.)
                 if (node.Int2 != 0) return;
@@ -3389,10 +3388,9 @@ internal sealed partial class MaglevCodeGenerator
 
     // ---- Direct calls (MaglevCalls, "Direct calls") -----------------------------------------------------
 
-    static readonly FieldInfo s_vectorMaglevCode = typeof(FeedbackVector).GetField(nameof(FeedbackVector.MaglevCode))!;
-    static readonly FieldInfo s_codeFastCall = typeof(MaglevCode).GetField(nameof(MaglevCode.FastCall))!;
+    static readonly FieldInfo s_vectorCallEntry = typeof(FeedbackVector).GetField(nameof(FeedbackVector.CallEntry))!;
+    static readonly MethodInfo s_sloppyReceiver = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.SloppyReceiver))!;
     static readonly FieldInfo s_rawFeedbackCell = typeof(JSFunction).GetField(nameof(JSFunction.RawFeedbackCell))!;
-    static readonly FieldInfo s_codeFastCallArity = typeof(MaglevCode).GetField(nameof(MaglevCode.FastCallArity))!;
     static readonly MethodInfo s_unsafeAs = typeof(Unsafe).GetMethods()
         .First(m => m.Name == nameof(Unsafe.As) && m.GetGenericArguments().Length == 1 && m.GetParameters()[0].ParameterType == typeof(object));
     static readonly FieldInfo s_stIsolate = typeof(InterpreterState).GetField(nameof(InterpreterState.Isolate))!;
@@ -3402,18 +3400,7 @@ internal sealed partial class MaglevCodeGenerator
     static readonly MethodInfo s_storeFrameSlot = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.StoreFrameSlot))!;
     static readonly MethodInfo s_leaveFastFrame = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.LeaveFastFrame))!;
     static readonly MethodInfo s_finishFastCall = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.FinishFastCall))!;
-    static readonly MethodInfo s_callKnownSlow = typeof(MaglevBuiltins).GetMethod(nameof(MaglevBuiltins.CallKnownJSFunction))!;
-    static readonly MethodInfo[] s_callValues =
-    [
-        typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValues0))!,
-        typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValues1))!,
-        typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValues2))!,
-        typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValues3))!,
-    ];
-    static readonly MethodInfo s_callValuesN = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValuesN))!;
 
-    LocalBuilder? _callResult;
-    LocalBuilder? _calleeCode;
     int _fastCallArity;
 
     // ---- Frameless direct entries ----------------------------------------------------------------------
@@ -3804,9 +3791,6 @@ internal sealed partial class MaglevCodeGenerator
                     case Opcode.CallBuiltin when node.Obj0 is CallBuiltinInfo info && UsesFrameSlots(info):
                         excluded.Add(unit);
                         break;
-                    case Opcode.CallKnownJSFunction when node.Obj0 is KnownCallInfo { ArgsFirst.IsValid: true } call && call.Argc >= s_callValues.Length:
-                        excluded.Add(unit);
-                        break;
                 }
             }
         }
@@ -4023,7 +4007,6 @@ internal sealed partial class MaglevCodeGenerator
         }
         return false;
     }
-    readonly Dictionary<Type, LocalBuilder> _fastCallLocals = new();
 
     /// <summary>
     /// The direct call entry of the code (MaglevCalls, "Direct calls"): the
@@ -4203,106 +4186,39 @@ internal sealed partial class MaglevCodeGenerator
     }
 
     /// <summary>
-    /// CallKnownJSFunction: when the callee's feedback vector has Maglev code
-    /// with a direct entry, the receiver and the arguments go to it as values;
-    /// otherwise the Call builtin's path (MaglevCalls.Call).
+    /// CallKnownJSFunction: a call of the callee's entry (its optimized code's
+    /// direct entry, or the generic call: FeedbackVector.CallEntry) with the
+    /// receiver and one value per formal parameter.
     /// </summary>
     void EmitCallKnownJSFunction(Node node)
     {
         var info = (KnownCallInfo)node.Obj0!;
-        var v = (ValueNode)node;
-        _callResult ??= _il.DeclareLocal(typeof(JSValue));
-        _calleeCode ??= _il.DeclareLocal(typeof(MaglevCode));
-        Type delegateType = MaglevFastCalls.DelegateTypes[info.FormalCount];
-        if (!_fastCallLocals.TryGetValue(delegateType, out LocalBuilder? entry))
-        {
-            entry = _il.DeclareLocal(delegateType);
-            _fastCallLocals[delegateType] = entry;
-        }
-        Label slow = _il.DefineLabel(), done = _il.DefineLabel();
+        info.Vector.EnsureCallEntry(info.FormalCount);
         StoreBytecodeOffset(node);
-        // code = vector.MaglevCode; entry = code?.FastCall as MaglevFastCallN
         LoadConstantObject(info.Vector, typeof(FeedbackVector));
-        _il.Emit(OpCodes.Ldfld, s_vectorMaglevCode);
-        _il.Emit(OpCodes.Stloc, _calleeCode);
-        _il.Emit(OpCodes.Ldloc, _calleeCode);
-        _il.Emit(OpCodes.Brfalse, slow);
-        // The entry has the formal parameter count's delegate type when its
-        // arity is that count (an int compare instead of a type test).
-        _il.Emit(OpCodes.Ldloc, _calleeCode);
-        _il.Emit(OpCodes.Ldfld, s_codeFastCallArity);
-        _il.Emit(OpCodes.Ldc_I4, info.FormalCount);
-        _il.Emit(OpCodes.Bne_Un, slow);
-        _il.Emit(OpCodes.Ldloc, _calleeCode);
-        _il.Emit(OpCodes.Ldfld, s_codeFastCall);
-        _il.Emit(OpCodes.Call, s_unsafeAs.MakeGenericMethod(delegateType));
-        _il.Emit(OpCodes.Stloc, entry);
-        if (info.CheckReceiver)
-        {
-            Load(node.Inputs[0], ValueRepresentation.kTagged);
-            Call(nameof(MaglevBuiltins.IsJSReceiver));
-            _il.Emit(OpCodes.Brfalse, slow);
-        }
-        _il.Emit(OpCodes.Ldloc, entry);
+        // (A MaglevFastCall delegate of the callee's arity.)
+        _il.Emit(OpCodes.Ldfld, s_vectorCallEntry);
         _il.Emit(OpCodes.Ldarg_1);
         LoadCallTarget(node, info, typeof(JSFunction));
         _il.Emit(OpCodes.Ldc_I4, info.Argc);
-        Load(info.HasConvertedReceiver ? node.Inputs[info.ConvertedReceiverInput] : node.Inputs[0], ValueRepresentation.kTagged);
+        if (info.CheckReceiver)
+        {
+            _il.Emit(OpCodes.Ldarg_1);
+            LoadCallTarget(node, info, typeof(JSFunction));
+            Load(node.Inputs[0], ValueRepresentation.kTagged);
+            _il.Emit(OpCodes.Call, s_sloppyReceiver);
+        }
+        else
+        {
+            Load(info.HasConvertedReceiver ? node.Inputs[info.ConvertedReceiverInput] : node.Inputs[0], ValueRepresentation.kTagged);
+        }
         for (int i = 0; i < info.FormalCount; i++)
         {
             if (i < info.Argc) Load(node.Inputs[1 + i], ValueRepresentation.kTagged);
             else LoadUndefined();
         }
-        _il.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!);
-        _il.Emit(OpCodes.Stloc, _callResult);
-        _il.Emit(OpCodes.Br, done);
-        // The slow path: the arguments in the caller's registers (or as values).
-        _il.MarkLabel(slow);
-        if (info.ArgsFirst.IsValid && info.Argc >= s_callValues.Length && !(_frameless && info.Argc <= MaglevFastCalls.kMaxArity))
-        {
-            for (int i = 0; i < info.Argc; i++)
-            {
-                LoadFrameSlotAddress(node.Unit, info.ArgsFirst.Index + i);
-                EmitStoreTagged(node.Inputs[1 + i]);
-            }
-            _il.Emit(OpCodes.Ldarg_1);
-            LoadCallTarget(node, info, typeof(JSValue));
-            Load(node.Inputs[0], ValueRepresentation.kTagged);
-            LoadFp(node.Unit);
-            _il.Emit(OpCodes.Ldc_I4, info.ArgsFirst.Index);
-            _il.Emit(OpCodes.Add);
-            _il.Emit(OpCodes.Ldc_I4, info.Argc);
-            _il.Emit(OpCodes.Ldc_I4, (int)info.Mode);
-            _il.Emit(OpCodes.Call, s_callKnownSlow);
-        }
-        else if (info.Argc < s_callValues.Length)
-        {
-            _il.Emit(OpCodes.Ldarg_1);
-            LoadCallTarget(node, info, typeof(JSValue));
-            Load(node.Inputs[0], ValueRepresentation.kTagged);
-            for (int i = 0; i < info.Argc; i++) Load(node.Inputs[1 + i], ValueRepresentation.kTagged);
-            _il.Emit(OpCodes.Ldc_I4, (int)info.Mode);
-            _il.Emit(OpCodes.Call, s_callValues[info.Argc]);
-        }
-        else
-        {
-            // A lazy or frameless entry has no register window: up to six
-            // arguments as values (MaglevCalls.CallValuesN).
-            _il.Emit(OpCodes.Ldarg_1);
-            LoadCallTarget(node, info, typeof(JSValue));
-            Load(node.Inputs[0], ValueRepresentation.kTagged);
-            _il.Emit(OpCodes.Ldc_I4, info.Argc);
-            for (int i = 0; i < MaglevFastCalls.kMaxArity; i++)
-            {
-                if (i < info.Argc) Load(node.Inputs[1 + i], ValueRepresentation.kTagged);
-                else LoadUndefined();
-            }
-            _il.Emit(OpCodes.Ldc_I4, (int)info.Mode);
-            _il.Emit(OpCodes.Call, s_callValuesN);
-        }
-        _il.Emit(OpCodes.Stloc, _callResult);
-        _il.MarkLabel(done);
-        _il.Emit(OpCodes.Ldloc, _callResult);
+        _il.Emit(OpCodes.Callvirt, MaglevFastCalls.DelegateTypes[info.FormalCount].GetMethod("Invoke")!);
+        var v = (ValueNode)node;
         Store(v);
         if (node.LazyDeoptInfo is not null) EmitLazyDeoptCheck(node, v);
     }

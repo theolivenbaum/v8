@@ -581,7 +581,7 @@ public static class MaglevCompiler
         }
         else
         {
-            vector.MaglevCode = code;
+            vector.SetMaglevCode(code);
         }
         code.SharedFunctionInfo.MayHaveMaglevCode = true;
         isolate.MayHaveMaglevCode = true;
@@ -598,7 +598,7 @@ public static class MaglevCompiler
         if (code.MarkedForDeoptimization) return;
         code.MarkedForDeoptimization = true;
         FeedbackVector vector = code.FeedbackVector;
-        if (ReferenceEquals(vector.MaglevCode, code)) vector.MaglevCode = null;
+        if (ReferenceEquals(vector.MaglevCode, code)) vector.SetMaglevCode(null);
         if (vector.MaglevOsrCode is { } osr && code.OsrOffset >= 0 && osr.TryGetValue(code.OsrOffset, out MaglevCode? c) &&
             ReferenceEquals(c, code))
         {

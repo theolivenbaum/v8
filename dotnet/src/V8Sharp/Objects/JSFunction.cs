@@ -632,7 +632,7 @@ public sealed class FeedbackCell : HeapObject
         // activations are the first closure's and finish in it).
         if (_closures == kManyClosures && Value is FeedbackVector { MaglevCode.SpecializedToFunctionContext: true } vector)
         {
-            vector.MaglevCode = null;
+            vector.SetMaglevCode(null);
         }
     }
 }

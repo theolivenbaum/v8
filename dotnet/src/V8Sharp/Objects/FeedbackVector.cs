@@ -251,6 +251,34 @@ public sealed class FeedbackVector : HeapObject
     /// maybe_optimized_code slot; invalidated code is removed).
     /// </summary>
     public Maglev.MaglevCode? MaglevCode;
+    /// <summary>
+    /// What optimized code calls to call a closure of this vector: the direct
+    /// entry of <see cref="MaglevCode"/>, or the generic call of
+    /// MaglevFastCalls.GenericEntries when it has none. Null until either is
+    /// known; a call site makes it non-null when it is compiled
+    /// (<see cref="EnsureCallEntry"/>), so calls do not test for code (V8's
+    /// callers load the entrypoint of the JSFunction's dispatch handle, which
+    /// always has code, if only the InterpreterEntryTrampoline).
+    /// </summary>
+    public Delegate? CallEntry;
+
+    /// <summary>Installs or (null) removes the vector's Maglev code. Main thread.</summary>
+    public void SetMaglevCode(Maglev.MaglevCode? code)
+    {
+        MaglevCode = code;
+        if (code is { FastCallArity: >= 0 }) Volatile.Write(ref CallEntry, code.FastCall);
+        else if (CallEntry is { } entry) Volatile.Write(ref CallEntry, Maglev.MaglevFastCalls.GenericEntryLike(entry));
+    }
+
+    /// <summary>
+    /// Makes <see cref="CallEntry"/> non-null, for a caller being compiled
+    /// (on any thread: the generic entry only replaces null, never an entry
+    /// the main thread wrote).
+    /// </summary>
+    public void EnsureCallEntry(int arity)
+    {
+        if (Volatile.Read(ref CallEntry) is null) Interlocked.CompareExchange(ref CallEntry, Maglev.MaglevFastCalls.GenericEntries[arity], null);
+    }
     /// <summary>The OSR code cache by JumpLoop offset (V8's OSR code cache, per feedback vector).</summary>
     public Dictionary<int, Maglev.MaglevCode>? MaglevOsrCode;
     public ushort Flags;

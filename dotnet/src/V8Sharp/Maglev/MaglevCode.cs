@@ -67,6 +67,38 @@ public static class MaglevFastCalls
         typeof(MaglevFastCall0), typeof(MaglevFastCall1), typeof(MaglevFastCall2), typeof(MaglevFastCall3),
         typeof(MaglevFastCall4), typeof(MaglevFastCall5), typeof(MaglevFastCall6),
     ];
+
+    /// <summary>
+    /// The call entry of a function without optimized code, by arity: the Call
+    /// builtin with the arguments that were passed (FeedbackVector.CallEntry).
+    /// </summary>
+    public static readonly Delegate[] GenericEntries =
+    [
+        new MaglevFastCall0(static (isolate, f, argc, r) => Generic(isolate, f, argc, r, default, default, default, default, default, default)),
+        new MaglevFastCall1(static (isolate, f, argc, r, a0) => Generic(isolate, f, argc, r, a0, default, default, default, default, default)),
+        new MaglevFastCall2(static (isolate, f, argc, r, a0, a1) => Generic(isolate, f, argc, r, a0, a1, default, default, default, default)),
+        new MaglevFastCall3(static (isolate, f, argc, r, a0, a1, a2) => Generic(isolate, f, argc, r, a0, a1, a2, default, default, default)),
+        new MaglevFastCall4(static (isolate, f, argc, r, a0, a1, a2, a3) => Generic(isolate, f, argc, r, a0, a1, a2, a3, default, default)),
+        new MaglevFastCall5(static (isolate, f, argc, r, a0, a1, a2, a3, a4) => Generic(isolate, f, argc, r, a0, a1, a2, a3, a4, default)),
+        new MaglevFastCall6(Generic),
+    ];
+
+    /// <summary>The generic entry with the arity of <paramref name="entry"/>.</summary>
+    public static Delegate GenericEntryLike(Delegate entry) => GenericEntries[Array.IndexOf(DelegateTypes, entry.GetType())];
+
+    static JSValue Generic(Isolate isolate, JSFunction function, int argc, JSValue receiver, JSValue a0, JSValue a1, JSValue a2, JSValue a3,
+        JSValue a4, JSValue a5)
+    {
+        const int mode = (int)ConvertReceiverMode.Any;
+        return argc switch
+        {
+            0 => MaglevCalls.CallWithValues0(isolate, function, receiver, mode),
+            1 => MaglevCalls.CallWithValues1(isolate, function, receiver, a0, mode),
+            2 => MaglevCalls.CallWithValues2(isolate, function, receiver, a0, a1, mode),
+            3 => MaglevCalls.CallWithValues3(isolate, function, receiver, a0, a1, a2, mode),
+            _ => MaglevCalls.CallValuesN(isolate, function, receiver, argc, a0, a1, a2, a3, a4, a5, mode),
+        };
+    }
 }
 
 /// <summary>A frame of a deopt translation.</summary>
