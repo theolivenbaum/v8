@@ -1802,7 +1802,7 @@ internal sealed class MaglevNativeCodeGenerator
                 InliningDepth = unit.InliningDepth,
                 Argc = unit.Argc,
                 IsConstruct = unit.IsConstruct,
-                Function = unit.IsInline ? unit.Function : unit.Function ?? _info.Function,
+                Function = unit.IsInline ? unit.Function : null,
                 ClosureScratchSlot = unit.IsInline && unit.Function is null ? Slot(f.Closure) : -1,
                 Shared = unit.SharedFunctionInfo,
                 Bytecode = unit.Bytecode,

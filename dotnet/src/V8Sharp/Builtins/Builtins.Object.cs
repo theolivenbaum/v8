@@ -792,7 +792,11 @@ public static class BuiltinsObject
         // 4. Let status be ? O.[[SetPrototypeOf]](proto).
         // 5. If status is false, throw a TypeError exception.
         // 6. Return O.
-        if (obj.HeapObjectOrNull is JSReceiver receiver)
+        if (obj.HeapObjectOrNull is JSProxy proxy)
+        {
+            JSProxy.SetPrototype(isolate, proxy, proto.AsOrNull<JSReceiver>(), true, ShouldThrow.ThrowOnError, fromTorque: true);
+        }
+        else if (obj.HeapObjectOrNull is JSReceiver receiver)
         {
             JSReceiver.SetPrototype(isolate, receiver, proto, true, ShouldThrow.ThrowOnError);
         }

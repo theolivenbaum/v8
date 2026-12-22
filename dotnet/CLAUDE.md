@@ -88,8 +88,10 @@ dotnet/
   tests/
     V8Sharp.<Area>.Tests/        ports of test/unittests and test/cctest
     V8Sharp.Parity.Tests/        same script through V8Sharp and the oracle
+    V8Sharp.Lumen.Tests/         the JavaScript of lumen's tests, and generated programs, against the oracle
     V8Sharp.Conformance.Tests/   curated mjsunit/test262 gates for CI
   tools/
+    V8Sharp.Diff/                corpus and fuzzer runs of V8Sharp's tiers against the oracle
     V8Sharp.TestRunner/          run-tests.py equivalent: mjsunit, test262, message ...
 ```
 

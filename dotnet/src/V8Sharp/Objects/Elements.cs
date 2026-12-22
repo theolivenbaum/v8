@@ -2216,7 +2216,9 @@ internal sealed class TypedElementsAccessor(ElementsKind kind) : ElementsAccesso
             case ElementsKind.FLOAT16_ELEMENTS:
                 return TypedArrayScalars.DoubleToFloat16(value);
             default:
-                return unchecked((ulong)(long)Conversions.DoubleToInt32(value));
+                // The element's own bits, zero-extended like ReadRaw's.
+                int bits = Conversions.DoubleToInt32(value);
+                return unchecked(_elementSize switch { 1 => (byte)bits, 2 => (ushort)bits, _ => (uint)bits });
         }
     }
 

@@ -134,7 +134,11 @@ public sealed class JSProxy : JSReceiver
     }
 
     /// <summary>JSProxy::SetPrototype (ES6 9.5.2 [[SetPrototypeOf]]).</summary>
-    public static bool SetPrototype(Isolate isolate, JSProxy proxy, JSReceiver? value, bool fromJavaScript, ShouldThrow shouldThrow)
+    /// <param name="fromTorque">The caller stands for the Torque builtin ProxySetPrototypeOf
+    /// (Object.setPrototypeOf), which reports a falsish trap result with
+    /// kProxyTrapReturnedFalsishFor and no property.</param>
+    public static bool SetPrototype(Isolate isolate, JSProxy proxy, JSReceiver? value, bool fromJavaScript, ShouldThrow shouldThrow,
+        bool fromTorque = false)
     {
         isolate.StackGuard.StackCheck(isolate);
         JSString trapName = ReadOnlyRoots.setPrototypeOf_string;
@@ -149,6 +153,10 @@ public sealed class JSProxy : JSReceiver
         JSValue trap = ObjectOps.GetMethod(isolate, proxy.Handler.As<JSReceiver>(), trapName);
         // 7. If trap is undefined, then return target.[[SetPrototypeOf]]().
         JSValue valueArg = value is null ? JSValue.Null : value;
+        if (trap.IsUndefined && fromTorque && target is JSProxy targetProxy)
+        {
+            return SetPrototype(isolate, targetProxy, value, fromJavaScript, shouldThrow, fromTorque);
+        }
         if (trap.IsUndefined) return JSReceiver.SetPrototype(isolate, target, valueArg, fromJavaScript, shouldThrow);
         // 8. Let booleanTrapResult be ToBoolean(? Call(trap, handler, «target, V»)).
         JSValue trapResult = Execution.Call(isolate, trap, proxy.Handler, [target, valueArg]);
@@ -156,6 +164,10 @@ public sealed class JSProxy : JSReceiver
         // 9. If booleanTrapResult is false, return false.
         if (!boolTrapResult)
         {
+            if (fromTorque)
+            {
+                return ObjectOps.ReturnFailure(isolate, shouldThrow, MessageTemplate.ProxyTrapReturnedFalsishFor, trapName, JSValue.Undefined);
+            }
             return ObjectOps.ReturnFailure(isolate, shouldThrow, MessageTemplate.ProxyTrapReturnedFalsish, trapName);
         }
         // 10. Let extensibleTarget be ? IsExtensible(target).

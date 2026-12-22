@@ -412,7 +412,9 @@ for now, to be revisited when the reason goes away.
   more than 512 locals and compiles those with more than 2000 with MinOpts);
   RyuJIT allocates the machine registers. Code with catch blocks keeps one
   local per value. The code is never freed (the assembly
-  is not collectible); invalidated code is only unreferenced.
+  is not collectible); invalidated code is only unreferenced. Its constants
+  are static fields, which would keep the isolate's heap alive: Isolate.Deinit
+  clears them (Isolate.SetMaglevConstantField).
 - Frames: code entered at its frameful entry (OSR, more than six
   parameters, class constructors)
   runs in the interpreter frame the call built, and inlined functions push
@@ -1366,6 +1368,11 @@ d8 host in the TestRunner (tools/V8Sharp.TestRunner/Shell)
   registered by the global functions' area.
 - `Isolate.CountUsage` is a no-op (no use counters).
 
+- A Symbol.toPrimitive that is not callable: V8 has two ToPrimitives, with two
+  messages (JSReceiver::ToPrimitive for C++ builtins, NonPrimitiveToPrimitive
+  in Torque for everything else). V8Sharp has one and picks the message by the
+  kind of the builtin on top of the stack (JSReceiver.ThrowToPrimitiveNotCallable).
+
 ## Array, ArrayBuffer, SharedArrayBuffer, TypedArray, DataView, Atomics
 
 - `--mock-arraybuffer-allocator` (d8's MockArrayBufferAllocator) is applied
@@ -1508,7 +1515,9 @@ JSON
   formal parameters (unobservable by such a reviver).
 - JSON.stringify: FastJsonStringifier (a side-effect-free serializer that
   restarts in JsonStringifier when it gives up) is not ported; the output is
-  the same. JsonStringifier always keeps the cycle-detection stack (V8
+  the same except for very deep nesting: FastJsonStringifier is iterative, so
+  V8 stringifies 32000 nested arrays or objects where V8Sharp throws the
+  stack overflow RangeError (tests/V8Sharp.Lumen.Tests). JsonStringifier always keeps the cycle-detection stack (V8
   starts without it and restarts with one when needed) and has no
   SimplePropertyKeyCache. Output goes into one pooled UTF-16 buffer.
 - A proxy in the prototype chain counts as "may have interesting

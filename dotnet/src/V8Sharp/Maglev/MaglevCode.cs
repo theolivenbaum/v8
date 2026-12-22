@@ -77,7 +77,7 @@ public sealed class DeoptFrameData
     /// <summary>Inlined frames: the call's argument count and kind (for pushing the frame at a deopt).</summary>
     public int Argc;
     public bool IsConstruct;
-    /// <summary>The frame's function; null when the closure is a run-time value spilled at <see cref="ClosureScratchSlot"/>.</summary>
+    /// <summary>An inlined frame's function; null when the closure is a run-time value spilled at <see cref="ClosureScratchSlot"/>, and for the optimized function's own frame, which holds its closure.</summary>
     public JSFunction? Function;
     /// <summary>The scratch slot of the closure of an inlined closure of a feedback cell, or -1.</summary>
     public int ClosureScratchSlot = -1;

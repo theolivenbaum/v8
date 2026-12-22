@@ -3177,6 +3177,12 @@ Stand-ins in the engine that go away when the component they wait for merges
   system's Module.
 
 
+- The lumen corpus (`tests/V8Sharp.Lumen.Tests`, 3954 sessions of JavaScript
+  from lumen's tests, against the oracle). Open, listed as `gap` in its
+  `corpus/expectations.tsv`: JSON.stringify of very deep nesting
+  (FastJsonStringifier), and V8Sharp.D8's ModuleLoader, which throws
+  KeyNotFoundException when a module whose graph failed to parse is imported
+  again (d8 has a CHECK there).
 - Engine-wide: replace `double.NaN` (0xFFF8..., sign bit set) with
   `JSValue.QuietNaN` (V8's 0x7FF8...) wherever a NaN constant can reach a
   Float64Array/DataView store (ToNumber of non-numeric strings, Math results,

@@ -295,10 +295,7 @@ internal sealed partial class MaglevCodeGenerator
             _code.RegionMethods = regionMethods;
             if (s_splitFilter is not null) foreach (MethodInfo m in regionMethods) DumpIL(m);
         }
-        foreach ((FieldBuilder field, object? value) in _staticConstants)
-        {
-            type.GetField(field.Name)!.SetValue(null, value);
-        }
+        SetConstantFields(type);
         MethodInfo method = type.GetMethod(_method.Name)!;
         var entry = (MaglevCodeEntry)method.CreateDelegate(typeof(MaglevCodeEntry), _code);
         if (fastCall is not null)
@@ -699,6 +696,14 @@ internal sealed partial class MaglevCodeGenerator
                     m.GetParameters()[0].ParameterType.IsByRef && m.GetParameters()[1].ParameterType == typeof(int));
 
     // ---- Constants ------------------------------------------------------------------------------------------
+
+    void SetConstantFields(Type type)
+    {
+        foreach ((FieldBuilder field, object? value) in _staticConstants)
+        {
+            _info.Isolate.SetMaglevConstantField(type.GetField(field.Name)!, value);
+        }
+    }
 
     /// <summary>Pushes a constant object as <paramref name="type"/> from a static field of the code's type.</summary>
     void LoadConstantObject(object? value, Type type)
@@ -1617,7 +1622,7 @@ internal sealed partial class MaglevCodeGenerator
                     InliningDepth = unit.InliningDepth,
                     Argc = unit.Argc,
                     IsConstruct = unit.IsConstruct,
-                    Function = unit.IsInline ? unit.Function : unit.Function ?? _info.Function,
+                    Function = unit.IsInline ? unit.Function : null,
                     ClosureScratchSlot = unit.IsInline && unit.Function is null ? SpillSlot(f.Closure) : -1,
                     Shared = unit.SharedFunctionInfo,
                     Bytecode = unit.Bytecode,
@@ -3939,7 +3944,7 @@ internal sealed partial class MaglevCodeGenerator
     Delegate CreateFramelessDelegate()
     {
         Type type = BaselineCodeSpace.CreateType(_type);
-        foreach ((FieldBuilder field, object? value) in _staticConstants) type.GetField(field.Name)!.SetValue(null, value);
+        SetConstantFields(type);
         return type.GetMethod(_method.Name)!.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code);
     }
 

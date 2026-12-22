@@ -39,6 +39,33 @@ namespace V8Sharp
         internal int MaglevNativeDepth;
         nint _registerStackAddress;
 
+        // The static fields that hold the constants of this isolate's IL code. The code's
+        // assemblies are never unloaded, so the fields are what would keep a disposed
+        // isolate's heap alive (V8 frees the isolate's code space with it).
+        List<System.Reflection.FieldInfo>? _maglevConstantFields = [];
+        readonly Lock _maglevConstantFieldsLock = new();
+
+        /// <summary>Sets a constant of finished code. Called on compiler threads too.</summary>
+        internal void SetMaglevConstantField(System.Reflection.FieldInfo field, object? value)
+        {
+            lock (_maglevConstantFieldsLock)
+            {
+                // Disposed while the function was compiled: the code will not run.
+                if (_maglevConstantFields is null) return;
+                field.SetValue(null, value);
+                if (!field.FieldType.IsValueType || field.FieldType == typeof(JSValue)) _maglevConstantFields.Add(field);
+            }
+        }
+
+        void ReleaseMaglevConstantFields()
+        {
+            lock (_maglevConstantFieldsLock)
+            {
+                foreach (System.Reflection.FieldInfo field in _maglevConstantFields ?? []) field.SetValue(null, null);
+                _maglevConstantFields = null;
+            }
+        }
+
         /// <summary>The address of RegisterStack[0] (pinned, allocated once).</summary>
         internal nint RegisterStackAddress => _registerStackAddress != 0
             ? _registerStackAddress

@@ -128,9 +128,10 @@ public abstract partial class JSReceiver
     /// <summary>JSReceiver::ToPrimitive (ES #sec-toprimitive, steps for an object input).</summary>
     public static JSValue ToPrimitive(Isolate isolate, JSReceiver receiver, ToPrimitiveHint hint = ToPrimitiveHint.Default)
     {
-        JSValue exoticToPrim = ObjectOps.GetMethod(isolate, receiver, ReadOnlyRoots.to_primitive_symbol);
-        if (!exoticToPrim.IsUndefined)
+        JSValue exoticToPrim = GetProperty(isolate, receiver, ReadOnlyRoots.to_primitive_symbol);
+        if (!exoticToPrim.IsNullOrUndefined)
         {
+            if (!ObjectOps.IsCallable(exoticToPrim)) ThrowToPrimitiveNotCallable(isolate, receiver, exoticToPrim);
             JSValue hintString = ToPrimitiveHintString(hint);
             JSValue result = Execution.Call(isolate, exoticToPrim, receiver, [hintString]);
             if (ObjectOps.IsPrimitive(result)) return result;
@@ -138,6 +139,25 @@ public abstract partial class JSReceiver
         }
         return OrdinaryToPrimitive(isolate, receiver,
             hint == ToPrimitiveHint.String ? OrdinaryToPrimitiveHint.String : OrdinaryToPrimitiveHint.Number);
+    }
+
+    /// <summary>
+    /// V8 has ToPrimitive twice: JSReceiver::ToPrimitive, which C++ builtins use,
+    /// fails in Object::GetMethod, and the Torque builtins NonPrimitiveToPrimitive_*,
+    /// which everything else uses, fail when they call the method.
+    /// </summary>
+    static void ThrowToPrimitiveNotCallable(Isolate isolate, JSReceiver receiver, JSValue method)
+    {
+        if (isolate.Frames is { } frames && frames.TryGetFrame(0, out JavaScriptFrameSummary top) &&
+            top.Function.Shared.HasBuiltinId &&
+            // The slow path of parseInt is the runtime function StringParseInt.
+            (Builtins.BuiltinRegistry.KindOf(top.Function.Shared.BuiltinId) == Builtins.BuiltinKind.CPP ||
+             top.Function.Shared.BuiltinId == Builtins.Builtin.NumberParseInt))
+        {
+            isolate.Throw(isolate.Factory.NewTypeError(MessageTemplate.PropertyNotFunction, method,
+                ReadOnlyRoots.to_primitive_symbol, receiver));
+        }
+        isolate.Throw(ErrorUtils.NewCalledNonCallableError(isolate, method));
     }
 
     /// <summary>Factory::ToPrimitiveHintString.</summary>
