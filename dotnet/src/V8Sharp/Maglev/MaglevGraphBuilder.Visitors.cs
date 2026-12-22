@@ -1613,9 +1613,8 @@ public sealed partial class MaglevGraphBuilder
         // The generic compare.
         if (op == CompareOperation.kStrictEqual)
         {
-            SetAccumulator(WithType(CallBaseline("TestEqualStrict", [left, right],
-                [BuiltinArg.In(0), BuiltinArg.In(1), BuiltinArg.FeedbackRef(EmbeddedFeedbackOffset(1))],
-                properties: OpProperties.kNotIdempotent)!, NodeType.kBoolean));
+            // Also V8's kStringOrOddball and kBigInt cases, without their checks.
+            SetAccumulator(CallReduced("StrictEqual", [left, right], NodeType.kBoolean));
             return;
         }
         ValueNode genericCompare = WithType(CallBaseline(generic, [left, right],

@@ -3144,6 +3144,14 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
       without the frame; a faster entry (the per-call transition is what
       keeps leaves in IL); code memory is never freed.
 - [ ] SIMD fast paths: elements accessors, string search, typed arrays
+- [ ] Maglev builtin reductions V8 has and V8Sharp does not: startsWith,
+  codePointAt, hasOwnProperty in for-in, Reflect.get/has/apply, Object.is,
+  Array.prototype.at/slice/map/forEach/sort, Date and DataView accessors.
+- [ ] Warm-up: .NET compiles about 3000 engine methods with
+  instrumentation, one at a time, before the optimized versions of the hot
+  ones (chai: a helper instrumented at 8.8 s, optimized at 15.9 s).
+  Turning TieredPGO off makes the first ten Web Tooling runs about 25%
+  faster but babel 25-80% slower once warm, so .NET's default stays.
 - [ ] `Array.prototype.shift` on a large array moves the whole backing store;
       V8 left-trims it in constant time. A queue drained with shift() is
       quadratic (jshint's token queue: 165 million element moves and about 14%

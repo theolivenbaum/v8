@@ -221,6 +221,35 @@ public static class MaglevCalls
         return CallWithValuesN(isolate, callee, receiver, argc, a0, a1, a2, a3, a4, a5);
     }
 
+    // Function.prototype.call (Generate_FunctionPrototypeCall): calls
+    // <function> with the given receiver and arguments; the builtin itself
+    // reports a receiver that is no function.
+
+    public static JSValue CallFunctionCall0(Isolate isolate, JSValue call, JSValue function, JSValue receiver) =>
+        AsJSFunction(function) is not null
+            ? CallWithValues0(isolate, function, receiver, (int)ConvertReceiverMode.Any)
+            : CallBuiltinOrBound(isolate, call, function, 1, receiver, default, default, default, default, default);
+
+    public static JSValue CallFunctionCall1(Isolate isolate, JSValue call, JSValue function, JSValue receiver, JSValue a0) =>
+        AsJSFunction(function) is not null
+            ? CallWithValues1(isolate, function, receiver, a0, (int)ConvertReceiverMode.Any)
+            : CallBuiltinOrBound(isolate, call, function, 2, receiver, a0, default, default, default, default);
+
+    public static JSValue CallFunctionCall2(Isolate isolate, JSValue call, JSValue function, JSValue receiver, JSValue a0, JSValue a1) =>
+        AsJSFunction(function) is not null
+            ? CallWithValues2(isolate, function, receiver, a0, a1, (int)ConvertReceiverMode.Any)
+            : CallBuiltinOrBound(isolate, call, function, 3, receiver, a0, a1, default, default, default);
+
+    public static JSValue CallFunctionCall3(Isolate isolate, JSValue call, JSValue function, JSValue receiver, JSValue a0, JSValue a1, JSValue a2) =>
+        AsJSFunction(function) is not null
+            ? CallWithValues3(isolate, function, receiver, a0, a1, a2, (int)ConvertReceiverMode.Any)
+            : CallBuiltinOrBound(isolate, call, function, 4, receiver, a0, a1, a2, default, default);
+
+    public static JSValue CallFunctionCall4(Isolate isolate, JSValue call, JSValue function, JSValue receiver, JSValue a0, JSValue a1, JSValue a2, JSValue a3) =>
+        AsJSFunction(function) is not null
+            ? CallWithValues4(isolate, function, receiver, a0, a1, a2, a3, (int)ConvertReceiverMode.Any)
+            : CallBuiltinOrBound(isolate, call, function, 5, receiver, a0, a1, a2, a3, default);
+
     static bool TryBuiltinFastPath(Isolate isolate, JSValue callee, JSValue receiver, int argc, JSValue a0, JSValue a1, out JSValue result)
     {
         switch (argc)

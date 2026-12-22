@@ -446,6 +446,20 @@ for now, to be revisited when the reason goes away.
   Baseline code, the interpreter and `Execution.Call` call Maglev code
   through its direct entry as well. `V8SHARP_MAGLEV_NO_LAZY_FRAMES=1` and
   `V8SHARP_MAGLEV_NO_LAZY_INLINED_FRAMES=1` turn them off.
+- Reduced String, Array and RegExp calls (`MaglevGraphBuilder.Builtins.cs`,
+  `MaglevReducedBuiltins`): slice, substring, charAt, indexOf, includes,
+  Array.isArray, Array.prototype.indexOf/includes and RegExp.prototype.test
+  call one helper each. V8 builds the clamping, bounds and map checks as
+  nodes and deoptimizes when they fail; the helpers handle an index out of
+  bounds, and an array or RegExp without the fast shape goes to the builtin.
+- Function.prototype.call of a value not known to be a function tests it in
+  the call helper and leaves the TypeError to the builtin (V8 builds a
+  generic Call, which reports the error itself).
+- A strict comparison without specialized feedback (V8: StringEqual with
+  kStringsOrOddballs, BigIntCompare, the StrictEqual builtin with feedback)
+  calls one helper that neither deoptimizes nor records feedback.
+- PrototypeUsers lists are not compacted by the GC (PrototypeUsers::Compact);
+  slots of dead maps are reused.
 - `new Array()` with an AllocationSite (TryReduceConstructArrayConstructor):
   a frame-free helper call (`MaglevBuiltins.NewArrayFromSite`) that reads
   the site's elements kind and gives the array the site's memento, as

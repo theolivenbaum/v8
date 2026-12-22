@@ -561,6 +561,28 @@ public static partial class BuiltinsArray
         return JSValue.FromInt(-1);
     }
 
+    /// <summary>ArrayIndexOf of a fast array from its start (the ArrayIndexOf* builtins optimized code calls).</summary>
+    internal static bool TryFastIndexOf(Isolate isolate, JSValue receiver, JSValue search, out int index)
+    {
+        index = -1;
+        if (!IsFastJSArrayForRead(isolate, receiver, out JSArray array)) return false;
+        double length = array.Length.Number;
+        if (length > array.Elements.Length) return false;
+        if (length != 0) index = FastIndexOf(array.Elements, search, 0, (int)length);
+        return true;
+    }
+
+    /// <summary>ArrayIncludes of a fast array from its start (the ArrayIncludes* builtins optimized code calls).</summary>
+    internal static bool TryFastIncludes(Isolate isolate, JSValue receiver, JSValue search, out bool found)
+    {
+        found = false;
+        if (!IsFastJSArrayForRead(isolate, receiver, out JSArray array)) return false;
+        double length = array.Length.Number;
+        if (length > array.Elements.Length) return false;
+        if (length != 0) found = FastIncludes(array.Elements, search, 0, (int)length);
+        return true;
+    }
+
     /// <summary>ArrayIncludesIndexofAssembler (kIndexOf): strict equality, holes skipped.</summary>
     static int FastIndexOf(FixedArrayBase elements, JSValue search, int from, int len)
     {
