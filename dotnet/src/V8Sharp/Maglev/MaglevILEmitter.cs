@@ -37,6 +37,47 @@ internal sealed class MaglevILEmitter(ILGenerator il)
     {
         BlockBoundaries++;
         il.MarkLabel(label);
+        if (_tryLabels is not null)
+        {
+            // A label of the region itself: its branches do not leave it.
+            if (_tryLabels.TryGetValue(label, out Label inside)) il.MarkLabel(inside);
+            _tryLabels[label] = label;
+        }
+    }
+
+    // Small try regions: a branch cannot leave a try region, so while one is
+    // open every branch to a label not (yet) marked inside goes to a label of
+    // the region, which is marked with it, or at the region's end with a leave.
+    Dictionary<Label, Label>? _tryLabels;
+
+    /// <summary>Opens a try region whose branches out of it become leaves.</summary>
+    public void BeginThrowRegion()
+    {
+        BeginExceptionBlock();
+        _tryLabels = [];
+    }
+
+    /// <summary>Ends the protected code of the region and starts its catch clause.</summary>
+    public void BeginThrowRegionCatch(Type exceptionType, Label end)
+    {
+        Dictionary<Label, Label> labels = _tryLabels!;
+        _tryLabels = null;
+        Emit(OpCodes.Leave, end);
+        foreach ((Label target, Label inside) in labels)
+        {
+            if (inside == target) continue;
+            BlockBoundaries++;
+            il.MarkLabel(inside);
+            Emit(OpCodes.Leave, target);
+        }
+        BeginCatchBlock(exceptionType);
+    }
+
+    Label BranchTarget(Label label)
+    {
+        if (_tryLabels is null) return label;
+        if (!_tryLabels.TryGetValue(label, out Label inside)) _tryLabels[label] = inside = il.DefineLabel();
+        return inside;
     }
 
     /// <summary>Arguments are locals to RyuJIT: their loads count as local references.</summary>
@@ -116,13 +157,14 @@ internal sealed class MaglevILEmitter(ILGenerator il)
     {
         Instructions++;
         BlockBoundaries++;
-        il.Emit(op, label);
+        il.Emit(op, BranchTarget(label));
     }
 
     public void Emit(OpCode op, Label[] labels)
     {
         Instructions++;
         BlockBoundaries += labels.Length + 1;
+        if (_tryLabels is not null) labels = Array.ConvertAll(labels, BranchTarget);
         il.Emit(op, labels);
     }
 

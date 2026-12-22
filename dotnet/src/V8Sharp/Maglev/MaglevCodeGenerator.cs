@@ -88,13 +88,10 @@ internal sealed partial class MaglevCodeGenerator
     // re-enters the region at its start, which dispatches to the catch block.
     bool _hasCatchBlocks;
     LocalBuilder? _throwSite;
-    LocalBuilder? _dispatch;
     LocalBuilder? _result;
     LocalBuilder? _exception;
-    Label _reenter;
     Label _end;
     readonly List<BasicBlock> _catchBlocks = [];
-    readonly List<Node> _throwSites = [];
 
     readonly bool _optimizeFully;
 
@@ -235,7 +232,6 @@ internal sealed partial class MaglevCodeGenerator
                 PlanTypedArrayData();
             }
             _hasCatchBlocks = _catchBlocks.Count > 0;
-            if (_hasCatchBlocks) EmitTryRegionStart();
             var blocks = new List<BasicBlock>(_graph.Blocks.Count);
             foreach (BasicBlock block in _graph.Blocks)
             {
@@ -251,7 +247,6 @@ internal sealed partial class MaglevCodeGenerator
             EmitEdgeStubs();
             bodySize = _il.ILOffset;
             EmitDeoptExits();
-            if (_hasCatchBlocks) EmitTryRegionEnd();
             // Over RyuJIT's optimization limits: the code again, in regions.
             if (ExceedsJitLimits() && TryGenerateSplit() is { } split) return split;
         }
@@ -960,85 +955,111 @@ internal sealed partial class MaglevCodeGenerator
     // ---- Catch blocks --------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Starts the try region around the body: re-entered after an exception
-    /// with the catch block to continue at in _dispatch (-1 on entry).
+    /// The end (exclusive) of the run of nodes from <paramref name="start"/>
+    /// on that throw to the same catch block: the nodes of one try region.
     /// </summary>
-    void EmitTryRegionStart()
+    static int ThrowRunEnd(List<Node> nodes, int start)
     {
-        _throwSite = _il.DeclareLocal(typeof(int));
-        _dispatch = _il.DeclareLocal(typeof(int));
-        _result = _il.DeclareLocal(typeof(JSValue));
-        _exception = _il.DeclareLocal(typeof(JSValue));
-        _end = _il.DefineLabel();
-        _reenter = _il.DefineLabel();
-        _il.Emit(OpCodes.Ldc_I4_M1);
-        _il.Emit(OpCodes.Stloc, _throwSite);
-        _il.Emit(OpCodes.Ldc_I4_M1);
-        _il.Emit(OpCodes.Stloc, _dispatch);
-        _il.MarkLabel(_reenter);
-        _il.BeginExceptionBlock();
-        var labels = new Label[_catchBlocks.Count];
-        for (int i = 0; i < labels.Length; i++) labels[i] = BlockLabel(_catchBlocks[i]);
-        _il.Emit(OpCodes.Ldloc, _dispatch);
-        _il.Emit(OpCodes.Switch, labels);
+        BasicBlock catchBlock = nodes[start].ExceptionHandler!.CatchState.Block!;
+        int end = start + 1;
+        for (int i = end; i < nodes.Count; i++)
+        {
+            if (LiveCatchBlock(nodes[i]) is { } other)
+            {
+                if (other != catchBlock) break;
+                end = i + 1;
+            }
+            else if (NeedsFrame(nodes[i])) break;
+        }
+        return end;
     }
 
+    static BasicBlock? LiveCatchBlock(Node node) =>
+        node.ExceptionHandler is { CatchState.Block: { IsDead: false } block } ? block : null;
+
     /// <summary>
-    /// The catch clause: an exception of a throwing node with a catch block
-    /// (_throwSite) runs the node's trampoline; others propagate (the filter).
+    /// Nodes with a catch block, in a try region of their own. Its handler is
+    /// the nodes' trampoline (V8's exception handler trampolines: it moves the
+    /// values of the throwing node to the catch block's phis) and leaves to
+    /// the catch block. Only the throwing nodes are protected: one region
+    /// around the body, which a catch re-entered at the top, made the whole
+    /// method a loop entered in the middle, and RyuJIT took seconds for a few
+    /// KB of IL (V8Sharp only).
     /// </summary>
-    void EmitTryRegionEnd()
+    void EmitThrowRegion(List<Node> nodes, int start, int end)
     {
-        _il.BeginExceptFilterBlock();
-        _il.Emit(OpCodes.Isinst, typeof(JavaScriptException));
-        _il.Emit(OpCodes.Ldnull);
-        _il.Emit(OpCodes.Cgt_Un);
-        _il.Emit(OpCodes.Ldloc, _throwSite!);
-        _il.Emit(OpCodes.Ldc_I4_0);
-        _il.Emit(OpCodes.Clt);
-        _il.Emit(OpCodes.Ldc_I4_0);
-        _il.Emit(OpCodes.Ceq);
-        _il.Emit(OpCodes.And);
-        _il.BeginCatchBlock(null!);
+        BasicBlock catchBlock = LiveCatchBlock(nodes[start])!;
+        var phis = new List<Phi>();
+        foreach (Phi phi in catchBlock.Phis) if (phi.Local is not null) phis.Add(phi);
+        // The throwing nodes with the same values share a trampoline.
+        var sites = new List<int>();
+        var siteOf = new Dictionary<Node, int>(ReferenceEqualityComparer.Instance);
+        for (int i = start; i < end; i++)
+        {
+            Node node = nodes[i];
+            if (LiveCatchBlock(node) is null || IsDeadNode(node) || IsElidedArguments(node)) continue;
+            int throwIndex = node.ExceptionHandler!.ThrowIndex;
+            if (sites.Count == 0 || !SameInputs(sites[^1], throwIndex)) sites.Add(throwIndex);
+            siteOf[node] = sites.Count - 1;
+        }
+        if (sites.Count == 0)
+        {
+            for (int i = start; i < end; i++) EmitBodyNode(nodes[i]);
+            return;
+        }
+        if (sites.Count > 1) _throwSite ??= _il.DeclareLocal(typeof(int));
+        _exception ??= _il.DeclareLocal(typeof(JSValue));
+        Label after = _il.DefineLabel();
+        _il.BeginThrowRegion();
+        int current = -1;
+        for (int i = start; i < end; i++)
+        {
+            if (sites.Count > 1 && siteOf.TryGetValue(nodes[i], out int site) && site != current)
+            {
+                _il.Emit(OpCodes.Ldc_I4, current = site);
+                _il.Emit(OpCodes.Stloc, _throwSite!);
+            }
+            EmitBodyNode(nodes[i]);
+        }
+        _il.BeginThrowRegionCatch(typeof(JavaScriptException), after);
         _il.Emit(OpCodes.Ldarg_1);
         _il.Emit(OpCodes.Ldloc, _baseFrameIndex);
         _il.Emit(OpCodes.Ldloc, _fp);
         _il.Emit(OpCodes.Ldc_I4, _info.Toplevel.Bytecode.RegisterCount);
         _il.Emit(OpCodes.Add);
         Call(nameof(MaglevBuiltins.EnterCatchBlock));
-        _il.Emit(OpCodes.Stloc, _exception!);
-        var trampolines = new Label[_throwSites.Count];
-        for (int i = 0; i < trampolines.Length; i++) trampolines[i] = _il.DefineLabel();
-        _il.Emit(OpCodes.Ldloc, _throwSite!);
-        _il.Emit(OpCodes.Switch, trampolines);
-        _il.Emit(OpCodes.Rethrow);
-        for (int i = 0; i < trampolines.Length; i++)
+        _il.Emit(OpCodes.Stloc, _exception);
+        Label[] trampolines = [];
+        if (sites.Count > 1)
         {
-            _il.MarkLabel(trampolines[i]);
-            ExceptionHandlerInfo handler = _throwSites[i].ExceptionHandler!;
-            BasicBlock catchBlock = handler.CatchState.Block!;
-            var stored = new List<Phi>();
-            foreach (Phi phi in catchBlock.Phis)
+            trampolines = new Label[sites.Count - 1];
+            for (int i = 0; i < trampolines.Length; i++) trampolines[i] = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldloc, _throwSite!);
+            _il.Emit(OpCodes.Switch, trampolines);
+        }
+        // The last site falls through the switch.
+        for (int i = sites.Count - 1; i >= 0; i--)
+        {
+            if (i < sites.Count - 1) _il.MarkLabel(trampolines[i]);
+            foreach (Phi phi in phis)
             {
-                if (phi.Local is null) continue;
-                if (phi.Inputs.Length == 0) _il.Emit(OpCodes.Ldloc, _exception!);
-                else Load(phi.Inputs[handler.ThrowIndex], phi.Representation);
-                stored.Add(phi);
+                if (phi.Inputs.Length == 0) _il.Emit(OpCodes.Ldloc, _exception);
+                else Load(phi.Inputs[sites[i]], phi.Representation);
             }
-            for (int k = stored.Count - 1; k >= 0; k--) _il.Emit(OpCodes.Stloc, stored[k].Local!);
-            _il.Emit(OpCodes.Ldc_I4, _catchBlocks.IndexOf(catchBlock));
-            _il.Emit(OpCodes.Stloc, _dispatch!);
-            _il.Emit(OpCodes.Ldc_I4_M1);
-            _il.Emit(OpCodes.Stloc, _throwSite!);
-            _il.Emit(OpCodes.Leave, _reenter);
+            for (int k = phis.Count - 1; k >= 0; k--) _il.Emit(OpCodes.Stloc, phis[k].Local!);
+            _il.Emit(OpCodes.Leave, BlockLabel(catchBlock));
         }
         _il.EndExceptionBlock();
-        _il.MarkLabel(_end);
-        _il.Emit(OpCodes.Ldloc, _result!);
-        _il.Emit(OpCodes.Ret);
+        _il.MarkLabel(after);
+
+        bool SameInputs(int a, int b)
+        {
+            foreach (Phi phi in phis) if (phi.Inputs.Length != 0 && phi.Inputs[a] != phi.Inputs[b]) return false;
+            return true;
+        }
     }
 
-    /// <summary>Returns the value on the stack (from inside the try region: through _result).</summary>
+    /// <summary>Returns the value on the stack (a lazy frame's: from inside its try region, through _result).</summary>
     void EmitReturn()
     {
         if (InRegionMode)
@@ -1052,7 +1073,7 @@ internal sealed partial class MaglevCodeGenerator
             _il.Emit(OpCodes.Ret);
             return;
         }
-        if (!_hasCatchBlocks && !_lazyFrame)
+        if (!_lazyFrame)
         {
             _il.Emit(OpCodes.Ret);
             return;
@@ -1074,40 +1095,41 @@ internal sealed partial class MaglevCodeGenerator
     void EmitBlockBody(BasicBlock block)
     {
         _il.MarkLabel(BlockLabel(block));
-        foreach (Node node in block.Nodes)
+        List<Node> nodes = block.Nodes;
+        for (int i = 0; i < nodes.Count; i++)
         {
-            if (IsDeadNode(node)) continue;
-            if (IsElidedArguments(node)) continue;
-            // (The loop interrupt check pushes the frames on its slow path.)
-            if (node.Unit is { IsInline: true } unit && NeedsFrame(node) && node.Opcode != Opcode.HandleNoHeapWritesInterrupt)
+            if (_hasCatchBlocks && LiveCatchBlock(nodes[i]) is not null)
             {
-                EmitEnsureInlinedFrames(unit);
-            }
-            if (_hasCatchBlocks && node.ExceptionHandler is { CatchState.Block: { IsDead: false } })
-            {
-                // The node's exceptions continue at its catch block.
-                _il.Emit(OpCodes.Ldc_I4, _throwSites.Count);
-                _il.Emit(OpCodes.Stloc, _throwSite!);
-                _throwSites.Add(node);
-                EmitNode(node);
-                _il.Emit(OpCodes.Ldc_I4_M1);
-                _il.Emit(OpCodes.Stloc, _throwSite!);
+                int end = ThrowRunEnd(nodes, i);
+                EmitThrowRegion(nodes, i, end);
+                i = end - 1;
                 continue;
             }
-            int ilBefore = _il.ILOffset, blocksBefore = _il.BlockBoundaries;
-            _currentNode = node;
-            EmitNode(node);
-            if (s_ilHistogram is not null)
-            {
-                string key = node.Opcode == Opcode.CallBuiltin ? "CallBuiltin:" + ((CallBuiltinInfo)node.Obj0!).Method.Name : node.Opcode == Opcode.CheckMaps ? "CheckMaps:" + ((Map[])node.Obj0!).Length + (Array.TrueForAll((Map[])node.Obj0!, static m => m.IsStable) ? ":stable" : ":unstable") + (node.CheckType == CheckType.kOmitHeapObjectCheck || NodeTypes.Is(node.Inputs[0].Type, NodeType.kJSReceiver) ? ":recv" : ":in=" + node.Inputs[0].Opcode + (node.Inputs[0] is Phi ph ? (ph.IsLoopPhi ? "L" : "M") : "")) : node.Opcode == Opcode.LoadMap ? "LoadMap:in=" + node.Inputs[0].Opcode : node.Opcode.ToString();
-                lock (s_ilHistogram)
-                {
-                    s_ilHistogram.TryGetValue(key, out (int, int, int) e);
-                    s_ilHistogram[key] = (e.Item1 + 1, e.Item2 + _il.ILOffset - ilBefore, e.Item3 + _il.BlockBoundaries - blocksBefore);
-                }
-            }
+            EmitBodyNode(nodes[i]);
         }
         EmitControl(block, block.Control!);
+    }
+
+    void EmitBodyNode(Node node)
+    {
+        if (IsDeadNode(node) || IsElidedArguments(node)) return;
+        // (The loop interrupt check pushes the frames on its slow path.)
+        if (node.Unit is { IsInline: true } unit && NeedsFrame(node) && node.Opcode != Opcode.HandleNoHeapWritesInterrupt)
+        {
+            EmitEnsureInlinedFrames(unit);
+        }
+        int ilBefore = _il.ILOffset, blocksBefore = _il.BlockBoundaries;
+        _currentNode = node;
+        EmitNode(node);
+        if (s_ilHistogram is not null)
+        {
+            string key = node.Opcode == Opcode.CallBuiltin ? "CallBuiltin:" + ((CallBuiltinInfo)node.Obj0!).Method.Name : node.Opcode == Opcode.CheckMaps ? "CheckMaps:" + ((Map[])node.Obj0!).Length + (Array.TrueForAll((Map[])node.Obj0!, static m => m.IsStable) ? ":stable" : ":unstable") + (node.CheckType == CheckType.kOmitHeapObjectCheck || NodeTypes.Is(node.Inputs[0].Type, NodeType.kJSReceiver) ? ":recv" : ":in=" + node.Inputs[0].Opcode + (node.Inputs[0] is Phi ph ? (ph.IsLoopPhi ? "L" : "M") : "")) : node.Opcode == Opcode.LoadMap ? "LoadMap:in=" + node.Inputs[0].Opcode : node.Opcode.ToString();
+            lock (s_ilHistogram)
+            {
+                s_ilHistogram.TryGetValue(key, out (int, int, int) e);
+                s_ilHistogram[key] = (e.Item1 + 1, e.Item2 + _il.ILOffset - ilBefore, e.Item3 + _il.BlockBoundaries - blocksBefore);
+            }
+        }
     }
 
     /// <summary>

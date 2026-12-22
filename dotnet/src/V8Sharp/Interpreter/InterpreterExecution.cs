@@ -158,7 +158,7 @@ public static partial class InterpreterExecution
         try
         {
             // A function with Maglev code (on its feedback vector) runs it.
-            if (feedbackVector?.MaglevCode is { } maglevCode) return Maglev.MaglevExecution.Run(isolate, ref state, maglevCode);
+            if (feedbackVector?.MaglevCode is { } maglevCode && maglevCode.IsFrameEntryReady(isolate)) return Maglev.MaglevExecution.Run(isolate, ref state, maglevCode);
             return baselineCode is null ? Run(isolate, ref state) : Baseline.BaselineExecution.Run(isolate, ref state, baselineCode);
         }
         finally

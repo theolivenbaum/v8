@@ -34,6 +34,10 @@ public static class MaglevCalls
                         receiver = InterpreterCalls.ConvertReceiver(isolate, function, receiver);
                     }
                     if (argc <= code.FastCallArity) return InvokeFastCall(isolate, code, function, receiver, argsStart, argc, argc);
+                    if (!code.IsFrameEntryReady(isolate))
+                    {
+                        return InterpreterExecution.InvokeFromRegisters(isolate, function, receiver, argsStart, argc, JSValue.Undefined, false);
+                    }
                     return EnterFrame(isolate, function, code, vector, receiver, argsStart, argc, JSValue.Undefined, false);
                 }
             }
@@ -361,6 +365,10 @@ public static class MaglevCalls
                 // The direct entry (argc's sign bit: a construct, new.target in the isolate).
                 isolate.MaglevNewTarget = newTarget;
                 result = InvokeFastCall(isolate, code, function, receiver, argsStart, argc, argc | int.MinValue);
+            }
+            else if (!code.IsFrameEntryReady(isolate))
+            {
+                result = InterpreterExecution.InvokeFromRegisters(isolate, function, receiver, argsStart, argc, newTarget, true);
             }
             else
             {

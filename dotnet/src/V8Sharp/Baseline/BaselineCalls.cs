@@ -728,6 +728,12 @@ public static class BaselineCalls
             vector.InvocationCount++;
             return InvokeFastCall(isolate, function, code, receiver, args);
         }
+        if (!code.IsFrameEntryReady(isolate))
+        {
+            return function.Shared.BaselineCode is { } baselineCode
+                ? Enter(isolate, function, baselineCode, vector, receiver, args)
+                : EnterInterpreted(isolate, function, (BytecodeArray)function.Shared.FunctionData!, receiver, args);
+        }
         int depth = isolate.InterpreterFrameDepth;
         if ((depth & 3) == 0 && !RuntimeHelpers.TryEnsureSufficientExecutionStack()) isolate.StackOverflow();
         var bytecode = (BytecodeArray)function.Shared.FunctionData!;
