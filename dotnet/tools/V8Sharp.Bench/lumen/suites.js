@@ -60,7 +60,9 @@ function webToolingRun(bundle, target) {
 // are printed as an @runs line) and the score is the median of the rest.
 function webToolingWarmRun(bundle, target) {
   globalThis.__wtbOnly = target;
+  var loadStart = nowMs();
   globalThis.__wtbWarm = function (fn) {
+    lumenPrint("@load " + (nowMs() - loadStart).toFixed(0) + " ms to load the bundle");
     function pass(n) {
       var times = [];
       for (var i = 0; i < n; i++) { var before = nowMs(); fn(); times.push(nowMs() - before); }
@@ -69,6 +71,19 @@ function webToolingWarmRun(bundle, target) {
     var warm = pass(10);
     waitForCompilations();
     warm = warm.concat(pass(8));
+    // .NET runs the engine's methods with instrumentation until it has compiled
+    // them again optimized, one at a time in the background: up to 40% of the
+    // main thread for 40 passes (chai). Warm up until it is done, at most 50
+    // passes. (V8's own code needs no such step.)
+    if (typeof compiledMethods === "function") {
+      for (var rounds = 0; rounds < 10; rounds++) {
+        var compiled = compiledMethods();
+        warm = warm.concat(pass(5));
+        compiled = compiledMethods() - compiled;
+        lumenPrint("@warmup " + warm.length + " passes, " + compiled + " methods compiled in the last 5");
+        if (compiled < 60) break;
+      }
+    }
     waitForCompilations();
     settle();
     if (typeof gcMark === "function") gcMark();

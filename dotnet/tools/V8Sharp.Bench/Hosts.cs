@@ -105,6 +105,10 @@ sealed class V8SharpHost : IBenchHost
             }
             Install(context, global, "waitForCompilations",
                 static (Isolate i, in BuiltinArguments a) => { i.WaitForBackgroundCompilation(); return JSValue.Undefined; });
+            // The methods .NET has compiled, in any tier (lumen/suites.js: the
+            // warm-up ends when this stops growing).
+            Install(context, global, "compiledMethods",
+                static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(System.Runtime.JitInfo.GetCompiledMethodCount()));
             // Bytes the CLR allocated on this thread (micro/cpu.js prints bytes per iteration).
             Install(context, global, "allocatedBytes",
                 static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(GC.GetAllocatedBytesForCurrentThread()));

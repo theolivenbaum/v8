@@ -81,6 +81,11 @@ background re-compilation finishes. Scores use main-thread CPU time only.
 For any other measurement of generated code (micro-benchmarks, A/B of a
 tier), do the same: warm up, wait for the tiers, run the compiled code a few
 more times, then measure.
+`web-tooling-warm` also keeps running passes until .NET has compiled fewer
+than 60 methods in 5 passes (at most 50 more; the `@warmup` lines): until
+then instrumented engine code takes up to 40% of the main thread. Its scores
+from before 2026-12-22 stopped after 18 passes and are not comparable (chai
+scored 2.2 instead of 6.5). The `@load` line is the time to load the bundle.
 Cold `octane` still includes compilation: report it separately, as start-up.
 Warm numbers taken before this rule (2026-10-04) are not comparable.
 

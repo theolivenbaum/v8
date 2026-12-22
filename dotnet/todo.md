@@ -3152,6 +3152,14 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   ones (chai: a helper instrumented at 8.8 s, optimized at 15.9 s).
   Turning TieredPGO off makes the first ten Web Tooling runs about 25%
   faster but babel 25-80% slower once warm, so .NET's default stays.
+  Measured again over 98 passes (median of the last 20, on / off): babel
+  369 / 448 ms, chai 165 / 210, acorn 288 / 328, prepack 347 / 332. The
+  instrumented code takes up to 40% of the main thread for 25 to 60 passes.
+- [ ] Maglev compile time: on the compile threads, RyuJIT is 60%, the graph 6%,
+  Reflection.Emit about 20% (10% looking up type, field and method tokens,
+  5% creating a type per function). Faster compiles would help little: two
+  compile threads instead of one make babel's warm runs 13% faster, four
+  instead of two nothing (4 cores).
 - [ ] `Array.prototype.shift` on a large array moves the whole backing store;
       V8 left-trims it in constant time. A queue drained with shift() is
       quadratic (jshint's token queue: 165 million element moves and about 14%
