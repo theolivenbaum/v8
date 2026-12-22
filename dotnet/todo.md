@@ -3144,6 +3144,16 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
       without the frame; a faster entry (the per-call transition is what
       keeps leaves in IL); code memory is never freed.
 - [ ] SIMD fast paths: elements accessors, string search, typed arrays
+- [ ] `Array.prototype.shift` on a large array moves the whole backing store;
+      V8 left-trims it in constant time. A queue drained with shift() is
+      quadratic (jshint's token queue: 165 million element moves and about 14%
+      of its steady state). Needs an offset the elements accesses honour;
+      `JSObject.Elements` is a plain field read everywhere, also by generated code.
+- [ ] Repeated Maglev compiles: 40-57% of the background compile time of
+      acorn and jshint is functions compiled again after a deopt. V8 deopts as
+      often there, but its compiles cost a thousandth. Measured without a gain
+      beyond the noise: a higher --invocation-count-for-maglev, no OSR, and a compile
+      queue ordered by hotness over cost.
 - [ ] Benchmarks: test/js-perf-test, JetStream-like, against the oracle
 
 ## Merge cleanups

@@ -604,17 +604,25 @@ for now, to be revisited when the reason goes away.
 - Deopt exits are shared by the checks of one frame state; the failed
   check's reason is passed to the Deoptimizer at run time (V8 has one exit
   per check, with the reason in the deopt data).
-- Exception handlers: the code body is one .NET try region; a throwing
-  node inside a JS try block stores its index in a local, and the region's
-  filtered catch clause runs that node's trampoline (the catch block's
-  exception phis from the node's frame) and re-enters the region, whose
-  first instruction dispatches to the catch block. V8 returns to a handler
+- Exception handlers: each run of throwing nodes inside a JS try block is a
+  .NET try region; a throwing node stores its index in a local, and the
+  region's filtered catch clause runs that node's trampoline (the catch
+  block's exception phis from the node's frame) and leaves to the catch
+  block. V8 returns to a handler
   address. Catch blocks are always built: V8 lazy-deopts instead when the
   handler was never used, but the interpreter does not record handler use.
   Functions with handlers are not inlined (V8 inlines them). Calls inside
   try blocks are inlined: a throw in the inlined code drops its frames
   (EnterCatchBlock pops to the optimized frame) and continues at the
   caller's catch block, as in V8.
+- Context-specialized code hangs off the feedback vector like all optimized
+  code, not off the closure, so it is dropped when the function's feedback
+  cell makes a second closure; V8 keeps it for the first closure.
+- Known calls go through `FeedbackVector.CallEntry`, a delegate that is a
+  generic call while the callee has no optimized code (V8: the dispatch
+  handle's entrypoint). Stack walks find inlined functions without a frame
+  record through the call site stored in the activation (V8: the
+  deoptimization data of the return address).
 - Select diamonds of one node: charCodeAt's out-of-bounds NaN
   (`BuiltinStringPrototypeCharCodeAtOrNaN`) and the keyed name check against
   the name's primitive (`CheckValueEqualsString` with the primitive) are one

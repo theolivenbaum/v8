@@ -691,13 +691,13 @@ disable optimization of the function, as V8's bailouts do.
 block gets an `ExceptionHandlerInfo`: the catch block's merge state merges
 the frame at the node (`MergeThrow`), and values that differ between the
 throwing nodes become exception phis whose inputs are those values, in throw
-order. In the IL the whole body is one .NET try region; a throwing node
-stores its index in a local before it runs (and -1 after), the region's
+order. In the IL each run of throwing nodes is a .NET try region of its own;
+a throwing node stores its index in a local before it runs, the region's
 filtered catch clause runs that node's trampoline (the exception phis from
 the node's values, the exception into the accumulator phi, the pending
-message) and leaves to the start of the region, whose first instruction
-dispatches to the catch block. The catch block then runs in the same
-method with the same locals. Functions with handlers are not inlined;
+message) and leaves to the catch block, which runs in the same method with
+the same locals. (One region around the body, re-entered at its top, made
+the method an irreducible loop that RyuJIT took seconds for.) Functions with handlers are not inlined;
 calls inside try blocks are (a throw in the inlined code continues at the
 caller's catch block, whose state merges the caller's frame at the call;
 EnterCatchBlock drops the inlined frames).
@@ -1004,6 +1004,38 @@ interrupt (`MaglevExecution.TryGetOsrCode`, `RunOsr`); with
 edge enters the code. OSR code starts at the loop header with the frame's
 registers as initial values; back edges of enclosing loops leave it
 (kOSREarlyExit).
+
+**Function context specialization** (MaglevCompilationInfo's
+SpecializeToFunctionContext). `FeedbackCell` counts the closures made from it
+(V8's no, one and many closures maps). A function with one closure is
+compiled with the closure and its context as constants, and context slots
+that are never reassigned fold to their values. Optimized code is on the
+feedback vector, which the closures share, so it is dropped when a second
+closure is created.
+
+**Known calls.** `CallKnownJSFunction` calls `FeedbackVector.CallEntry`, a
+delegate of the callee's arity that is always there: the direct entry of the
+vector's optimized code or, without one, a generic call. V8's callers load
+the entrypoint of the dispatch handle, which always has code.
+
+**Generic calls** (`MaglevCalls.CallWithValues*`) pass the arguments as
+values. A builtin, a call through `Function.prototype.call` and a bound
+function without bound arguments dispatch in `CallBuiltinOrBound` without a
+register window. Generic property and global accesses call the baseline
+tier's out-of-line IC entry points (`GetNamedPropertySlow` ...).
+
+**Inlined functions without frame records** (`MaglevInlinedSites`). An
+inlined function whose code only calls, throws or deoptimizes pushes no
+frame record: its activation is filled once per path, and each call stores
+its site (the bytecode offsets of the inlining chain) in the optimized
+function's activation. `InterpreterFrames` expands the site in stack walks,
+as V8 reads inlined frames from the deoptimization data.
+
+**Type tests** (`Objects/HeapObjectCasts.cs`). In precompiled code C#'s `is`
+and `as` are calls into the CLR's cast helpers, which run with profiling
+counters while the process warms up. The engine tests heap objects with
+`AsJSObject()`, `AsMap()` ..., which compare the instance type or the exact
+class inline. Use them instead of `is` on hot paths.
 
 ### 9.3 The native Maglev backend (src/codegen/x64, maglev-code-generator.cc for x64 -> `Codegen/`, `Maglev/MaglevNative*.cs`)
 
