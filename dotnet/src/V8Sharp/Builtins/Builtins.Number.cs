@@ -47,7 +47,7 @@ public static class BuiltinsNumber
     public static double ThisNumberValue(Isolate isolate, JSValue receiver, string method)
     {
         if (receiver.IsNumber) return receiver.Number;
-        if (receiver.HeapObjectOrNull is JSPrimitiveWrapper wrapper && wrapper.Value.IsNumber) return wrapper.Value.Number;
+        if (receiver.HeapObjectOrNull.AsJSPrimitiveWrapper() is { } wrapper && wrapper.Value.IsNumber) return wrapper.Value.Number;
         ThrowNotGeneric(isolate, method);
         return 0;
     }
@@ -60,7 +60,7 @@ public static class BuiltinsNumber
     /// <summary>Unwraps a Number wrapper receiver the way the C++ builtins do (IsJSPrimitiveWrapper, then IsNumber).</summary>
     static double UnwrapReceiver(Isolate isolate, JSValue value, string method)
     {
-        if (value.HeapObjectOrNull is JSPrimitiveWrapper wrapper) value = wrapper.Value;
+        if (value.HeapObjectOrNull.AsJSPrimitiveWrapper() is { } wrapper) value = wrapper.Value;
         if (!value.IsNumber) ThrowNotGeneric(isolate, method);
         return value.Number;
     }
@@ -79,7 +79,7 @@ public static class BuiltinsNumber
             //    b. If Type(prim) is BigInt, let n be the Number value for prim.
             //    c. Otherwise, let n be prim.
             JSValue prim = ObjectOps.ToNumeric(isolate, args.AtOrUndefined(1));
-            n = prim.HeapObjectOrNull is BigInt bigint ? BigInt.ToNumber(isolate, bigint) : prim;
+            n = prim.HeapObjectOrNull.AsBigInt() is { } bigint ? BigInt.ToNumber(isolate, bigint) : prim;
         }
 
         // 3. If NewTarget is undefined, return n.

@@ -43,7 +43,7 @@ public static class RuntimeClasses
     public static JSValue ThrowNotSuperConstructor(Isolate isolate, JSValue constructor, JSFunction function)
     {
         JSString superName;
-        if (constructor.HeapObjectOrNull is JSFunction constructorFunction)
+        if (constructor.HeapObjectOrNull.AsJSFunction() is { } constructorFunction)
         {
             superName = constructorFunction.Shared.Name();
         }
@@ -93,7 +93,7 @@ public static class RuntimeClasses
             {
                 prototypeParent = null;
             }
-            else if (maybePrototypeParent.HeapObjectOrNull is JSReceiver receiverParent)
+            else if (maybePrototypeParent.HeapObjectOrNull.AsJSReceiver() is { } receiverParent)
             {
                 prototypeParent = receiverParent;
             }
@@ -196,7 +196,7 @@ public static class RuntimeClasses
             if (member.IsComputed)
             {
                 key = args[member.KeyIndex];
-                if (key.HeapObjectOrNull is JSString s) key = isolate.Factory.InternalizeString(s);
+                if (key.HeapObjectOrNull.AsJSString() is { } s) key = isolate.Factory.InternalizeString(s);
             }
             else
             {
@@ -265,7 +265,7 @@ public static class RuntimeClasses
 
     static JSReceiver? GetSuperHolder(Isolate isolate, JSValue homeObjectProto, bool isLoad, in PropertyKey key)
     {
-        if (homeObjectProto.HeapObjectOrNull is JSReceiver holder) return holder;
+        if (homeObjectProto.HeapObjectOrNull.AsJSReceiver() is { } holder) return holder;
         MessageTemplate message = isLoad
             ? MessageTemplate.NonObjectPropertyLoadWithProperty
             : MessageTemplate.NonObjectPropertyStoreWithProperty;

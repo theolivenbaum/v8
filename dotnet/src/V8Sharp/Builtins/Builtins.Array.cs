@@ -75,7 +75,7 @@ public static partial class BuiltinsArray
     /// <summary>Cast&lt;FastJSArray&gt; (cast.tq CastFastJSArray).</summary>
     internal static bool IsFastJSArray(Isolate isolate, JSValue o, out JSArray array)
     {
-        if (o.HeapObjectOrNull is JSArray a && ElementsKinds.IsFastElementsKind(a.Map.ElementsKind) &&
+        if (o.HeapObjectOrNull.AsJSArray() is { } a && ElementsKinds.IsFastElementsKind(a.Map.ElementsKind) &&
             IsPrototypeInitialArrayPrototype(isolate, a.Map) && Protectors.IsNoElementsIntact(isolate))
         {
             array = a;
@@ -88,7 +88,7 @@ public static partial class BuiltinsArray
     /// <summary>Cast&lt;FastJSArrayForRead&gt;: fast or non-extensible/sealed/frozen elements.</summary>
     internal static bool IsFastJSArrayForRead(Isolate isolate, JSValue o, out JSArray array)
     {
-        if (o.HeapObjectOrNull is JSArray a && a.Map.ElementsKind <= ElementsKind.LAST_ANY_NONEXTENSIBLE_ELEMENTS_KIND &&
+        if (o.HeapObjectOrNull.AsJSArray() is { } a && a.Map.ElementsKind <= ElementsKind.LAST_ANY_NONEXTENSIBLE_ELEMENTS_KIND &&
             IsPrototypeInitialArrayPrototype(isolate, a.Map) && Protectors.IsNoElementsIntact(isolate))
         {
             array = a;
@@ -125,7 +125,7 @@ public static partial class BuiltinsArray
     /// <summary>IsJSArrayWithExtensibleFastElements.</summary>
     static bool IsJSArrayWithExtensibleFastElements(JSValue receiver, out ElementsKind kind, out JSArray array)
     {
-        if (receiver.HeapObjectOrNull is JSArray a)
+        if (receiver.HeapObjectOrNull.AsJSArray() is { } a)
         {
             array = a;
             kind = a.GetElementsKind();
@@ -196,7 +196,7 @@ public static partial class BuiltinsArray
         {
             // Holes become undefined, which a double array cannot hold.
             FixedArray result = isolate.Factory.NewFixedArray(length);
-            if (array.Elements is FixedDoubleArray doubles)
+            if (array.Elements.AsFixedDoubleArray() is { } doubles)
             {
                 for (int i = 0; i < length; i++) result[i] = doubles.IsTheHole(i) ? JSValue.Undefined : JSValue.FromNumber(doubles.Data[i]);
             }
@@ -497,9 +497,9 @@ public static partial class BuiltinsArray
     public static JSValue ArrayIsArray(Isolate isolate, in BuiltinArguments args)
     {
         JSValue arg = args.AtOrUndefined(1);
+        if (arg.HeapObjectOrNull.AsJSArray() is not null) return JSValue.True;
         return arg.HeapObjectOrNull switch
         {
-            JSArray => JSValue.True,
             // TODO(verwaest): Handle proxies in-place
             JSProxy => JSValue.FromBoolean(ObjectOps.IsArray(isolate, arg)),
             _ => JSValue.False,
@@ -770,7 +770,7 @@ public static partial class BuiltinsArray
     internal static bool TryFastPush(Isolate isolate, JSFunction push, JSValue receiver, JSValue value, out JSValue result)
     {
         result = default;
-        if (receiver._obj is not JSArray array) return false;
+        if (receiver._obj.AsJSArray() is not { } array) return false;
         ElementsKind kind = array.Map.ElementsKind;
         FixedArrayBase elements = array.Elements;
         switch (kind)
@@ -799,7 +799,7 @@ public static partial class BuiltinsArray
         if (length < elements.Length)
         {
             int index = (int)length;
-            if (elements is FixedDoubleArray doubles) doubles.Set(index, value._num);
+            if (elements.AsFixedDoubleArray() is { } doubles) doubles.Set(index, value._num);
             else Unsafe.As<FixedArray>(elements).Data[index] = value;
             result = array.Length = JSValue.FromNumber(length + 1);
             return true;
@@ -1256,7 +1256,7 @@ public static partial class BuiltinsArray
         args.Arguments.CopyTo(all.AsSpan(1));
 
         // Avoid a real species read to avoid extra lookups to the array constructor
-        if (receiver is JSArray receiverArray && receiverArray.HasArrayPrototype(isolate) &&
+        if (receiver.AsJSArray() is { } receiverArray && receiverArray.HasArrayPrototype(isolate) &&
             Protectors.IsArraySpeciesLookupChainIntact(isolate))
         {
             JSArray? resultArray = Fast_ArrayConcat(isolate, all);
@@ -1299,7 +1299,7 @@ public static partial class BuiltinsArray
         JSReceiver? current = receiver;
         while (current is not null)
         {
-            if (current is not JSObject obj) return false;
+            if (current.AsJSObject() is not { } obj) return false;
             if (!HasSimpleElements(obj)) return false;
             current = obj.Map.Prototype;
         }
@@ -1322,7 +1322,7 @@ public static partial class BuiltinsArray
         // and calculating total length.
         foreach (JSValue arg in args)
         {
-            if (arg.HeapObjectOrNull is not JSArray array) return null;
+            if (arg.HeapObjectOrNull.AsJSArray() is not { } array) return null;
             if (!HasOnlySimpleReceiverElements(isolate, array)) return null;
             // TODO(cbruni): support fast concatenation of DICTIONARY_ELEMENTS.
             if (!array.HasFastElements) return null;
@@ -1362,7 +1362,7 @@ public static partial class BuiltinsArray
             switch (storage)
             {
                 case FixedDoubleArray doubles:
-                    if (from is FixedDoubleArray fromDoubles)
+                    if (from.AsFixedDoubleArray() is { } fromDoubles)
                     {
                         Array.Copy(fromDoubles.Data, 0, doubles.Data, insertionIndex, len);
                     }
@@ -1378,7 +1378,7 @@ public static partial class BuiltinsArray
                     }
                     break;
                 case FixedArray objects:
-                    if (from is FixedDoubleArray fromDoubles2)
+                    if (from.AsFixedDoubleArray() is { } fromDoubles2)
                     {
                         for (int i = 0; i < len; i++)
                         {
@@ -1434,7 +1434,7 @@ public static partial class BuiltinsArray
             _hasSimpleElements = _isFixedArray ||
                 // Don't take fast path for storages that might have
                 // side effects when storing to them.
-                (!Map.IsCustomElementsReceiverMap(((JSReceiver)storage).Map) && storage is not JSTypedArray);
+                (!Map.IsCustomElementsReceiverMap(((JSReceiver)storage).Map) && storage.AsJSTypedArray() is null);
         }
 
         public bool Visit(uint i, JSValue elm)
@@ -1610,7 +1610,7 @@ public static partial class BuiltinsArray
                 break;
             }
             default:
-                if (obj is JSTypedArray typedArray)
+                if (obj.AsJSTypedArray() is { } typedArray)
                 {
                     ulong length = typedArray.GetLength();
                     if (range <= length)
@@ -1623,7 +1623,7 @@ public static partial class BuiltinsArray
                     for (uint i = 0; i < length; i++) indices.Add(i);
                     if (length == range) return;  // All indices accounted for already.
                 }
-                else if (obj is JSPrimitiveWrapper wrapper && wrapper.Value.HeapObjectOrNull is JSString s)
+                else if (obj.AsJSPrimitiveWrapper() is { } wrapper && wrapper.Value.HeapObjectOrNull.AsJSString() is { } s)
                 {
                     uint length = (uint)s.Length;
                     uint i = 0;
@@ -1647,7 +1647,7 @@ public static partial class BuiltinsArray
                 break;
         }
 
-        if (obj.Map.Prototype is JSObject prototype)
+        if (obj.Map.Prototype.AsJSObject() is { } prototype)
         {
             // The prototype will usually have no inherited element indices,
             // but we have to check.
@@ -1673,7 +1673,7 @@ public static partial class BuiltinsArray
     static void IterateElements(Isolate isolate, JSReceiver receiver, ArrayConcatVisitor visitor)
     {
         uint length;
-        if (receiver is not JSArray array)
+        if (receiver.AsJSArray() is not { } array)
         {
             JSValue val = ObjectOps.GetLengthFromArrayLike(isolate, receiver);
             if (visitor.IndexOffset + val.Number > ArrayBuiltinsUtils.kMaxSafeInteger)
@@ -1776,7 +1776,7 @@ public static partial class BuiltinsArray
     /// <summary>IsConcatSpreadable.</summary>
     static bool IsConcatSpreadable(Isolate isolate, JSValue obj)
     {
-        if (obj.HeapObjectOrNull is not JSReceiver receiver) return false;
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return false;
         if (!Protectors.IsIsConcatSpreadableLookupChainIntact(isolate) || receiver.HasProxyInPrototype(isolate))
         {
             // Slow path if @@isConcatSpreadable has been used.
@@ -1807,7 +1807,7 @@ public static partial class BuiltinsArray
             JSValue obj = args[i];
             uint lengthEstimate;
             uint elementEstimate;
-            if (obj.HeapObjectOrNull is JSArray array)
+            if (obj.HeapObjectOrNull.AsJSArray() is { } array)
             {
                 lengthEstimate = (uint)array.Length.Number;
                 if (lengthEstimate != 0)
@@ -2021,7 +2021,7 @@ public static partial class BuiltinsArray
         double maxLength = ArrayBuiltinsUtils.kMaxSafeInteger;
 
         JSValue value;
-        if (array is JSArray jsArray)
+        if (array.AsJSArray() is { } jsArray)
         {
             // If {array} is a JSArray, then the {index} must be in Unsigned32 range.
             maxLength = uint.MaxValue;
@@ -2041,7 +2041,7 @@ public static partial class BuiltinsArray
 
         if (index >= maxLength) return ArrayBuiltinsUtils.CreateIterResultObject(isolate, JSValue.Undefined, true);
 
-        if (array is JSTypedArray typedArray)
+        if (array.AsJSTypedArray() is { } typedArray)
         {
             // If we go outside of the {length}, we don't need to update the
             // [[ArrayIteratorNextIndex]] anymore, since a JSTypedArray's

@@ -207,7 +207,7 @@ public abstract class ElementsAccessor
         uint toStart, uint copySize)
     {
         uint packedSize = kPackedSizeNotKnown;
-        bool isPacked = ElementsKinds.IsFastPackedElementsKind(fromKind) && fromHolder is JSArray;
+        bool isPacked = ElementsKinds.IsFastPackedElementsKind(fromKind) && fromHolder.AsJSArray() is not null;
         if (isPacked)
         {
             packedSize = (uint)((JSArray)fromHolder).Length.Number;
@@ -401,7 +401,7 @@ public abstract class ElementsAccessor
     /// <summary>ElementsAccessorBase::GetMaxIndex.</summary>
     internal virtual long GetMaxIndex(JSObject receiver, FixedArrayBase elements)
     {
-        if (receiver is JSArray array) return (long)array.Length.Number;
+        if (receiver.AsJSArray() is { } array) return (long)array.Length.Number;
         return GetCapacityImpl(receiver, elements);
     }
 
@@ -427,7 +427,7 @@ public abstract class ElementsAccessor
         }
 
         uint packedSize = kPackedSizeNotKnown;
-        if (ElementsKinds.IsFastPackedElementsKind(fromKind) && obj is JSArray array)
+        if (ElementsKinds.IsFastPackedElementsKind(fromKind) && obj.AsJSArray() is { } array)
         {
             packedSize = (uint)array.Length.Number;
         }
@@ -1453,7 +1453,7 @@ internal abstract class FastElementsAccessor(ElementsKind kind) : ElementsAccess
     internal virtual void DeleteCommon(Isolate isolate, JSObject obj, uint entry, FixedArrayBase store)
     {
         uint storeLen = (uint)store.Length;
-        if (obj is not JSArray && entry == storeLen - 1)
+        if (obj.AsJSArray() is null && entry == storeLen - 1)
         {
             DeleteAtEnd(isolate, obj, store, entry);
             return;
@@ -1476,7 +1476,7 @@ internal abstract class FastElementsAccessor(ElementsKind kind) : ElementsAccess
         uint backingStoreLen = (uint)store.Length;
         if (backingStoreLen < kMinLengthForSparsenessCheck) return;
         uint length;
-        if (obj is JSArray array)
+        if (obj.AsJSArray() is { } array)
         {
             ObjectOps.ToArrayLength(array.Length, out length);
         }
@@ -1500,7 +1500,7 @@ internal abstract class FastElementsAccessor(ElementsKind kind) : ElementsAccess
         // Reset the counter whenever the full check is performed.
         isolate.ElementsDeletionCounter = 0;
 
-        if (obj is not JSArray)
+        if (obj.AsJSArray() is null)
         {
             uint i;
             for (i = entry + 1; i < length; i++)
@@ -1636,7 +1636,7 @@ internal abstract class FastElementsAccessor(ElementsKind kind) : ElementsAccess
             var entry = new InternalIndex(i);
             if (!HasEntryImpl(isolate, elements, entry)) continue;
             JSValue value = GetImpl(isolate, elements, entry);
-            if (value.HeapObjectOrNull is Name name) value = isolate.Factory.InternalizeName(name);
+            if (value.HeapObjectOrNull.AsName() is { } name) value = isolate.Factory.InternalizeName(name);
             result.Set(i, value);
         }
         return result;
@@ -2822,7 +2822,7 @@ internal abstract class SloppyArgumentsElementsAccessor(ElementsKind kind, Eleme
 
             JSValue elementK = GetImpl(isolate, elements, entry);
 
-            if (elementK.HeapObjectOrNull is AccessorPair)
+            if (elementK.HeapObjectOrNull.AsAccessorPair() is not null)
             {
                 var it = new LookupIterator(isolate, obj, k, LookupIterator.Configuration.OWN);
                 elementK = ObjectOps.GetPropertyWithAccessor(ref it);
@@ -2855,7 +2855,7 @@ internal abstract class SloppyArgumentsElementsAccessor(ElementsKind kind, Eleme
 
             JSValue elementK = GetImpl(isolate, elements, entry);
 
-            if (elementK.HeapObjectOrNull is AccessorPair)
+            if (elementK.HeapObjectOrNull.AsAccessorPair() is not null)
             {
                 var it = new LookupIterator(isolate, obj, k, LookupIterator.Configuration.OWN);
                 elementK = ObjectOps.GetPropertyWithAccessor(ref it);
@@ -2908,7 +2908,7 @@ internal sealed class SlowSloppyArgumentsElementsAccessor(DictionaryElementsAcce
     {
         var elements = (SloppyArgumentsElements)obj.Elements;
         FixedArrayBase oldArguments = elements.Arguments;
-        NumberDictionary dictionary = oldArguments is NumberDictionary nd ? nd : JSObject.NormalizeElements(isolate, obj);
+        NumberDictionary dictionary = oldArguments.AsNumberDictionary() is { } nd ? nd : JSObject.NormalizeElements(isolate, obj);
         var details = new PropertyDetails(PropertyKind.Data, attributes, PropertyCellType.NoCell);
         NumberDictionary newDictionary = NumberDictionary.Add(dictionary, index, value, details, out _);
         if (attributes != PropertyAttributes.NONE) obj.RequireSlowElements(newDictionary);
@@ -3001,7 +3001,7 @@ internal sealed class FastSloppyArgumentsElementsAccessor(FastSmiOrObjectElement
         Debug.Assert(attributes == PropertyAttributes.NONE);
         var elements = (SloppyArgumentsElements)obj.Elements;
         FixedArrayBase oldArguments = elements.Arguments;
-        if (oldArguments is NumberDictionary || oldArguments.Length < newCapacity)
+        if (oldArguments.AsNumberDictionary() is not null || oldArguments.Length < newCapacity)
         {
             GrowCapacityAndConvertImpl(isolate, obj, newCapacity);
         }

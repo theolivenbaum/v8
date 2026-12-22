@@ -65,7 +65,7 @@ public static class BuiltinsSymbol
     public static JSValue SymbolKeyFor(Isolate isolate, in BuiltinArguments args)
     {
         JSValue obj = args.AtOrUndefined(1);
-        if (obj.HeapObjectOrNull is not Symbol symbol) return isolate.ThrowTypeError(MessageTemplate.SymbolKeyFor, obj);
+        if (obj.HeapObjectOrNull.AsSymbol() is not { } symbol) return isolate.ThrowTypeError(MessageTemplate.SymbolKeyFor, obj);
         return symbol.IsInPublicSymbolTable ? symbol.Description : JSValue.Undefined;
     }
 
@@ -106,7 +106,7 @@ public static class BuiltinsSymbol
     {
         var builder = new IncrementalStringBuilder(isolate);
         builder.AppendCStringLiteral("Symbol(");
-        if (symbol.Description.HeapObjectOrNull is JSString description) builder.AppendString(description);
+        if (symbol.Description.HeapObjectOrNull.AsJSString() is { } description) builder.AppendString(description);
         builder.AppendCharacter(')');
         return builder.Finish();
     }

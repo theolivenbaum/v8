@@ -20,7 +20,7 @@ public static class BaselineSupport
         if (isolate.Flags.sparkplug_needs_short_builtins) return false;
 
         // Check if we actually have bytecode.
-        if (shared.FunctionData is not BytecodeArray) return false;
+        if (shared.FunctionData.AsBytecodeArray() is null) return false;
 
         // (No debugger: no break points and no instrumented bytecode.)
 

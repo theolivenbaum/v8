@@ -94,7 +94,7 @@ public static class BaselineExecution
     public static bool BudgetInterruptOnJumpLoopOsr(Isolate isolate, ref InterpreterState state, JSFunction function)
     {
         BytecodeBudgetInterruptWithStackCheck(isolate, function);
-        if (!isolate.UseOptimizer || function.RawFeedbackCell.Value is not FeedbackVector vector) return false;
+        if (!isolate.UseOptimizer || function.RawFeedbackCell.Value.AsFeedbackVector() is not { } vector) return false;
         ref JSValue fp = ref isolate.RegisterStack[state.Fp];
         int pc = InterpreterRuntime.FramePc(ref fp);
         var bytecode = (BytecodeArray)function.Shared.FunctionData!;

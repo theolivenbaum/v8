@@ -167,8 +167,8 @@ public static class BaselineCalls
     static bool TryGetBaselineCallee(JSValue callee, out JSFunction function, out BaselineCode code, out FeedbackVector vector)
     {
         // (A closure with Maglev code runs it: the slow path enters through InterpreterExecution.EnterFrame.)
-        if (callee._obj is JSFunction f && f.Shared.BaselineCode is { CallableDirectly: true } c &&
-            f.RawFeedbackCell.Value is FeedbackVector { MaglevCode: null } v)
+        if (callee._obj.AsJSFunction() is { } f && f.Shared.BaselineCode is { CallableDirectly: true } c &&
+            f.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: null } v)
         {
             function = f;
             code = c;
@@ -243,7 +243,7 @@ public static class BaselineCalls
         {
             return EnterInterpreted(isolate, function, bytecode, ConvertReceiver(isolate, function, receiver), new TwoArguments(arg0, arg1));
         }
-        if (callee._obj is JSFunction { Shared.BuiltinId: var builtin })
+        if (callee._obj.AsJSFunction() is { Shared.BuiltinId: var builtin })
         {
             // f.call(thisArg, x).
             if (builtin == Builtin.FunctionPrototypeCall &&
@@ -292,7 +292,7 @@ public static class BaselineCalls
 
     [MethodImpl(Inline)]
     static bool IsFunctionPrototypeCall(JSValue callee) =>
-        callee._obj is JSFunction function && function.Shared.BuiltinId == Builtin.FunctionPrototypeCall;
+        callee._obj.AsJSFunction() is { } function && function.Shared.BuiltinId == Builtin.FunctionPrototypeCall;
 
     /// <summary>Calls <paramref name="target"/> with <paramref name="thisArg"/> when it runs baseline or interpreted code.</summary>
     static bool TryEnterTarget<TArgs>(Isolate isolate, JSValue target, JSValue thisArg, TArgs args, out JSValue result)
@@ -339,7 +339,7 @@ public static class BaselineCalls
         int window = isolate.RegisterStackTop;
         if (window + length + 64 > isolate.RegisterStackLimit) return false;
         JSValue[] stack = isolate.RegisterStack;
-        if (elements is FixedArray fixedArray)
+        if (elements.AsFixedArray() is { } fixedArray)
         {
             JSValue[] data = fixedArray.Data;
             for (int i = 0; i < length; i++)
@@ -349,7 +349,7 @@ public static class BaselineCalls
                 stack[window + i] = ReferenceEquals(value._obj, Oddball.TheHole) ? default : value;
             }
         }
-        else if (elements is FixedDoubleArray doubles)
+        else if (elements.AsFixedDoubleArray() is { } doubles)
         {
             for (int i = 0; i < length; i++) stack[window + i] = doubles.IsTheHole(i) ? default : JSValue.FromNumber(doubles.GetScalar(i));
         }
@@ -370,7 +370,7 @@ public static class BaselineCalls
     [MethodImpl(Inline)]
     static bool TryGetInterpretedCallee(JSValue callee, out JSFunction function, out BytecodeArray bytecode)
     {
-        if (callee._obj is JSFunction f && f.Shared is { FunctionData: BytecodeArray b, HasBuiltinId: false, IsClassConstructor: false,
+        if (callee._obj.AsJSFunction() is { } f && f.Shared is { FunctionData: BytecodeArray b, HasBuiltinId: false, IsClassConstructor: false,
                 BaselineCode: null })
         {
             function = f;
@@ -391,7 +391,7 @@ public static class BaselineCalls
     [MethodImpl(Inline)]
     static bool TryGetMaglevCallee(JSValue callee, out JSFunction function, out MaglevCode code, out FeedbackVector vector)
     {
-        if (callee._obj is JSFunction f && f.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } c } v &&
+        if (callee._obj.AsJSFunction() is { } f && f.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } c } v &&
             !f.Shared.IsClassConstructor)
         {
             function = f;
@@ -464,9 +464,9 @@ public static class BaselineCalls
     public static JSValue Construct(Isolate isolate, FeedbackVector? fv, int slot, JSValue constructor, JSValue newTarget, int argsStart,
         int argc)
     {
-        if (constructor._obj is JSFunction function && function.RawFeedbackCell.Value is FeedbackVector vector &&
+        if (constructor._obj.AsJSFunction() is { } function && function.RawFeedbackCell.Value.AsFeedbackVector() is { } vector &&
             (vector.MaglevCode is not null || function.Shared.BaselineCode is not null) && function.Map.IsConstructor &&
-            newTarget._obj is JSReceiver newTargetReceiver)
+            newTarget._obj.AsJSReceiver() is { } newTargetReceiver)
         {
             InterpreterCalls.CollectConstructFeedback(isolate, fv, slot, constructor, newTarget);
             JSValue implicitReceiver;
@@ -475,7 +475,7 @@ public static class BaselineCalls
                 // Else: use TdzHoleValue as receiver for constructor call
                 implicitReceiver = JSValue.TheHole;
             }
-            else if (ReferenceEquals(newTargetReceiver, function) && function.PrototypeOrInitialMap is Map initialMap &&
+            else if (ReferenceEquals(newTargetReceiver, function) && function.PrototypeOrInitialMap.AsMap() is { } initialMap &&
                      !initialMap.IsDictionaryMap)
             {
                 // FastNewObject: new.target is the constructor and its initial map

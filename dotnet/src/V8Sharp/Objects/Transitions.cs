@@ -335,11 +335,9 @@ public readonly struct TransitionsAccessor
 
     public Encoding encoding => _encoding;
 
-    static Encoding GetEncoding(object? raw) => raw switch
+    static Encoding GetEncoding(object? raw) => raw.AsMap() is not null ? Encoding.WeakRef : raw.AsTransitionArray() is not null ? Encoding.FullTransitionArray : raw switch
     {
         null => Encoding.Uninitialized,
-        Map => Encoding.WeakRef,
-        TransitionArray => Encoding.FullTransitionArray,
         PrototypeInfo => Encoding.PrototypeInfo,
         MigrationTarget => Encoding.MigrationTarget,
         _ => throw new InvalidOperationException("unexpected raw transitions"),
@@ -350,7 +348,7 @@ public readonly struct TransitionsAccessor
     /// <summary>TestTransitionsAccessor::transitions (the full transition array).</summary>
     internal TransitionArray TransitionArrayForTesting => Transitions;
 
-    static Map? GetSimpleTransition(Map map) => map.RawTransitions as Map;
+    static Map? GetSimpleTransition(Map map) => map.RawTransitions.AsMap();
 
     static Name GetSimpleTransitionKey(Map transition) =>
         transition.InstanceDescriptors.GetKey(transition.LastAdded());
@@ -365,7 +363,7 @@ public readonly struct TransitionsAccessor
 
     public static bool IsSpecialTransition(Name name)
     {
-        if (name is not Symbol) return false;
+        if (name.AsSymbol() is null) return false;
         return ReferenceEquals(name, ReadOnlyRoots.nonextensible_symbol) ||
                ReferenceEquals(name, ReadOnlyRoots.sealed_symbol) ||
                ReferenceEquals(name, ReadOnlyRoots.frozen_symbol) ||
@@ -559,7 +557,7 @@ public readonly struct TransitionsAccessor
     public static bool CanHaveMoreTransitions(Isolate isolate, Map map)
     {
         if (map.IsDictionaryMap) return false;
-        if (map.RawTransitions is TransitionArray array)
+        if (map.RawTransitions.AsTransitionArray() is { } array)
         {
             return array.NumberOfTransitions < kMaxNumberOfTransitions;
         }
@@ -644,7 +642,7 @@ public readonly struct TransitionsAccessor
     /// <summary>TransitionsAccessor::GetPrototypeTransition.</summary>
     public static Map? GetPrototypeTransition(Isolate isolate, Map map, JSReceiver? prototype)
     {
-        if (map.RawTransitions is not TransitionArray array || array.PrototypeTransitions is null) return null;
+        if (map.RawTransitions.AsTransitionArray() is not { } array || array.PrototypeTransitions is null) return null;
         foreach (Map target in array.PrototypeTransitions)
         {
             if (ReferenceEquals(target.Prototype, prototype)) return target;

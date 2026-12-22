@@ -228,7 +228,7 @@ public partial class JSObject : JSReceiver
     /// </summary>
     internal JSObject CloneShallow()
     {
-        if (this is JSArray array) return new JSArray(array);
+        if (this.AsJSArray() is { } array) return new JSArray(array);
         return CloneShallowCore();
     }
 
@@ -356,7 +356,7 @@ public partial class JSObject : JSReceiver
     /// <summary>JSObject::DictionaryPropertyAt.</summary>
     public static JSValue DictionaryPropertyAt(Isolate isolate, JSObject obj, InternalIndex dictIndex)
     {
-        if (obj is JSGlobalObject global) return global.GlobalDictionary.ValueAt(dictIndex);
+        if (obj.AsJSGlobalObject() is { } global) return global.GlobalDictionary.ValueAt(dictIndex);
         return obj.PropertyDictionary.ValueAt(dictIndex);
     }
 
@@ -507,7 +507,7 @@ public struct PrototypeIterator
     /// <summary>PrototypeIterator::HasAccess: Isolate::MayAccess for access-checked objects.</summary>
     public readonly bool HasAccess()
     {
-        if (_object is not JSObject obj || !obj.Map.IsAccessCheckNeeded) return true;
+        if (_object.AsJSObject() is not { } obj || !obj.Map.IsAccessCheckNeeded) return true;
         Context? context = _isolate.Context;
         return context is null || _isolate.MayAccess(context.NativeContext, obj);
     }
@@ -548,7 +548,7 @@ public struct PrototypeIterator
 
     public bool AdvanceFollowingProxiesIgnoringAccessChecks()
     {
-        if (_object is JSProxy proxy)
+        if (_object.AsJSProxy() is { } proxy)
         {
             // Due to possible __proto__ recursion limit the number of Proxies
             // we visit to an arbitrarily chosen large number.

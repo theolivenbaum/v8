@@ -71,7 +71,7 @@ public sealed class JSMessageObject : HeapObject
         return info.Column;
     }
 
-    public JSString GetSource() => Script.Source.HeapObjectOrNull as JSString ?? ReadOnlyRoots.empty_string;
+    public JSString GetSource() => Script.Source.HeapObjectOrNull.AsJSString() ?? ReadOnlyRoots.empty_string;
 
     public JSString GetSourceLine(Isolate isolate)
     {
@@ -136,7 +136,7 @@ public static class MessageHandler
     {
         string str = GetLocalizedMessage(isolate, message);
         if (loc is null) return str;
-        string data = loc.Script.Name.HeapObjectOrNull is JSString s ? s.ToCString() : "<unknown>";
+        string data = loc.Script.Name.HeapObjectOrNull.AsJSString() is { } s ? s.ToCString() : "<unknown>";
         return $"{data}:{loc.StartPos}: {str}";
     }
 }
@@ -204,7 +204,7 @@ public static class ErrorUtils
 
         JSValue errorStack = JSValue.Undefined;
         StackTraceCollection collection = StackTraceCollection.Enabled;
-        if (original.HeapObjectOrNull is JSObject maybeErrorObject)
+        if (original.HeapObjectOrNull.AsJSObject() is { } maybeErrorObject)
         {
             try
             {
@@ -263,7 +263,7 @@ public static class ErrorUtils
         // When we're passed a JSFunction as new target, we can skip frames until that
         // specific function is seen instead of unconditionally skipping the first
         // frame.
-        if (newTarget.HeapObjectOrNull is JSFunction)
+        if (newTarget.HeapObjectOrNull.AsJSFunction() is not null)
         {
             mode = FrameSkipMode.SKIP_UNTIL_SEEN;
             caller = newTarget;
@@ -277,7 +277,7 @@ public static class ErrorUtils
     {
         // 1. If NewTarget is undefined, let newTarget be the active function object,
         // else let newTarget be NewTarget.
-        JSReceiver newTargetRecv = newTarget.HeapObjectOrNull as JSReceiver ?? target;
+        JSReceiver newTargetRecv = newTarget.HeapObjectOrNull.AsJSReceiver() ?? target;
 
         // 2. Let O be ? OrdinaryCreateFromConstructor(newTarget, "%ErrorPrototype%",
         //    « [[ErrorData]] »).
@@ -305,7 +305,7 @@ public static class ErrorUtils
             //   a. Let cause be ? Get(options, "cause").
             //   b. Perform ! CreateNonEnumerableDataPropertyOrThrow(O, "cause", cause).
             Name causeString = ReadOnlyRoots.cause_string;
-            if (options.HeapObjectOrNull is JSReceiver jsOptions)
+            if (options.HeapObjectOrNull.AsJSReceiver() is { } jsOptions)
             {
                 if (JSReceiver.HasProperty(isolate, jsOptions, causeString))
                 {
@@ -334,7 +334,7 @@ public static class ErrorUtils
     {
         // 1. Let O be the this value.
         // 2. If Type(O) is not Object, throw a TypeError exception.
-        if (receiver.HeapObjectOrNull is not JSReceiver recv)
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is not { } recv)
         {
             isolate.ThrowTypeError(MessageTemplate.IncompatibleMethodReceiver,
                 isolate.Factory.NewStringFromAsciiChecked("Error.prototype.toString"), receiver);
@@ -397,7 +397,7 @@ public static class ErrorUtils
     {
         var builder = new IncrementalStringBuilder(isolate);
         builder.AppendString(ObjectOps.TypeOf(isolate, obj));
-        if (obj.HeapObjectOrNull is JSString s)
+        if (obj.HeapObjectOrNull.AsJSString() is { } s)
         {
             builder.AppendCStringLiteral(" \"");
             // This threshold must be sufficiently far below String::kMaxLength that
@@ -514,7 +514,7 @@ public static class ErrorUtils
         // Try to extract the property name from the given key, if any.
         if (key is JSValue keyValue)
         {
-            maybePropertyName = keyValue.HeapObjectOrNull is JSString keyString
+            maybePropertyName = keyValue.HeapObjectOrNull.AsJSString() is { } keyString
                 ? keyString
                 : ObjectOps.NoSideEffectsToMaybeString(isolate, keyValue);
         }
@@ -620,7 +620,7 @@ public static class ErrorUtils
             return formatted;
         }
 
-        if (lookup.ErrorStack.HeapObjectOrNull is FixedArray callSiteInfos)
+        if (lookup.ErrorStack.HeapObjectOrNull.AsFixedArray() is { } callSiteInfos)
         {
             JSObject errorObject = lookup.ErrorStackSymbolHolder!;
             JSValue formattedStack = FormatStackTrace(isolate, errorObject, callSiteInfos);
@@ -638,7 +638,7 @@ public static class ErrorUtils
         StackPropertyLookupResult lookup = GetErrorStackProperty(isolate, maybeErrorObject);
         // Do nothing in case |maybe_error_object| is not an Error, i.e. its
         // prototype doesn't contain objects with |error_stack_symbol| property.
-        if (lookup.ErrorStackSymbolHolder is not JSObject errorObject) return;
+        if (lookup.ErrorStackSymbolHolder.AsJSObject() is not { } errorObject) return;
         if (lookup.ErrorStack.HeapObjectOrNull is ErrorStackData data)
         {
             data.FormattedStack = formattedStack;
@@ -705,13 +705,13 @@ public static class ErrorUtils
             // If there's a user-specified "prepareStackTrace" function, call it on
             // the frames and use its result.
             JSValue prepareStackTrace = JSReceiver.GetProperty(isolate, globalError, isolate.Factory.InternalizeString("prepareStackTrace"));
-            if (prepareStackTrace.HeapObjectOrNull is JSFunction)
+            if (prepareStackTrace.HeapObjectOrNull.AsJSFunction() is not null)
             {
                 isolate.FormattingStackTrace = true;
                 try
                 {
                     JSArray sites = GetStackFrames(isolate, errorContext, callSiteInfos);
-                    JSValue receiverArg = error is JSGlobalObject global ? JSValue.FromObject(global.GlobalProxy) : error;
+                    JSValue receiverArg = error.AsJSGlobalObject() is { } global ? JSValue.FromObject(global.GlobalProxy) : error;
                     return Execution.Call(isolate, prepareStackTrace, globalError, [receiverArg, sites]);
                 }
                 finally

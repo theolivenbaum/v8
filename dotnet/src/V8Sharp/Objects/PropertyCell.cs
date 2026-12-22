@@ -48,7 +48,7 @@ public sealed class PropertyCell : HeapObject
     {
         // TODO(dcarney): double->smi and smi->double transition from kConstant
         if (cell.Value.IsSmi && value.IsSmi) return true;
-        if (cell.Value.HeapObjectOrNull is JSReceiver a && value.HeapObjectOrNull is JSReceiver b)
+        if (cell.Value.HeapObjectOrNull.AsJSReceiver() is { } a && value.HeapObjectOrNull.AsJSReceiver() is { } b)
         {
             Map map = b.Map;
             return ReferenceEquals(a.Map, map) && map.IsStable;

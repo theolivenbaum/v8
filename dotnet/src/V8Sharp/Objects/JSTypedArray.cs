@@ -182,7 +182,7 @@ public sealed partial class JSTypedArray(Map map) : JSArrayBufferView(map)
     public static JSTypedArray Validate(Isolate isolate, JSValue receiver, string methodName,
         TypedArrayAccessMode accessMode = TypedArrayAccessMode.kRead)
     {
-        if (receiver.HeapObjectOrNull is not JSTypedArray array)
+        if (receiver.HeapObjectOrNull.AsJSTypedArray() is not { } array)
         {
             isolate.ThrowTypeError(MessageTemplate.NotTypedArray);
             return null!;

@@ -45,17 +45,17 @@ public static class MaglevBuiltins
         v._obj is { } o && o.InstanceType <= InstanceTypeChecks.LastString && Unsafe.As<JSString>(o).IsInternalized;
 
     [MethodImpl(Inline)]
-    public static bool IsSymbol(JSValue v) => v._obj is Symbol;
+    public static bool IsSymbol(JSValue v) => v._obj.AsSymbol() is not null;
 
     [MethodImpl(Inline)]
     public static bool IsJSReceiver(JSValue v) => v._obj is { } o && o.InstanceType >= InstanceTypeChecks.FirstJSReceiver;
 
     [MethodImpl(Inline)]
     public static bool IsStringOrStringWrapper(JSValue v) =>
-        v._obj is { } o && (o.InstanceType <= InstanceTypeChecks.LastString || o is JSPrimitiveWrapper { Value._obj: JSString });
+        v._obj is { } o && (o.InstanceType <= InstanceTypeChecks.LastString || o.AsJSPrimitiveWrapper() is { Value._obj: JSString });
 
     [MethodImpl(Inline)]
-    public static JSValue UnwrapStringWrapper(JSValue v) => v._obj is JSPrimitiveWrapper w ? w.Value : v;
+    public static JSValue UnwrapStringWrapper(JSValue v) => v._obj.AsJSPrimitiveWrapper() is { } w ? w.Value : v;
 
     [MethodImpl(Inline)]
     public static bool IsJSReceiverOrNullOrUndefined(JSValue v) =>
@@ -394,17 +394,17 @@ public static class MaglevBuiltins
 
     [MethodImpl(Inline)]
     public static int LoadFixedArrayLength(JSValue elements) =>
-        elements._obj is FixedArray f ? f._data.Length : Unsafe.As<FixedArrayBase>(elements._obj!).Length;
+        elements._obj.AsFixedArray() is { } f ? f._data.Length : Unsafe.As<FixedArrayBase>(elements._obj!).Length;
 
     [MethodImpl(Inline)]
     public static JSValue LoadFixedArrayElement(JSValue elements, int index) => Unsafe.As<FixedArray>(elements._obj!)._data[index];
 
     /// <summary>The array of a FixedArray, or null for other elements (no access follows then).</summary>
     [MethodImpl(Inline)]
-    public static JSValue[]? FixedArrayDataOf(JSValue elements) => (elements._obj as FixedArray)?._data;
+    public static JSValue[]? FixedArrayDataOf(JSValue elements) => (elements._obj.AsFixedArray())?._data;
 
     [MethodImpl(Inline)]
-    public static double[]? FixedDoubleArrayDataOf(JSValue elements) => (elements._obj as FixedDoubleArray)?._data;
+    public static double[]? FixedDoubleArrayDataOf(JSValue elements) => (elements._obj.AsFixedDoubleArray())?._data;
 
     [MethodImpl(Inline)]
     public static void StoreDoubleData(double[] data, int index, double value)
@@ -440,7 +440,7 @@ public static class MaglevBuiltins
     [MethodImpl(Outline)]
     public static void KeyedStoreICMegamorphic(Isolate isolate, FeedbackVector? fv, int slot, JSValue obj, JSValue key, JSValue value)
     {
-        if (obj._obj is JSTypedArray a && key.IsNumber && value.IsNumber && !a.IsVariableLength && !a.IsBigIntArray)
+        if (obj._obj.AsJSTypedArray() is { } a && key.IsNumber && value.IsNumber && !a.IsVariableLength && !a.IsBigIntArray)
         {
             JSArrayBuffer buffer = a.Buffer;
             double k = key.Number;
@@ -571,7 +571,7 @@ public static class MaglevBuiltins
     /// <summary>The slow path of CheckMapsWithMigration: migrates a deprecated map, then checks the maps again.</summary>
     public static bool MigrateAndCheckMaps(Isolate isolate, JSValue value, Map[] maps)
     {
-        if (value._obj is not JSObject o || !o.Map.IsDeprecated) return false;
+        if (value._obj.AsJSObject() is not { } o || !o.Map.IsDeprecated) return false;
         if (!JSObject.TryMigrateInstance(isolate, o)) return false;
         return Array.IndexOf(maps, o.Map) >= 0;
     }
@@ -584,7 +584,7 @@ public static class MaglevBuiltins
     /// </summary>
     public static JSValue MigrateMapIfNeeded(Isolate isolate, JSValue map, JSValue obj)
     {
-        if (map._obj is not Map { IsDeprecated: true } || obj._obj is not JSObject o) return map;
+        if (map._obj.AsMap() is not { IsDeprecated: true } || obj._obj.AsJSObject() is not { } o) return map;
         JSObject.TryMigrateInstance(isolate, o);
         return o.Map;
     }
@@ -595,7 +595,7 @@ public static class MaglevBuiltins
     /// </summary>
     public static void TryMigrateInstanceAndMarkMapAsMigrationTarget(Isolate isolate, JSValue value)
     {
-        if (value._obj is not JSObject o || !o.Map.IsDeprecated) return;
+        if (value._obj.AsJSObject() is not { } o || !o.Map.IsDeprecated) return;
         if (JSObject.TryMigrateInstance(isolate, o)) o.Map.IsMigrationTarget = true;
     }
 
@@ -611,7 +611,7 @@ public static class MaglevBuiltins
     public static bool ValueEqualsString(JSValue value, JSString expected, JSValue primitive)
     {
         if (ReferenceEquals(value._obj, expected)) return true;
-        if (value._obj is JSString s) return JSString.Equals(s, expected);
+        if (value._obj.AsJSString() is { } s) return JSString.Equals(s, expected);
         return !primitive.IsTheHole && value.IsIdenticalTo(primitive);
     }
 
@@ -636,7 +636,7 @@ public static class MaglevBuiltins
             int index = (int)d;
             return index == d ? index : long.MinValue;
         }
-        if (value._obj is JSString s && s.AsArrayIndex(out uint u) && u <= int.MaxValue) return (int)u;
+        if (value._obj.AsJSString() is { } s && s.AsArrayIndex(out uint u) && u <= int.MaxValue) return (int)u;
         return long.MinValue;
     }
 
@@ -712,7 +712,7 @@ public static class MaglevBuiltins
             var grown = new FixedDoubleArray(capacity);
             // An empty double array's elements are the empty FixedArray.
             int oldLength = 0;
-            if (elements is FixedDoubleArray old)
+            if (elements.AsFixedDoubleArray() is { } old)
             {
                 Array.Copy(old._data, grown._data, old.Length);
                 oldLength = old.Length;
@@ -767,13 +767,13 @@ public static class MaglevBuiltins
     [MethodImpl(Inline)]
     public static int StringLength(JSValue s) => 
         // (A flat string's length without a virtual call; ropes and slices are rarer.)
-        s._obj is SeqString seq ? seq.Value.Length : Unsafe.As<JSString>(s._obj!).Length;
+        s._obj.AsSeqString() is { } seq ? seq.Value.Length : Unsafe.As<JSString>(s._obj!).Length;
 
     [MethodImpl(Inline)]
     public static int StringCharCodeAt(JSValue s, int index)
     {
         JSString str = Unsafe.As<JSString>(s._obj!);
-        return str is SeqString seq ? seq.Value[index] : str.Get(index);
+        return str.AsSeqString() is { } seq ? seq.Value[index] : str.Get(index);
     }
 
     /// <summary>StringAt: the one-character string at an index the code checked (as LoadIndexedString).</summary>
@@ -1233,12 +1233,12 @@ public sealed class LiteralShape
     public static LiteralShape? TryCreate(JSObject boilerplate, int depth)
     {
         if (depth > 3 || boilerplate.Map.IsDeprecated || !boilerplate.HasFastProperties) return null;
-        if (boilerplate is JSArray array)
+        if (boilerplate.AsJSArray() is { } array)
         {
             if (!ElementsKinds.IsFastElementsKind(array.Map.ElementsKind)) return null;
-            if (array.Elements is FixedArray elements)
+            if (array.Elements.AsFixedArray() is { } elements)
             {
-                for (int i = 0; i < elements.Length; i++) if (elements._data[i].HeapObjectOrNull is JSObject) return null;
+                for (int i = 0; i < elements.Length; i++) if (elements._data[i].HeapObjectOrNull.AsJSObject() is not null) return null;
             }
             return new LiteralShape { Boilerplate = boilerplate };
         }
@@ -1252,7 +1252,7 @@ public sealed class LiteralShape
             PropertyDetails details = descriptors.GetDetails(new InternalIndex(i));
             if (details.Location != PropertyLocation.Field) continue;
             FieldIndex index = FieldIndex.ForDetails(map, details);
-            if (boilerplate.RawFastPropertyAt(index).HeapObjectOrNull is JSObject value)
+            if (boilerplate.RawFastPropertyAt(index).HeapObjectOrNull.AsJSObject() is { } value)
             {
                 if (TryCreate(value, depth + 1) is not { } child) return null;
                 (nested ??= []).Add((index, child));

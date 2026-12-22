@@ -34,7 +34,7 @@ public static class BuiltinFastPaths
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryCall0(Isolate isolate, JSValue callee, JSValue receiver, out JSValue result)
     {
-        if (callee._obj is JSFunction function && function.Shared.BuiltinId != Builtin.NoBuiltinId)
+        if (callee._obj.AsJSFunction() is { } function && function.Shared.BuiltinId != Builtin.NoBuiltinId)
         {
             return TryCall0(isolate, function.Shared.BuiltinId, receiver, out result);
         }
@@ -61,7 +61,7 @@ public static class BuiltinFastPaths
             case Builtin.TypedArrayPrototypeLength:
                 // The getter (typed_array.tq) on an attached fixed-length array:
                 // JSTypedArray::length.
-                if (receiver._obj is JSTypedArray typedArray && TypedArrayElementsOps.TryGetFixedLength(typedArray, out ulong length))
+                if (receiver._obj.AsJSTypedArray() is { } typedArray && TypedArrayElementsOps.TryGetFixedLength(typedArray, out ulong length))
                 {
                     result = JSValue.FromNumber(length);
                     return true;
@@ -76,7 +76,7 @@ public static class BuiltinFastPaths
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryCall1(Isolate isolate, JSValue callee, JSValue receiver, JSValue arg0, out JSValue result)
     {
-        if (callee._obj is JSFunction function && function.Shared.BuiltinId != Builtin.NoBuiltinId)
+        if (callee._obj.AsJSFunction() is { } function && function.Shared.BuiltinId != Builtin.NoBuiltinId)
         {
             return TryCall1(isolate, function, receiver, arg0, out result);
         }
@@ -114,7 +114,7 @@ public static class BuiltinFastPaths
                 case Builtin.StringPrototypeCharCodeAt:
                 case Builtin.StringPrototypeCharAt:
                 case Builtin.StringPrototypeCodePointAt:
-                    if (receiver.StringOrNull is JSString s)
+                    if (receiver.StringOrNull.AsJSString() is { } s)
                     {
                         // GenerateStringAt with a Smi position.
                         int index = (int)x;
@@ -130,7 +130,7 @@ public static class BuiltinFastPaths
                             return true;
                         }
                         if (id == Builtin.StringPrototypeCodePointAt) break;
-                        char c = s is SeqString seq ? seq.Value[index] : s.Get(index);
+                        char c = s.AsSeqString() is { } seq ? seq.Value[index] : s.Get(index);
                         result = id == Builtin.StringPrototypeCharCodeAt
                             ? JSValue.FromInt(c)
                             : BuiltinsString.StringFromSingleCharCode(isolate, c);
@@ -150,7 +150,7 @@ public static class BuiltinFastPaths
         {
             return true;
         }
-        if (id == Builtin.StringPrototypeIndexOf && arg0._obj is JSString search && receiver.StringOrNull is JSString subject)
+        if (id == Builtin.StringPrototypeIndexOf && arg0._obj.AsJSString() is { } search && receiver.StringOrNull.AsJSString() is { } subject)
         {
             // StringPrototypeIndexOf (string-indexof.tq) with a String receiver
             // and search string and no position: StringIndexOf from 0.
@@ -176,7 +176,7 @@ public static class BuiltinFastPaths
     public static bool TryCall2(Isolate isolate, JSValue callee, JSValue receiver, JSValue arg0, JSValue arg1, out JSValue result)
     {
         if (TryCall2(callee, arg0, arg1, out result)) return true;
-        if (receiver._obj is { IsString: true } && callee._obj is JSFunction function && function.Shared.BuiltinId != Builtin.NoBuiltinId)
+        if (receiver._obj is { IsString: true } && callee._obj.AsJSFunction() is { } function && function.Shared.BuiltinId != Builtin.NoBuiltinId)
         {
             Builtin id = function.Shared.BuiltinId;
             if (IsRegExpStringBuiltin(isolate, id, receiver, arg0, arg1, 2) && IsSameRealm(isolate, function))
@@ -226,7 +226,7 @@ public static class BuiltinFastPaths
                 result = resultLength == 0 ? ReadOnlyRoots.empty_string : BuiltinsString.SubString(isolate, s, start, start + resultLength);
                 return true;
             }
-            case Builtin.StringPrototypeIndexOf when arg0._obj is JSString search && arg1._obj == NumberTag.Instance:
+            case Builtin.StringPrototypeIndexOf when arg0._obj.AsJSString() is { } search && arg1._obj == NumberTag.Instance:
                 result = JSValue.FromInt(BuiltinsString.StringIndexOf(s, search, BuiltinsString.ClampToIndexRange(isolate, arg1, length)));
                 return true;
         }
@@ -276,7 +276,7 @@ public static class BuiltinFastPaths
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryCall2(JSValue callee, JSValue arg0, JSValue arg1, out JSValue result)
     {
-        if (callee._obj is JSFunction function && function.Shared.BuiltinId != Builtin.NoBuiltinId &&
+        if (callee._obj.AsJSFunction() is { } function && function.Shared.BuiltinId != Builtin.NoBuiltinId &&
             arg0._obj == NumberTag.Instance && arg1._obj == NumberTag.Instance)
         {
             return TryCall2(function.Shared.BuiltinId, arg0._num, arg1._num, out result);

@@ -630,7 +630,7 @@ public static partial class BaselineBuiltins
     {
         int index = (int)indexValue.Number;
         JSValue key = cacheArray.As<FixedArray>()[index];
-        if (receiver.HeapObjectOrNull is JSReceiver r && ReferenceEquals(r.Map, cacheType.HeapObjectOrNull))
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is { } r && ReferenceEquals(r.Map, cacheType.HeapObjectOrNull))
         {
             // Enum cache in use for {receiver}, the {key} is definitely valid.
             return key;

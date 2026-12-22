@@ -101,7 +101,7 @@ public static class RuntimePromise
     /// <summary>Runtime_PromiseHookBefore / Runtime_PromiseHookAfter.</summary>
     public static JSValue PromiseHookBeforeOrAfter(Isolate isolate, PromiseHookType type, JSValue promise)
     {
-        if (promise.HeapObjectOrNull is JSPromise p) isolate.PromiseHook?.Invoke(type, p, JSValue.Undefined);
+        if (promise.HeapObjectOrNull.AsJSPromise() is { } p) isolate.PromiseHook?.Invoke(type, p, JSValue.Undefined);
         return JSValue.Undefined;
     }
 }

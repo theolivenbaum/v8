@@ -59,7 +59,7 @@ public static class RuntimeScopes
         {
             // 1. Check global objects, subjects of with, and extension objects.
             if ((context.IsNativeContext || context.IsWithContext || context.IsFunctionContext || context.IsBlockContext) &&
-                context.HasExtension() && context.ExtensionReceiver() is JSReceiver obj)
+                context.HasExtension() && context.ExtensionReceiver().AsJSReceiver() is { } obj)
             {
                 if (context.IsNativeContext)
                 {
@@ -169,7 +169,7 @@ public static class RuntimeScopes
             else if (context.IsDebugEvaluateContext)
             {
                 // Check materialized locals.
-                if (context.Extension.HeapObjectOrNull is JSReceiver extension)
+                if (context.Extension.HeapObjectOrNull.AsJSReceiver() is { } extension)
                 {
                     var it = new LookupIterator(isolate, extension, name, extension);
                     if (JSReceiver.HasProperty(ref it))
@@ -201,7 +201,7 @@ public static class RuntimeScopes
     {
         HeapObject? holder = Lookup(isolate, context, name, ContextLookupFlags.FOLLOW_CHAINS, out ContextLookupResult r);
 
-        if (holder is not null && holder is not Context && holder is not JSReceiver)
+        if (holder is not null && holder is not Context && holder.AsJSReceiver() is null)
         {
             // A SourceTextModule.
             receiver = JSValue.Undefined;
@@ -224,10 +224,10 @@ public static class RuntimeScopes
         // Otherwise, if the slot was found the holder is a context extension
         // object, subject of a with, or a global object.  We read the named
         // property from it.
-        if (holder is JSReceiver holderObject)
+        if (holder.AsJSReceiver() is { } holderObject)
         {
             JSValue value = ObjectOps.GetProperty(isolate, holderObject, name);
-            receiver = holderObject is JSGlobalObject ||
+            receiver = holderObject.AsJSGlobalObject() is not null ||
                        holderObject.Map.InstanceType == InstanceType.JSContextExtensionObjectType
                 ? JSValue.Undefined
                 : holderObject;
@@ -261,7 +261,7 @@ public static class RuntimeScopes
         }
 
         HeapObject? holder = Lookup(isolate, context, name, lookupFlags, out ContextLookupResult r);
-        if (holder is not null && holder is not Context && holder is not JSReceiver)
+        if (holder is not null && holder is not Context && holder.AsJSReceiver() is null)
         {
             // A SourceTextModule.
             if ((r.Attributes & PropertyAttributes.READ_ONLY) == 0)
@@ -329,7 +329,7 @@ public static class RuntimeScopes
 
         // If the slot was found in a context or in module imports and exports it
         // should be DONT_DELETE.
-        if (holder is not JSReceiver obj) return JSValue.False;
+        if (holder.AsJSReceiver() is not { } obj) return JSValue.False;
 
         // The slot was found in a JSReceiver, either a context extension object,
         // the global object, or the subject of a with.  Try to delete it
@@ -490,14 +490,14 @@ public static class RuntimeScopes
 
         JSObject obj;
 
-        if (r.Attributes != PropertyAttributes.ABSENT && holder is JSGlobalObject holderGlobal)
+        if (r.Attributes != PropertyAttributes.ABSENT && holder.AsJSGlobalObject() is { } holderGlobal)
         {
             // https://tc39.es/ecma262/#sec-evaldeclarationinstantiation 8.a.iv.1.b:
             // If fnDefinable is false, throw a TypeError exception.
             DeclareGlobal(isolate, holderGlobal, name, value, PropertyAttributes.NONE, isVar, RedeclarationType.kTypeError);
             return JSValue.Undefined;
         }
-        if (context.HasExtension() && context.Extension.HeapObjectOrNull is JSGlobalObject extensionGlobal)
+        if (context.HasExtension() && context.Extension.HeapObjectOrNull.AsJSGlobalObject() is { } extensionGlobal)
         {
             DeclareGlobal(isolate, extensionGlobal, name, value, PropertyAttributes.NONE, isVar, RedeclarationType.kTypeError);
             return JSValue.Undefined;

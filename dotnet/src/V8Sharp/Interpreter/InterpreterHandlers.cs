@@ -134,7 +134,7 @@ public static partial class InterpreterExecution
     /// <summary>Whether the callee is Function.prototype.call (of any realm).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static bool IsFunctionPrototypeCall(JSValue callee) =>
-        callee._obj is JSFunction function && function.Shared.BuiltinId == Builtin.FunctionPrototypeCall;
+        callee._obj.AsJSFunction() is { } function && function.Shared.BuiltinId == Builtin.FunctionPrototypeCall;
 
     /// <summary>The handler for <paramref name="map"/> in polymorphic (map, handler) feedback (LoadIC.FindPolymorphicHandler).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -272,7 +272,7 @@ public static partial class InterpreterExecution
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static bool IsInlineCallee(in JSValue callee) =>
-        callee._obj is JSFunction function &&
+        callee._obj.AsJSFunction() is { } function &&
         (uint)(function.Shared.InterpreterCallMode - InterpreterInlineCalls.kCallModeInline) <=
         InterpreterInlineCalls.kCallModeInlineSloppy - InterpreterInlineCalls.kCallModeInline;
 
@@ -310,7 +310,7 @@ public static partial class InterpreterExecution
                 HeapObject? feedback = slots[slot]._obj;
                 HeapObject? found = null;
                 if (ReferenceEquals(feedback, map)) found = slots[slot + 1]._obj;
-                else if (feedback is FixedArray polymorphic)
+                else if (feedback.AsFixedArray() is { } polymorphic)
                 {
                     // AccessorAssembler::HandlePolymorphicCase: the (map, handler) pairs.
                     JSValue[] data = polymorphic._data;
@@ -332,7 +332,7 @@ public static partial class InterpreterExecution
                     var name = InterpreterRuntime.FrameBytecode(ref fp).ConstantPoolValues![Unsigned<TS>(ref ip, 1 + S)].UncheckedAs<Name>();
                     found = icState.LoadStubCache.Get(name, map);
                 }
-                if (found is LoadHandler handler)
+                if (found.AsLoadHandler() is { } handler)
                 {
                     if (handler.OwnFieldIndex >= 0)
                     {
@@ -361,8 +361,8 @@ public static partial class InterpreterExecution
                         // has no builtin fast path, which LoadNamedOrGetter tries
                         // first): called like a CallProperty0 with the receiver.
                         JSFunction? getter =
-                            kind == LoadHandler.Kind.kAccessorFromPrototype && !map.IsDictionaryMap ? handler.Data._obj as JSFunction
-                            : kind == LoadHandler.Kind.kAccessorPair ? Unsafe.As<AccessorPair>(handler.Data._obj!).Getter._obj as JSFunction
+                            kind == LoadHandler.Kind.kAccessorFromPrototype && !map.IsDictionaryMap ? handler.Data._obj.AsJSFunction()
+                            : kind == LoadHandler.Kind.kAccessorPair ? Unsafe.As<AccessorPair>(handler.Data._obj!).Getter._obj.AsJSFunction()
                             : null;
                         if (typeof(TS) == typeof(SingleScale) && getter is not null)
                         {
@@ -394,7 +394,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         if ((handler.Holder is null ? map.IsDictionaryMap : !map.IsDictionaryMap) &&
-            (handler.Holder ?? o) is JSObject { HasFastProperties: false } holder && holder is not JSGlobalObject)
+            (handler.Holder ?? o).AsJSObject() is { HasFastProperties: false } holder && holder.AsJSGlobalObject() is null)
         {
             int S = Scale<TS>();
             var name = InterpreterRuntime.FrameBytecode(ref fp).ConstantPoolValues![Unsigned<TS>(ref ip, 1 + S)].UncheckedAs<Name>();
@@ -404,7 +404,7 @@ public static partial class InterpreterExecution
             {
                 JSValue value = dictionary.ValueAt(entry);
                 if (dictionary.DetailsAt(entry).Kind == PropertyKind.Data) return value;
-                if (typeof(TS) == typeof(SingleScale) && value._obj is AccessorPair pair && pair.Getter._obj is JSFunction getter)
+                if (typeof(TS) == typeof(SingleScale) && value._obj.AsAccessorPair() is { } pair && pair.Getter._obj.AsJSFunction() is { } getter)
                 {
                     int pc = PcOf(ref fp, ref ip);
                     if (InterpreterInlineCalls.TryEnterFast(isolate, ref st, ref fp, pc, pc + 1 + 3 * S, ref Unsafe.NullRef<JSValue>(), getter,
@@ -462,7 +462,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         int S = Scale<TS>();
-        if (Reg<TS>(ref fp, ref ip, 1)._obj is JSTypedArray array && acc._obj == NumberTag.Instance &&
+        if (Reg<TS>(ref fp, ref ip, 1)._obj.AsJSTypedArray() is { } array && acc._obj == NumberTag.Instance &&
             InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             JSValue[] slots = fv.Slots;
@@ -470,7 +470,7 @@ public static partial class InterpreterExecution
             byte[]? data = array.FastData;
             Map map = array.Map;
             if ((uint)(slot + 1) < (uint)slots.Length && ReferenceEquals(slots[slot]._obj, map) &&
-                slots[slot + 1]._obj is LoadHandler { HandlerKind: LoadHandler.Kind.kElement } &&
+                slots[slot + 1]._obj.AsLoadHandler() is { HandlerKind: LoadHandler.Kind.kElement } &&
                 data is not null && JSValue.TryGetIndex(acc._num, out int index) && (uint)index < (uint)array.FastLength &&
                 (Protectors.IsArrayBufferDetachingIntact(isolate) || !array.Buffer.WasDetached))
             {
@@ -545,7 +545,7 @@ public static partial class InterpreterExecution
                 HeapObject? feedback = slots[slot]._obj;
                 HeapObject? found = null;
                 if (ReferenceEquals(feedback, map)) found = slots[slot + 1]._obj;
-                else if (feedback is FixedArray polymorphic)
+                else if (feedback.AsFixedArray() is { } polymorphic)
                 {
                     JSValue[] data = polymorphic._data;
                     for (int i = 0; i + 1 < data.Length; i += 2)
@@ -564,7 +564,7 @@ public static partial class InterpreterExecution
                     var name = InterpreterRuntime.FrameBytecode(ref fp).ConstantPoolValues![Unsigned<TS>(ref ip, 1 + S)].UncheckedAs<Name>();
                     found = icState.StoreStubCache.Get(name, map);
                 }
-                if (found is StoreHandler handler)
+                if (found.AsStoreHandler() is { } handler)
                 {
                     if (StoreIC.TryStoreField(obj, handler, acc)) return false;
                     // StoreNamedOrSetter's setter cases (a prototype handler
@@ -572,8 +572,8 @@ public static partial class InterpreterExecution
                     // CallProperty1 with the receiver and the value.
                     StoreHandler.Kind kind = handler.HandlerKind;
                     JSFunction? setter = !handler.IsValid ? null
-                        : kind == StoreHandler.Kind.kAccessorFromPrototype ? (obj.HasFastProperties ? handler.Data._obj as JSFunction : null)
-                        : kind == StoreHandler.Kind.kAccessorPair ? Unsafe.As<AccessorPair>(handler.Data._obj!).Setter._obj as JSFunction
+                        : kind == StoreHandler.Kind.kAccessorFromPrototype ? (obj.HasFastProperties ? handler.Data._obj.AsJSFunction() : null)
+                        : kind == StoreHandler.Kind.kAccessorPair ? Unsafe.As<AccessorPair>(handler.Data._obj!).Setter._obj.AsJSFunction()
                         : null;
                     if (typeof(TS) == typeof(SingleScale) && setter is not null)
                     {
@@ -645,7 +645,7 @@ public static partial class InterpreterExecution
     {
         int S = Scale<TS>();
         JSValue key = Reg<TS>(ref fp, ref ip, 1 + S);
-        if (Reg<TS>(ref fp, ref ip, 1)._obj is JSTypedArray array && key._obj == NumberTag.Instance && acc._obj == NumberTag.Instance &&
+        if (Reg<TS>(ref fp, ref ip, 1)._obj.AsJSTypedArray() is { } array && key._obj == NumberTag.Instance && acc._obj == NumberTag.Instance &&
             InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             JSValue[] slots = fv.Slots;
@@ -653,7 +653,7 @@ public static partial class InterpreterExecution
             byte[]? data = array.FastData;
             Map map = array.Map;
             if ((uint)(slot + 1) < (uint)slots.Length && ReferenceEquals(slots[slot]._obj, map) &&
-                slots[slot + 1]._obj is StoreHandler { HandlerKind: StoreHandler.Kind.kElement, ElementsTransitionMap: null } handler &&
+                slots[slot + 1]._obj.AsStoreHandler() is { HandlerKind: StoreHandler.Kind.kElement, ElementsTransitionMap: null } handler &&
                 handler.IsValid && data is not null && JSValue.TryGetIndex(key._num, out int index) && (uint)index < (uint)array.FastLength)
             {
                 // ElementAccess.TryStoreTypedElementFast's conditions.
@@ -1052,7 +1052,7 @@ public static partial class InterpreterExecution
         JSValue cacheArray = Unsafe.Subtract(ref fp, kRegBase + pairOperand - 1);
         int slot = Unsigned<TS>(ref ip, 1 + 3 * S);
         JSValue key = cacheArray.UncheckedAs<FixedArray>()[index];
-        if (receiver.HeapObjectOrNull is JSReceiver r && ReferenceEquals(r.Map, cacheType.HeapObjectOrNull))
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is { } r && ReferenceEquals(r.Map, cacheType.HeapObjectOrNull))
         {
             // Enum cache in use for {receiver}, the {key} is definitely valid.
             return key;
@@ -1094,7 +1094,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         if (typeof(TS) != typeof(QuadrupleScale) &&
-            Reg<TS>(ref fp, ref ip, 1)._obj is JSFunction function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
+            Reg<TS>(ref fp, ref ip, 1)._obj.AsJSFunction() is { } function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             int S = Scale<TS>();
             JSValue[] slots = fv.Slots;
@@ -1157,7 +1157,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         if (typeof(TS) != typeof(QuadrupleScale) &&
-            Reg<TS>(ref fp, ref ip, 1)._obj is JSFunction function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
+            Reg<TS>(ref fp, ref ip, 1)._obj.AsJSFunction() is { } function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             int S = Scale<TS>();
             JSValue[] slots = fv.Slots;
@@ -1209,7 +1209,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         if (typeof(TS) != typeof(QuadrupleScale) &&
-            Reg<TS>(ref fp, ref ip, 1)._obj is JSFunction function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
+            Reg<TS>(ref fp, ref ip, 1)._obj.AsJSFunction() is { } function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             int S = Scale<TS>();
             JSValue[] slots = fv.Slots;
@@ -1273,7 +1273,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         if (typeof(TS) != typeof(QuadrupleScale) &&
-            Reg<TS>(ref fp, ref ip, 1)._obj is JSFunction function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
+            Reg<TS>(ref fp, ref ip, 1)._obj.AsJSFunction() is { } function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             int S = Scale<TS>();
             JSValue[] slots = fv.Slots;
@@ -1355,7 +1355,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         if (typeof(TS) != typeof(QuadrupleScale) &&
-            Reg<TS>(ref fp, ref ip, 1)._obj is JSFunction function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
+            Reg<TS>(ref fp, ref ip, 1)._obj.AsJSFunction() is { } function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             int S = Scale<TS>();
             JSValue[] slots = fv.Slots;
@@ -1404,7 +1404,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         if (typeof(TS) != typeof(QuadrupleScale) &&
-            Reg<TS>(ref fp, ref ip, 1)._obj is JSFunction function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
+            Reg<TS>(ref fp, ref ip, 1)._obj.AsJSFunction() is { } function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             int S = Scale<TS>();
             JSValue[] slots = fv.Slots;
@@ -1450,7 +1450,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         if (typeof(TS) != typeof(QuadrupleScale) &&
-            Reg<TS>(ref fp, ref ip, 1)._obj is JSFunction function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
+            Reg<TS>(ref fp, ref ip, 1)._obj.AsJSFunction() is { } function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             int S = Scale<TS>();
             JSValue[] slots = fv.Slots;
@@ -1502,7 +1502,7 @@ public static partial class InterpreterExecution
         where TS : struct, IOperandScale
     {
         if (typeof(TS) != typeof(QuadrupleScale) &&
-            Reg<TS>(ref fp, ref ip, 1)._obj is JSFunction function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
+            Reg<TS>(ref fp, ref ip, 1)._obj.AsJSFunction() is { } function && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             int S = Scale<TS>();
             JSValue[] slots = fv.Slots;
@@ -1581,7 +1581,7 @@ public static partial class InterpreterExecution
     static JSValue Construct<TS>(Isolate isolate, ref InterpreterState st, ref JSValue fp, ref byte ip, JSValue acc)
         where TS : struct, IOperandScale
     {
-        if (typeof(TS) != typeof(QuadrupleScale) && Reg<TS>(ref fp, ref ip, 1)._obj is JSFunction function &&
+        if (typeof(TS) != typeof(QuadrupleScale) && Reg<TS>(ref fp, ref ip, 1)._obj.AsJSFunction() is { } function &&
             ReferenceEquals(acc._obj, function) && InterpreterRuntime.FrameFeedbackVector(ref fp) is { } fv)
         {
             int S = Scale<TS>();

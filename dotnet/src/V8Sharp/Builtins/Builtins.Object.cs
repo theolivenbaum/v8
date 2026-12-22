@@ -122,7 +122,7 @@ public static class BuiltinsObject
         JSValue obj = args.AtOrUndefined(1);
 
         // Check if the {object} has a usable enum cache.
-        if (obj.HeapObjectOrNull is JSObject jsObject && !Map.IsCustomElementsReceiverMap(jsObject.Map))
+        if (obj.HeapObjectOrNull.AsJSObject() is { } jsObject && !Map.IsCustomElementsReceiverMap(jsObject.Map))
         {
             Map map = jsObject.Map;
             int enumLength = map.EnumLength;
@@ -148,7 +148,7 @@ public static class BuiltinsObject
 
         // Take the slow path if the {object} IsCustomElementsReceiverInstanceType or
         // has any elements.
-        if (obj.HeapObjectOrNull is JSObject jsObject && !Map.IsCustomElementsReceiverMap(jsObject.Map) && HasNoElements(jsObject))
+        if (obj.HeapObjectOrNull.AsJSObject() is { } jsObject && !Map.IsCustomElementsReceiverMap(jsObject.Map) && HasNoElements(jsObject))
         {
             Map map = jsObject.Map;
             int enumLength = map.EnumLength;
@@ -228,7 +228,7 @@ public static class BuiltinsObject
         // runtime fast path are one: JSReceiver::GetOwnValuesOrEntries with
         // try_fast_path, which walks the descriptors directly. Objects that are
         // not fast-mode JSObjects take the runtime's *SkipFastPath variants.
-        bool tryFastPath = receiver is JSObject && !receiver.Map.IsDictionaryMap;
+        bool tryFastPath = receiver.AsJSObject() is not null && !receiver.Map.IsDictionaryMap;
         FixedArray result = entries
             ? JSReceiver.GetOwnEntries(isolate, receiver, PropertyFilter.ENUMERABLE_STRINGS, tryFastPath)
             : JSReceiver.GetOwnValues(isolate, receiver, PropertyFilter.ENUMERABLE_STRINGS, tryFastPath);
@@ -256,7 +256,7 @@ public static class BuiltinsObject
                 if (key.IsElement)
                 {
                     var it = new LookupIterator(isolate, receiver, key, receiver, LookupIterator.Configuration.OWN);
-                    if (receiver is JSObject) return JSValue.FromBoolean(JSReceiver.HasProperty(ref it));
+                    if (receiver.AsJSObject() is not null) return JSValue.FromBoolean(JSReceiver.HasProperty(ref it));
                     return JSValue.FromBoolean(JSReceiver.GetPropertyAttributes(ref it) != PropertyAttributes.ABSENT);
                 }
                 return JSValue.FromBoolean(JSReceiver.HasOwnProperty(isolate, receiver, key.Name!));
@@ -309,7 +309,7 @@ public static class BuiltinsObject
             // Simulate the ToObject invocation on {receiver}.
             ObjectOps.ToObject(isolate, receiver);
         }
-        if (value.HeapObjectOrNull is not JSReceiver valueReceiver) return JSValue.False;
+        if (value.HeapObjectOrNull.AsJSReceiver() is not { } valueReceiver) return JSValue.False;
 
         // Loop through the prototype chain looking for the {receiver}.
         return JSValue.FromBoolean(JSReceiver.HasInPrototypeChain(isolate, valueReceiver, receiver));
@@ -371,7 +371,7 @@ public static class BuiltinsObject
 
         // checkstringtag: GetInterestingProperty(receiver, holder, @@toStringTag).
         JSValue tag = GetInterestingProperty(isolate, receiver, holder, ReadOnlyRoots.to_string_tag_symbol);
-        if (tag.HeapObjectOrNull is JSString tagString) return ToStringFormat(isolate, tagString);
+        if (tag.HeapObjectOrNull.AsJSString() is { } tagString) return ToStringFormat(isolate, tagString);
         return defaultTag;
     }
 
@@ -448,7 +448,7 @@ public static class BuiltinsObject
 
         // Lookup the @@toStringTag property on the {receiver_heap_object}.
         JSValue tag = JSReceiver.GetProperty(isolate, proxy, ReadOnlyRoots.to_string_tag_symbol);
-        return ToStringFormat(isolate, tag.HeapObjectOrNull as JSString ?? builtinTag);
+        return ToStringFormat(isolate, tag.HeapObjectOrNull.AsJSString() ?? builtinTag);
     }
 
     /// <summary>ObjectBuiltinsAssembler::ReturnToStringFormat: "[object " + tag + "]".</summary>
@@ -621,7 +621,7 @@ public static class BuiltinsObject
                 case LookupIterator.StateKind.ACCESSOR:
                 {
                     HeapObject maybePair = it.GetAccessors();
-                    if (maybePair is AccessorPair pair) return AccessorPair.GetComponent(pair, component);
+                    if (maybePair.AsAccessorPair() is { } pair) return AccessorPair.GetComponent(pair, component);
                     continue;
                 }
             }
@@ -649,7 +649,7 @@ public static class BuiltinsObject
     public static JSValue ObjectFreeze(Isolate isolate, in BuiltinArguments args)
     {
         JSValue obj = args.AtOrUndefined(1);
-        if (obj.HeapObjectOrNull is JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             JSReceiver.SetIntegrityLevel(isolate, receiver, JSReceiver.IntegrityLevel.FROZEN, ShouldThrow.ThrowOnError);
         }
@@ -660,7 +660,7 @@ public static class BuiltinsObject
     public static JSValue ObjectSeal(Isolate isolate, in BuiltinArguments args)
     {
         JSValue obj = args.AtOrUndefined(1);
-        if (obj.HeapObjectOrNull is JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             JSReceiver.SetIntegrityLevel(isolate, receiver, JSReceiver.IntegrityLevel.SEALED, ShouldThrow.ThrowOnError);
         }
@@ -671,7 +671,7 @@ public static class BuiltinsObject
     public static JSValue ObjectIsFrozen(Isolate isolate, in BuiltinArguments args)
     {
         JSValue obj = args.AtOrUndefined(1);
-        bool result = obj.HeapObjectOrNull is not JSReceiver receiver ||
+        bool result = obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver ||
                       JSReceiver.TestIntegrityLevel(isolate, receiver, JSReceiver.IntegrityLevel.FROZEN);
         return JSValue.FromBoolean(result);
     }
@@ -680,7 +680,7 @@ public static class BuiltinsObject
     public static JSValue ObjectIsSealed(Isolate isolate, in BuiltinArguments args)
     {
         JSValue obj = args.AtOrUndefined(1);
-        bool result = obj.HeapObjectOrNull is not JSReceiver receiver ||
+        bool result = obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver ||
                       JSReceiver.TestIntegrityLevel(isolate, receiver, JSReceiver.IntegrityLevel.SEALED);
         return JSValue.FromBoolean(result);
     }
@@ -710,7 +710,7 @@ public static class BuiltinsObject
         if (!proto.IsNull && !proto.IsJSReceiver) return JSValue.Undefined;
 
         // 3. If Type(O) is not Object, return undefined.
-        if (obj.HeapObjectOrNull is not JSReceiver receiver) return JSValue.Undefined;
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return JSValue.Undefined;
 
         // 4. Let status be ? O.[[SetPrototypeOf]](proto).
         // 5. If status is false, throw a TypeError exception.
@@ -750,7 +750,7 @@ public static class BuiltinsObject
     /// <summary>ES6 section 19.1.2.11 Object.isExtensible ( O ).</summary>
     public static JSValue ObjectIsExtensible(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.AtOrUndefined(1).HeapObjectOrNull is not JSReceiver receiver) return JSValue.False;
+        if (args.AtOrUndefined(1).HeapObjectOrNull.AsJSReceiver() is not { } receiver) return JSValue.False;
         return JSValue.FromBoolean(JSReceiver.IsExtensible(isolate, receiver));
     }
 
@@ -758,7 +758,7 @@ public static class BuiltinsObject
     public static JSValue ObjectPreventExtensions(Isolate isolate, in BuiltinArguments args)
     {
         JSValue obj = args.AtOrUndefined(1);
-        if (obj.HeapObjectOrNull is JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             JSReceiver.PreventExtensions(isolate, receiver, ShouldThrow.ThrowOnError);
         }
@@ -792,11 +792,11 @@ public static class BuiltinsObject
         // 4. Let status be ? O.[[SetPrototypeOf]](proto).
         // 5. If status is false, throw a TypeError exception.
         // 6. Return O.
-        if (obj.HeapObjectOrNull is JSProxy proxy)
+        if (obj.HeapObjectOrNull.AsJSProxy() is { } proxy)
         {
             JSProxy.SetPrototype(isolate, proxy, proto.AsOrNull<JSReceiver>(), true, ShouldThrow.ThrowOnError, fromTorque: true);
         }
-        else if (obj.HeapObjectOrNull is JSReceiver receiver)
+        else if (obj.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             JSReceiver.SetPrototype(isolate, receiver, proto, true, ShouldThrow.ThrowOnError);
         }
@@ -865,11 +865,11 @@ public static class BuiltinsObject
 
     static JSObject? ObjectFromEntriesFastCase(Isolate isolate, JSValue iterable)
     {
-        if (iterable.HeapObjectOrNull is not JSArray array || !IteratorBuiltins.IsFastJSArrayWithNoCustomIteration(isolate, array))
+        if (iterable.HeapObjectOrNull.AsJSArray() is not { } array || !IteratorBuiltins.IsFastJSArrayWithNoCustomIteration(isolate, array))
         {
             return null;
         }
-        if (array.Elements is not FixedArray elements) return null;
+        if (array.Elements.AsFixedArray() is not { } elements) return null;
         int length = (int)array.Length.Number;
         // Validate every pair before creating properties: V8 creates properties
         // as it goes and bails out to the slow path on the first pair it
@@ -886,7 +886,7 @@ public static class BuiltinsObject
         {
             JSValue value = k < elements.Length ? elements[k] : JSValue.TheHole;
             LoadKeyValuePairNoSideEffects(isolate, value, out JSValue key, out JSValue pairValue);
-            if (key.HeapObjectOrNull is Oddball oddball && !key.IsTheHole) key = isolate.Factory.InternalizeString(oddball.ToStringValue);
+            if (key.HeapObjectOrNull.AsOddball() is { } oddball && !key.IsTheHole) key = isolate.Factory.InternalizeString(oddball.ToStringValue);
             CreateDataProperty(isolate, result, key, pairValue);
         }
         return result;
@@ -900,7 +900,7 @@ public static class BuiltinsObject
     {
         key = JSValue.Undefined;
         value = JSValue.Undefined;
-        if (o.HeapObjectOrNull is not JSArray array || !IteratorBuiltins.IsFastJSArrayForRead(isolate, array)) return false;
+        if (o.HeapObjectOrNull.AsJSArray() is not { } array || !IteratorBuiltins.IsFastJSArrayForRead(isolate, array)) return false;
         int length = (int)array.Length.Number;
         switch (array.Elements)
         {
@@ -920,7 +920,7 @@ public static class BuiltinsObject
     internal static void LoadKeyValuePair(Isolate isolate, JSValue o, out JSValue key, out JSValue value)
     {
         if (LoadKeyValuePairNoSideEffects(isolate, o, out key, out value)) return;
-        if (o.HeapObjectOrNull is not JSReceiver receiver)
+        if (o.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             isolate.ThrowTypeError(MessageTemplate.IteratorValueNotAnObject, o);
             return;
@@ -976,7 +976,7 @@ public static class BuiltinsObject
         // 2. If IsCallable(callbackfn) is false, throw a TypeError exception.
         if (!ObjectOps.IsCallable(callback)) isolate.ThrowTypeError(MessageTemplate.CalledNonCallable, callback);
 
-        if (items.HeapObjectOrNull is JSArray array && IteratorBuiltins.IsFastJSArrayWithNoCustomIteration(isolate, array))
+        if (items.HeapObjectOrNull.AsJSArray() is { } array && IteratorBuiltins.IsFastJSArrayWithNoCustomIteration(isolate, array))
         {
             // Per spec, the iterator and its next method are cached up front. This
             // means that we only need to check for no custom iteration once up

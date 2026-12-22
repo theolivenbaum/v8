@@ -12,7 +12,7 @@ public sealed partial class Isolate
     {
         // During bootstrapping, callback functions are not enabled yet.
         if (BootstrapperActive) return true;
-        if (receiver is JSGlobalProxy)
+        if (receiver.AsJSGlobalProxy() is not null)
         {
             NativeContext? receiverContext = receiver.GetCreationContext();
             if (receiverContext is null) return false;
@@ -29,7 +29,7 @@ public sealed partial class Isolate
     /// </summary>
     public bool IsAccessCheckNeeded(JSObject obj)
     {
-        if (obj is JSGlobalProxy proxy)
+        if (obj.AsJSGlobalProxy() is { } proxy)
         {
             return proxy.IsDetachedFrom(Context!.NativeContext.GlobalObject);
         }

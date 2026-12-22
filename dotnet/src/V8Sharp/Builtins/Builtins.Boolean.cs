@@ -51,7 +51,7 @@ public static class BuiltinsBoolean
     /// </summary>
     public static JSValue ToThisValue(Isolate isolate, JSValue value, PrimitiveType primitiveType, string methodName)
     {
-        JSValue v = value.HeapObjectOrNull is JSPrimitiveWrapper wrapper ? wrapper.Value : value;
+        JSValue v = value.HeapObjectOrNull.AsJSPrimitiveWrapper() is { } wrapper ? wrapper.Value : value;
         bool matches = primitiveType switch
         {
             PrimitiveType.Boolean => v.IsBoolean,

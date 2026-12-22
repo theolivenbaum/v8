@@ -41,7 +41,7 @@ public static class CloneObjectIC
     /// <summary>CloneObject: AccessorAssembler::GenerateCloneObjectIC.</summary>
     public static JSValue Clone(Isolate isolate, FeedbackVector? vector, int slot, JSValue source, int flags)
     {
-        if (source.HeapObjectOrNull is JSObject sourceObject && vector is not null)
+        if (source.HeapObjectOrNull.AsJSObject() is { } sourceObject && vector is not null)
         {
             Map sourceMap = sourceObject.Map;
             if (!sourceMap.IsDeprecated)
@@ -54,7 +54,7 @@ public static class CloneObjectIC
                     handler = vector.Slots[slot + 1];
                     if (TryHandler(isolate, sourceObject, handler, out JSObject? result)) return result!;
                 }
-                else if (feedback._obj is FixedArray polymorphic)
+                else if (feedback._obj.AsFixedArray() is { } polymorphic)
                 {
                     for (int i = 0; i < polymorphic.Length; i += FeedbackNexus.kCloneObjectPolymorphicEntrySize)
                     {
@@ -87,7 +87,7 @@ public static class CloneObjectIC
         }
         // Handlers for the CloneObjectIC stub are references to the Map of a
         // result object.
-        if (handler._obj is Map resultMap && !resultMap.IsDeprecated)
+        if (handler._obj.AsMap() is { } resultMap && !resultMap.IsDeprecated)
         {
             result = FastCloneJSObject(source, resultMap);
             return true;
@@ -228,7 +228,7 @@ public static class CloneObjectIC
     /// <summary>MigrateDeprecated (ic.cc).</summary>
     static bool MigrateDeprecated(Isolate isolate, JSValue obj)
     {
-        if (obj.HeapObjectOrNull is not JSObject receiver) return false;
+        if (obj.HeapObjectOrNull.AsJSObject() is not { } receiver) return false;
         if (!receiver.Map.IsDeprecated) return false;
         JSObject.MigrateInstance(isolate, receiver);
         return true;
@@ -395,7 +395,7 @@ public static class CloneObjectIC
         if (!transitions.HasSideStepTransitions()) return SideStepTransition.Empty;
         HeapObject result = transitions.GetSideStepTransition(SideStepTransition.Kind.CloneObject);
         // Exclude deprecated maps.
-        if (result is Map map && map.IsDeprecated) return SideStepTransition.Empty;
+        if (result.AsMap() is { } map && map.IsDeprecated) return SideStepTransition.Empty;
         return result;
     }
 
@@ -427,7 +427,7 @@ public static class CloneObjectIC
         {
             newObject = isolate.Factory.NewJSObjectWithNullProto();
         }
-        else if (source.HeapObjectOrNull is JSObject sourceObject && sourceObject.Map.OnlyHasSimpleProperties())
+        else if (source.HeapObjectOrNull.AsJSObject() is { } sourceObject && sourceObject.Map.OnlyHasSimpleProperties())
         {
             Map sourceMap = sourceObject.Map;
             // TODO(olivf, chrome:1204540) It might be interesting to pick a map with

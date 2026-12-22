@@ -68,7 +68,7 @@ public static partial class InterpreterAsync
         if (HasInstrumentation(isolate) || isolate.HasContextPromiseHooks) return false;
         // Non-JSReceiver values (Smis, strings, etc.) are guaranteed non-thenable
         // per ECMA-262 CreateResolvingFunctions step 2.d.
-        if (value.HeapObjectOrNull is not JSReceiver receiver) return true;
+        if (value.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return true;
         // JSReceiver: "then" is an interesting property, so the map's
         // may_have_interesting_properties bit tells us whether the object could
         // have a "then" own property.
@@ -107,7 +107,7 @@ public static partial class InterpreterAsync
         // intrinsics %Promise% constructor as its "constructor", we don't need
         // to allocate the wrapper promise.
         JSPromise promise;
-        if (value.HeapObjectOrNull is JSPromise valuePromise &&
+        if (value.HeapObjectOrNull.AsJSPromise() is { } valuePromise &&
             ((ReferenceEquals(valuePromise.Map.Prototype, nativeContext.PromisePrototype) &&
               Protectors.IsPromiseSpeciesLookupChainIntact(isolate)) ||
              ReferenceEquals(ObjectOps.GetProperty(isolate, valuePromise, ReadOnlyRoots.constructor_string).HeapObjectOrNull,
@@ -173,7 +173,7 @@ public static partial class InterpreterAsync
             // AwaitWithReusableClosures: lazily allocate the closures on the first
             // await, then reuse them for subsequent awaits.
             var asyncFunctionObject = (JSAsyncFunctionObject)generator;
-            if (asyncFunctionObject.AwaitResolveClosure.HeapObjectOrNull is JSFunction resolve)
+            if (asyncFunctionObject.AwaitResolveClosure.HeapObjectOrNull.AsJSFunction() is { } resolve)
             {
                 return (resolve, asyncFunctionObject.AwaitRejectClosure.As<JSFunction>());
             }
@@ -241,7 +241,7 @@ public static partial class InterpreterAsync
         // Fast path: if value is an already-fulfilled JSPromise with intact species
         // protector and no hooks/debug active, skip closures entirely and enqueue
         // an AsyncResumeTask directly.
-        if (value.HeapObjectOrNull is JSPromise jsPromise && !HasInstrumentation(isolate) && !isolate.HasContextPromiseHooks &&
+        if (value.HeapObjectOrNull.AsJSPromise() is { } jsPromise && !HasInstrumentation(isolate) && !isolate.HasContextPromiseHooks &&
             // The promise must be on the canonical initial map of this native
             // context (no own "constructor", created in this realm).
             ReferenceEquals(jsPromise.Map, nativeContext.PromiseFunction.InitialMap) &&

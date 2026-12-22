@@ -52,7 +52,7 @@ public static class RuntimeStrings
             return null;
         }
         recursionLimit--;
-        if (subject is ConsString { IsFlat: false } cons)
+        if (subject.AsConsString() is { IsFlat: false } cons)
         {
             JSString first = cons.First;
             JSString second = cons.Second!;

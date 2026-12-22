@@ -23,7 +23,7 @@ public static partial class RuntimeTest
     public static JSValue PrepareFunctionForOptimization(Isolate isolate, JSValue functionObject)
     {
         JSValue result = EnsureFeedbackVector(isolate, functionObject);
-        if (functionObject.HeapObjectOrNull is JSFunction function) MaglevCompiler.MarkForManualOptimization(function);
+        if (functionObject.HeapObjectOrNull.AsJSFunction() is { } function) MaglevCompiler.MarkForManualOptimization(function);
         return result;
     }
 
@@ -37,7 +37,7 @@ public static partial class RuntimeTest
     /// <summary>%OptimizeMaglevOnNextCall / %OptimizeFunctionOnNextCall.</summary>
     public static JSValue OptimizeMaglevOnNextCall(Isolate isolate, ReadOnlySpan<JSValue> args)
     {
-        if (args.Length < 1 || args[0].HeapObjectOrNull is not JSFunction function) return JSValue.Undefined;
+        if (args.Length < 1 || args[0].HeapObjectOrNull.AsJSFunction() is not { } function) return JSValue.Undefined;
         if (!isolate.UseOptimizer) return JSValue.Undefined;
         // CanOptimizeFunction.
         if (!function.Shared.IsCompiled && !Codegen.Compiler.CompileLazy(isolate, function)) return JSValue.Undefined;
@@ -56,7 +56,7 @@ public static partial class RuntimeTest
     {
         if (!isolate.UseOptimizer || !isolate.Flags.use_osr) return JSValue.Undefined;
         JSFunction? function = null;
-        if (args.Length > 0 && args[0].HeapObjectOrNull is JSFunction f)
+        if (args.Length > 0 && args[0].HeapObjectOrNull.AsJSFunction() is { } f)
         {
             function = f;
         }
@@ -75,10 +75,10 @@ public static partial class RuntimeTest
     /// <summary>%NeverOptimizeFunction.</summary>
     public static JSValue NeverOptimizeFunction(Isolate isolate, ReadOnlySpan<JSValue> args)
     {
-        if (args.Length > 0 && args[0].HeapObjectOrNull is JSFunction function)
+        if (args.Length > 0 && args[0].HeapObjectOrNull.AsJSFunction() is { } function)
         {
             MaglevCompiler.DisableOptimization(function.Shared, "%NeverOptimizeFunction");
-            if (function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } code })
+            if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } code })
             {
                 MaglevCompiler.InvalidateCode(isolate, code, LazyDeoptimizeReason.kTesting);
             }
@@ -89,7 +89,7 @@ public static partial class RuntimeTest
     /// <summary>%DeoptimizeFunction: invalidates the function's optimized code (activations deoptimize lazily).</summary>
     public static JSValue DeoptimizeFunction(Isolate isolate, ReadOnlySpan<JSValue> args)
     {
-        if (args.Length > 0 && args[0].HeapObjectOrNull is JSFunction function) DeoptimizeAll(isolate, function);
+        if (args.Length > 0 && args[0].HeapObjectOrNull.AsJSFunction() is { } function) DeoptimizeAll(isolate, function);
         return JSValue.Undefined;
     }
 
@@ -111,7 +111,7 @@ public static partial class RuntimeTest
 
     static void DeoptimizeAll(Isolate isolate, JSFunction function)
     {
-        if (function.RawFeedbackCell.Value is not FeedbackVector vector) return;
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is not { } vector) return;
         if (vector.MaglevCode is { } code) MaglevCompiler.InvalidateCode(isolate, code, LazyDeoptimizeReason.kTesting);
         if (vector.MaglevOsrCode is { } osr)
         {
@@ -121,5 +121,5 @@ public static partial class RuntimeTest
 
     /// <summary>%ActiveTierIsMaglev.</summary>
     public static JSValue ActiveTierIsMaglev(JSValue functionObject) =>
-        JSValue.FromBoolean(functionObject.HeapObjectOrNull is JSFunction function && TieringManager.ActiveTierIsMaglev(function));
+        JSValue.FromBoolean(functionObject.HeapObjectOrNull.AsJSFunction() is { } function && TieringManager.ActiveTierIsMaglev(function));
 }

@@ -23,13 +23,13 @@ public abstract partial class JSString
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public char Get(int index)
     {
-        if (this is SeqString s) return s.Value[index];
+        if (this.AsSeqString() is { } s) return s.Value[index];
         return GetSlow(index);
     }
 
     char GetSlow(int index)
     {
-        if (this is SlicedString sl) return sl.Parent.Flatten()[sl.Offset + index];
+        if (this.AsSlicedString() is { } sl) return sl.Parent.Flatten()[sl.Offset + index];
         return Flatten()[index];
     }
 
@@ -39,7 +39,7 @@ public abstract partial class JSString
     /// </summary>
     public static JSString Flatten(Isolate isolate, JSString str)
     {
-        if (str is ConsString cons)
+        if (str.AsConsString() is { } cons)
         {
             cons.Flatten();
             return cons.First;
@@ -50,7 +50,7 @@ public abstract partial class JSString
     /// <summary>The characters of the flattened string.</summary>
     public ReadOnlySpan<char> FlatSpan()
     {
-        if (this is SlicedString sl) return sl.AsSpan();
+        if (this.AsSlicedString() is { } sl) return sl.AsSpan();
         return Flatten().AsSpan();
     }
 

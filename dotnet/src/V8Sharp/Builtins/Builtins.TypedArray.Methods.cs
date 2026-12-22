@@ -57,7 +57,7 @@ public static partial class BuiltinsTypedArray
     static JSTypedArray EnsureValidAndReadLength(Isolate isolate, JSValue receiver, string name, out ulong length,
         MessageTemplate failMessage = MessageTemplate.TypedArrayValidateErrorOperation)
     {
-        if (receiver.HeapObjectOrNull is not JSTypedArray array)
+        if (receiver.HeapObjectOrNull.AsJSTypedArray() is not { } array)
         {
             isolate.ThrowTypeError(MessageTemplate.NotTypedArray, ArrayBuiltinsUtils.NewString(isolate, name));
             length = 0;
@@ -295,7 +295,7 @@ public static partial class BuiltinsTypedArray
         JSValue thisArg = args.AtOrUndefined(2);
 
         // ValidateTypedArray: https://tc39.es/ecma262/#sec-validatetypedarray
-        if (receiver.HeapObjectOrNull is not JSTypedArray typedArray)
+        if (receiver.HeapObjectOrNull.AsJSTypedArray() is not { } typedArray)
         {
             return isolate.ThrowTypeError(MessageTemplate.NotTypedArray);
         }
@@ -658,7 +658,7 @@ public static partial class BuiltinsTypedArray
         const string name = "%TypedArray%.prototype.set";
         // 2. Let target be the this value.
         // 3. Perform ? RequireInternalSlot(target, [[TypedArrayName]]).
-        if (args.Receiver.HeapObjectOrNull is not JSTypedArray target)
+        if (args.Receiver.HeapObjectOrNull.AsJSTypedArray() is not { } target)
         {
             return isolate.ThrowTypeError(MessageTemplate.NotTypedArray, ArrayBuiltinsUtils.NewString(isolate, name));
         }
@@ -720,7 +720,7 @@ public static partial class BuiltinsTypedArray
         }
 
         JSValue overloadedArg = args.AtOrUndefined(1);
-        if (overloadedArg.HeapObjectOrNull is JSTypedArray typedArray)
+        if (overloadedArg.HeapObjectOrNull.AsJSTypedArray() is { } typedArray)
         {
             // 4. Let srcBuffer be typedArray.[[ViewedArrayBuffer]].
             // 5. If IsDetachedBuffer(srcBuffer) is true, throw a TypeError
@@ -891,7 +891,7 @@ public static partial class BuiltinsTypedArray
 
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
-        if (args.Receiver.HeapObjectOrNull is not JSTypedArray source)
+        if (args.Receiver.HeapObjectOrNull.AsJSTypedArray() is not { } source)
         {
             return isolate.ThrowTypeError(MessageTemplate.IncompatibleMethodReceiver,
                 ArrayBuiltinsUtils.NewString(isolate, methodName), args.Receiver);
@@ -1418,7 +1418,7 @@ public static partial class BuiltinsTypedArray
         // If there is a mapping, we need to gather the values from the
         // iterables before applying the mapping.
         if (mapping) return false;
-        if (usingIterator.HeapObjectOrNull is not JSFunction) return false;
+        if (usingIterator.HeapObjectOrNull.AsJSFunction() is null) return false;
         // Check that the ArrayIterator prototype's "next" method hasn't been
         // overridden.
         if (!Protectors.IsArrayIteratorLookupChainIntact(isolate)) return false;

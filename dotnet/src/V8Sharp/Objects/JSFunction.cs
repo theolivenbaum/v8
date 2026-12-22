@@ -82,7 +82,7 @@ public sealed partial class Script : HeapObject
     public static void InitLineEnds(Script script)
     {
         if (script._lineEnds is not null) return;
-        script._lineEnds = script.Source.HeapObjectOrNull is JSString src
+        script._lineEnds = script.Source.HeapObjectOrNull.AsJSString() is { } src
             ? JSString.CalculateLineEnds(src, true)
             : [];
     }
@@ -164,7 +164,7 @@ public sealed partial class Script : HeapObject
 
         // Line end is position of the linebreak character.
         info.LineEnd = ends[info.Line];
-        if (info.LineEnd > 0 && Source.HeapObjectOrNull is JSString s &&
+        if (info.LineEnd > 0 && Source.HeapObjectOrNull.AsJSString() is { } s &&
             s.Length >= info.LineEnd && s.Get(info.LineEnd - 1) == '\r')
         {
             info.LineEnd--;
@@ -304,7 +304,7 @@ public sealed class SharedFunctionInfo : HeapObject
     public bool HasBuiltinId => BuiltinId != Builtin.NoBuiltinId;
     public bool HasUncompiledData => FunctionData is UncompiledData;
     public UncompiledData UncompiledData => (UncompiledData)FunctionData!;
-    public bool IsCompiled => !HasUncompiledData && (HasBuiltinId || FunctionData is not null);
+    public bool IsCompiled => FunctionData.AsBytecodeArray() is not null || (!HasUncompiledData && (HasBuiltinId || FunctionData is not null));
     public bool IsApiFunction => FunctionData is FunctionTemplateInfo;
 
     /// <summary>
@@ -328,13 +328,13 @@ public sealed class SharedFunctionInfo : HeapObject
     JSValue _sharedName = JSValue.Zero;
 
     public bool HasSharedName =>
-        NameOrScopeInfo is ScopeInfo si ? si.HasSharedFunctionName() : !_sharedName.IsIdenticalTo(JSValue.Zero);
+        NameOrScopeInfo.AsScopeInfo() is { } si ? si.HasSharedFunctionName() : !_sharedName.IsIdenticalTo(JSValue.Zero);
 
     /// <summary>SharedFunctionInfo::Name: the shared name or the empty string.</summary>
     public JSString Name()
     {
         if (!HasSharedName) return ReadOnlyRoots.empty_string;
-        if (NameOrScopeInfo is ScopeInfo si)
+        if (NameOrScopeInfo.AsScopeInfo() is { } si)
         {
             if (si.HasFunctionName()) return si.FunctionName().As<JSString>();
             return ReadOnlyRoots.empty_string;
@@ -344,15 +344,15 @@ public sealed class SharedFunctionInfo : HeapObject
 
     public void SetName(JSString name)
     {
-        if (NameOrScopeInfo is ScopeInfo si) si.SetFunctionName(name);
+        if (NameOrScopeInfo.AsScopeInfo() is { } si) si.SetFunctionName(name);
         else _sharedName = name;
     }
 
     /// <summary>Sets the name to kNoSharedNameSentinel (anonymous functions).</summary>
     public void ClearName() => _sharedName = JSValue.Zero;
 
-    public bool HasScopeInfo => NameOrScopeInfo is ScopeInfo;
-    public ScopeInfo ScopeInfo => NameOrScopeInfo as ScopeInfo ?? ScopeInfo.EmptyScopeInfo;
+    public bool HasScopeInfo => NameOrScopeInfo.AsScopeInfo() is not null;
+    public ScopeInfo ScopeInfo => NameOrScopeInfo.AsScopeInfo() ?? ScopeInfo.EmptyScopeInfo;
 
     /// <summary>SetScopeInfo moves the shared name onto the ScopeInfo, as V8 does.</summary>
     public void SetScopeInfo(ScopeInfo scopeInfo)
@@ -373,7 +373,7 @@ public sealed class SharedFunctionInfo : HeapObject
 
     public JSString InferredName()
     {
-        if (NameOrScopeInfo is ScopeInfo si && si.HasInferredFunctionName && si.InferredFunctionName().HeapObjectOrNull is JSString s) return s;
+        if (NameOrScopeInfo.AsScopeInfo() is { } si && si.HasInferredFunctionName && si.InferredFunctionName().HeapObjectOrNull.AsJSString() is { } s) return s;
         if (FunctionData is UncompiledData u) return u.InferredName;
         return ReadOnlyRoots.empty_string;
     }
@@ -399,7 +399,7 @@ public sealed class SharedFunctionInfo : HeapObject
 
     public int StartPosition()
     {
-        if (NameOrScopeInfo is ScopeInfo info && !info.IsEmpty()) return info.StartPosition();
+        if (NameOrScopeInfo.AsScopeInfo() is { } info && !info.IsEmpty()) return info.StartPosition();
         if (FunctionData is UncompiledData u) return u.StartPosition;
         if (HasBuiltinId) return BuiltinId == Builtin.CompileLazy ? Globals.kNoSourcePosition : 0;
         return Globals.kNoSourcePosition;
@@ -407,7 +407,7 @@ public sealed class SharedFunctionInfo : HeapObject
 
     public int EndPosition()
     {
-        if (NameOrScopeInfo is ScopeInfo info && !info.IsEmpty()) return info.EndPosition();
+        if (NameOrScopeInfo.AsScopeInfo() is { } info && !info.IsEmpty()) return info.EndPosition();
         if (FunctionData is UncompiledData u) return u.EndPosition;
         if (HasBuiltinId) return BuiltinId == Builtin.CompileLazy ? Globals.kNoSourcePosition : 0;
         return Globals.kNoSourcePosition;
@@ -435,7 +435,7 @@ public sealed class SharedFunctionInfo : HeapObject
     }
 
     public bool HasSourceCode() =>
-        Script is not null && Script.Source.HeapObjectOrNull is JSString s && s.Length > 0;
+        Script is not null && Script.Source.HeapObjectOrNull.AsJSString() is { } s && s.Length > 0;
 
     public bool IsUserJavaScript() => Script is not null && Script.IsUserJavaScript();
     public bool IsSubjectToDebugging() => IsUserJavaScript();
@@ -518,7 +518,7 @@ public sealed class SharedFunctionInfo : HeapObject
 
     public bool IsWrapped => SyntaxKind == FunctionSyntaxKind.Wrapped;
     public bool IsClassConstructor => Globals.IsClassConstructor(Kind);
-    public bool IsScript => IsToplevel && NameOrScopeInfo is ScopeInfo si && si.IsScriptScope;
+    public bool IsScript => IsToplevel && NameOrScopeInfo.AsScopeInfo() is { } si && si.IsScriptScope;
 
     // --- parameter counts ---------------------------------------------------
 
@@ -630,7 +630,7 @@ public sealed class FeedbackCell : HeapObject
         // vector; V8Sharp's code is always on the vector, which the closures
         // share, so it goes when the second one is created (running
         // activations are the first closure's and finish in it).
-        if (_closures == kManyClosures && Value is FeedbackVector { MaglevCode.SpecializedToFunctionContext: true } vector)
+        if (_closures == kManyClosures && Value.AsFeedbackVector() is { MaglevCode.SpecializedToFunctionContext: true } vector)
         {
             vector.SetMaglevCode(null);
         }
@@ -669,7 +669,7 @@ public abstract class JSFunctionOrBoundFunctionOrWrappedFunction : JSObject
         // underlying internal length.
         AccessorInfo functionLengthAccessor = Accessors.FunctionLengthAccessor;
         var lengthLookup = new LookupIterator(isolate, target, ReadOnlyRoots.length_string, target, LookupIterator.Configuration.OWN);
-        if (target is not JSFunction || lengthLookup.State != LookupIterator.StateKind.ACCESSOR ||
+        if (target.AsJSFunction() is null || lengthLookup.State != LookupIterator.StateKind.ACCESSOR ||
             !ReferenceEquals(lengthLookup.GetAccessors(), functionLengthAccessor))
         {
             JSValue length = JSValue.Zero;
@@ -694,13 +694,13 @@ public abstract class JSFunctionOrBoundFunctionOrWrappedFunction : JSObject
         // underlying internal name.
         AccessorInfo functionNameAccessor = Accessors.FunctionNameAccessor;
         var nameLookup = new LookupIterator(isolate, target, ReadOnlyRoots.name_string, target);
-        if (target is not JSFunction || nameLookup.State != LookupIterator.StateKind.ACCESSOR ||
+        if (target.AsJSFunction() is null || nameLookup.State != LookupIterator.StateKind.ACCESSOR ||
             !ReferenceEquals(nameLookup.GetAccessors(), functionNameAccessor) ||
             (nameLookup.IsFound && !nameLookup.HolderIsReceiver()))
         {
             JSValue targetName = ObjectOps.GetProperty(ref nameLookup);
             JSString name;
-            if (targetName.HeapObjectOrNull is JSString targetNameString)
+            if (targetName.HeapObjectOrNull.AsJSString() is { } targetNameString)
             {
                 name = Name.ToFunctionName(isolate, targetNameString);
                 if (prefix is not null) name = isolate.Factory.NewConsString(prefix, name);
@@ -735,7 +735,7 @@ public sealed class JSBoundFunction(Map map, JSReceiver boundTargetFunction, JSV
         JSString targetName = prefix;
         Factory factory = isolate.Factory;
         // Concatenate the "bound " up to the last non-bound target.
-        while (function.BoundTargetFunction is JSBoundFunction inner)
+        while (function.BoundTargetFunction.AsJSBoundFunction() is { } inner)
         {
             targetName = factory.NewConsString(prefix, targetName);
             function = inner;
@@ -744,7 +744,7 @@ public sealed class JSBoundFunction(Map map, JSReceiver boundTargetFunction, JSV
         {
             return factory.NewConsString(targetName, JSWrappedFunction.GetName(isolate, wrapped));
         }
-        if (function.BoundTargetFunction is JSFunction target)
+        if (function.BoundTargetFunction.AsJSFunction() is { } target)
         {
             return factory.NewConsString(targetName, JSFunction.GetName(isolate, target));
         }
@@ -756,7 +756,7 @@ public sealed class JSBoundFunction(Map map, JSReceiver boundTargetFunction, JSV
     public static uint GetLength(Isolate isolate, JSBoundFunction function)
     {
         uint nofBoundArguments = (uint)function.BoundArguments.Length;
-        while (function.BoundTargetFunction is JSBoundFunction inner)
+        while (function.BoundTargetFunction.AsJSBoundFunction() is { } inner)
         {
             function = inner;
             // Make sure we never overflow {nof_bound_arguments}, the number of
@@ -794,8 +794,8 @@ public sealed partial class JSWrappedFunction(Map map, JSReceiver wrappedTargetF
     {
         isolate.StackGuard.StackCheck(isolate);
         JSReceiver target = function.WrappedTargetFunction;
-        if (target is JSBoundFunction bound) return JSBoundFunction.GetName(isolate, bound);
-        if (target is JSFunction f) return JSFunction.GetName(isolate, f);
+        if (target.AsJSBoundFunction() is { } bound) return JSBoundFunction.GetName(isolate, bound);
+        if (target.AsJSFunction() is { } f) return JSFunction.GetName(isolate, f);
         // This will omit the proper target name for bound JSProxies.
         return ReadOnlyRoots.empty_string;
     }
@@ -804,7 +804,7 @@ public sealed partial class JSWrappedFunction(Map map, JSReceiver wrappedTargetF
     {
         isolate.StackGuard.StackCheck(isolate);
         JSReceiver target = function.WrappedTargetFunction;
-        if (target is JSBoundFunction bound) return JSBoundFunction.GetLength(isolate, bound);
+        if (target.AsJSBoundFunction() is { } bound) return JSBoundFunction.GetLength(isolate, bound);
         // All non JSFunction targets get a direct property and don't use this
         // accessor.
         return ((JSFunction)target).Length;
@@ -876,14 +876,14 @@ public sealed class JSFunction : JSFunctionOrBoundFunctionOrWrappedFunction
         data = default;
         HeapObject? protoOrMap = PrototypeOrInitialMap;
         if (protoOrMap is null) return false;
-        if (protoOrMap is Tuple2 tuple)
+        if (protoOrMap.AsMap() is null && protoOrMap is Tuple2 tuple)
         {
             data.NonInstancePrototypeTuple = tuple;
             data.HasNonInstancePrototype = true;
             data.NonInstancePrototype = tuple.Value2;
             protoOrMap = tuple.Value1;
         }
-        if (protoOrMap is Map initialMap)
+        if (protoOrMap.AsMap() is { } initialMap)
         {
             data.InstancePrototype = initialMap.Prototype;
             data.HasInitialMap = true;
@@ -899,7 +899,7 @@ public sealed class JSFunction : JSFunctionOrBoundFunctionOrWrappedFunction
     public bool TryGetInitialMap(out Map initialMap)
     {
         // The common case first: prototype_or_initial_map holds the map itself.
-        if (PrototypeOrInitialMap is Map map)
+        if (PrototypeOrInitialMap.AsMap() is { } map)
         {
             initialMap = map;
             return true;
@@ -1214,7 +1214,7 @@ public sealed class JSFunction : JSFunctionOrBoundFunctionOrWrappedFunction
         // Fast case, new.target is a subclass of constructor. The map is cacheable
         // (and may already have been cached). new.target.prototype is guaranteed to
         // be a JSReceiver.
-        if (newTarget is JSFunction function && FastInitializeDerivedMap(isolate, function, constructor, constructorInitialMap))
+        if (newTarget.AsJSFunction() is { } function && FastInitializeDerivedMap(isolate, function, constructor, constructorInitialMap))
         {
             return function.InitialMap;
         }
@@ -1223,7 +1223,7 @@ public sealed class JSFunction : JSFunctionOrBoundFunctionOrWrappedFunction
         // new.target.prototype is not guaranteed to be a JSReceiver, and may need to
         // fall back to the intrinsicDefaultProto.
         JSValue prototype;
-        if (newTarget is JSFunction f && f.HasPrototypeSlot)
+        if (newTarget.AsJSFunction() is { } f && f.HasPrototypeSlot)
         {
             // Make sure the new.target.prototype is cached.
             EnsureHasInitialMap(isolate, f);
@@ -1257,7 +1257,7 @@ public sealed class JSFunction : JSFunctionOrBoundFunctionOrWrappedFunction
                 Genesis.InitializeLazyPartOfContext(isolate, nativeContext, (Context.Field)index);
                 maybeRealmConstructor = nativeContext.Slots[index];
             }
-            if (maybeRealmConstructor.HeapObjectOrNull is not JSFunction realmConstructor)
+            if (maybeRealmConstructor.HeapObjectOrNull.AsJSFunction() is not { } realmConstructor)
             {
                 throw new InvalidOperationException($"Context does not have a constructor at index {index}");
             }
@@ -1285,7 +1285,7 @@ public sealed class JSFunction : JSFunctionOrBoundFunctionOrWrappedFunction
         if (!Accessors.UseFastFunctionNameLookup(isolate, function.Map))
         {
             JSValue name = JSReceiver.GetDataProperty(isolate, function, ReadOnlyRoots.name_string, allowAllocation);
-            if (name.HeapObjectOrNull is JSString s) return s;
+            if (name.HeapObjectOrNull.AsJSString() is { } s) return s;
         }
         return SharedFunctionInfo.DebugName(isolate, function.Shared);
     }
@@ -1365,7 +1365,7 @@ public sealed class JSFunction : JSFunctionOrBoundFunctionOrWrappedFunction
         for (var iter = new PrototypeIterator(isolate, function, WhereToStart.StartAtReceiver); !iter.IsAtEnd; iter.Advance())
         {
             JSReceiver? current = iter.GetCurrent();
-            if (current is not JSFunction func) break;
+            if (current.AsJSFunction() is not { } func) break;
             // The super constructor should be compiled for the number of expected
             // properties to be available.
             SharedFunctionInfo shared = func.Shared;

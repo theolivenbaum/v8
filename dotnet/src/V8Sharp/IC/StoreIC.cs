@@ -45,12 +45,12 @@ public sealed class StoreIC : IC
             HeapObject? feedback = slots[slot]._obj;
             Map map = obj.Map;
             HeapObject? found = ReferenceEquals(feedback, map) ? slots[slot + 1]._obj
-                : feedback is FixedArray polymorphic ? LoadIC.FindPolymorphicHandler(polymorphic, map)
+                : feedback.AsFixedArray() is { } polymorphic ? LoadIC.FindPolymorphicHandler(polymorphic, map)
                 // StoreIC_Megamorphic: TryProbeStubCache (SetNamedProperty is
                 // never a DefineNamedOwn slot, so the store stub cache).
                 : ReferenceEquals(feedback, ReadOnlyRoots.megamorphic_symbol) && isolate.ICState is { } icState
                     ? icState.StoreStubCache.Get(name, map) : null;
-            if (found is StoreHandler handler)
+            if (found.AsStoreHandler() is { } handler)
             {
                 if (TryStoreOwnField(obj, handler, value)) return null;
                 if (handler.IsValid)
@@ -59,12 +59,12 @@ public sealed class StoreIC : IC
                     // dictionary-mode one could have the name itself:
                     // FoundOnLookupStartObject in TryHandleStore).
                     if (handler.HandlerKind == StoreHandler.Kind.kAccessorFromPrototype && obj.HasFastProperties &&
-                        handler.Data._obj is JSFunction prototypeSetter)
+                        handler.Data._obj.AsJSFunction() is { } prototypeSetter)
                     {
                         return prototypeSetter;
                     }
                     if (handler.HandlerKind == StoreHandler.Kind.kAccessorPair &&
-                        Unsafe.As<AccessorPair>(handler.Data._obj!).Setter._obj is JSFunction ownSetter)
+                        Unsafe.As<AccessorPair>(handler.Data._obj!).Setter._obj.AsJSFunction() is { } ownSetter)
                     {
                         return ownSetter;
                     }
@@ -96,8 +96,8 @@ public sealed class StoreIC : IC
         HeapObject? feedback = slots[slot]._obj;
         Map map = obj.Map;
         HeapObject? found = ReferenceEquals(feedback, map) ? slots[slot + 1]._obj
-            : feedback is FixedArray polymorphic ? LoadIC.FindPolymorphicHandler(polymorphic, map) : null;
-        return found is StoreHandler handler && TryStoreOwnField(obj, handler, value);
+            : feedback.AsFixedArray() is { } polymorphic ? LoadIC.FindPolymorphicHandler(polymorphic, map) : null;
+        return found.AsStoreHandler() is { } handler && TryStoreOwnField(obj, handler, value);
     }
 
     /// <summary>
@@ -255,7 +255,7 @@ public sealed class StoreIC : IC
                 {
                     handler = vector.Slots[slot + 1].HeapObjectOrNull;
                 }
-                else if (feedback._obj is FixedArray polymorphic)
+                else if (feedback._obj.AsFixedArray() is { } polymorphic)
                 {
                     handler = LoadIC.FindPolymorphicHandler(polymorphic, map);
                 }
@@ -266,7 +266,7 @@ public sealed class StoreIC : IC
                         ? state.DefineOwnStubCache.Get(name, map)
                         : state.StoreStubCache.Get(name, map);
                 }
-                if (handler is StoreHandler storeHandler &&
+                if (handler.AsStoreHandler() is { } storeHandler &&
                     TryHandleStore(isolate, storeHandler, receiver, name, value, vector.GetKind(slot)))
                 {
                     return;
@@ -298,7 +298,7 @@ public sealed class StoreIC : IC
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static bool FoundOnLookupStartObject(JSValue receiver, Name name) =>
-        receiver._obj is JSObject { HasFastProperties: false } o and not JSGlobalObject &&
+        receiver._obj.AsJSObject() is { HasFastProperties: false } o and not JSGlobalObject &&
         o.PropertyDictionary.FindEntry(name).IsFound;
 
     /// <summary>
@@ -313,10 +313,10 @@ public sealed class StoreIC : IC
         {
             case StoreHandler.Kind.kField:
             case StoreHandler.Kind.kTransitionToField:
-                return receiver._obj is JSObject o0 && TryStoreOwnField(o0, handler, value);
+                return receiver._obj.AsJSObject() is { } o0 && TryStoreOwnField(o0, handler, value);
             case StoreHandler.Kind.kConstField:
             {
-                if (receiver._obj is not JSObject o) return false;
+                if (receiver._obj.AsJSObject() is not { } o) return false;
                 // A const field store succeeds only when the value does not change.
                 JSValue current = o.FieldAt(handler.FieldIndex);
                 if (current.IsNumber && value.IsNumber)
@@ -327,7 +327,7 @@ public sealed class StoreIC : IC
             }
             case StoreHandler.Kind.kTransitionToConstant:
             {
-                if (receiver._obj is not JSObject o) return false;
+                if (receiver._obj.AsJSObject() is not { } o) return false;
                 Map transition = handler.TransitionMap!;
                 if (transition.IsDeprecated) return false;
                 JSValue constant = transition.InstanceDescriptors.GetStrongValue(transition.LastAdded());
@@ -337,7 +337,7 @@ public sealed class StoreIC : IC
             }
             case StoreHandler.Kind.kNormal:
             {
-                if (receiver._obj is not JSObject o || o.HasFastProperties || o is JSGlobalObject) return false;
+                if (receiver._obj.AsJSObject() is not { } o || o.HasFastProperties || o.AsJSGlobalObject() is not null) return false;
                 NameDictionary dictionary = o.PropertyDictionary;
                 InternalIndex entry = dictionary.FindEntry(name);
                 if (!entry.IsFound) return false;
@@ -377,7 +377,7 @@ public sealed class StoreIC : IC
                 var info = handler.Data.As<AccessorInfo>();
                 if (handler.Holder is not null && FoundOnLookupStartObject(receiver, name)) return false;
                 JSReceiver target = handler.Holder ?? receiver.As<JSReceiver>();
-                if (info.Setter is null || target is not JSObject holder) return false;
+                if (info.Setter is null || target.AsJSObject() is not { } holder) return false;
                 info.Setter(isolate, receiver, holder, name, value, ShouldThrowFor(kind));
                 return true;
             }
@@ -385,7 +385,7 @@ public sealed class StoreIC : IC
             {
                 if (handler.Holder is not null && FoundOnLookupStartObject(receiver, name)) return false;
                 JSReceiver target = handler.Holder ?? receiver.As<JSReceiver>();
-                if (target is not JSProxy proxy) return false;
+                if (target.AsJSProxy() is not { } proxy) return false;
                 JSProxy.SetProperty(isolate, proxy, name, value, receiver, ShouldThrowFor(kind));
                 return true;
             }
@@ -418,8 +418,8 @@ public sealed class StoreIC : IC
     {
         // Disable ICs for non-JSObjects for now.
         JSValue obj = it.GetReceiver();
-        if (obj.HeapObjectOrNull is JSProxy) return true;
-        if (obj.HeapObjectOrNull is not JSObject receiver) return false;
+        if (obj.HeapObjectOrNull.AsJSProxy() is not null) return true;
+        if (obj.HeapObjectOrNull.AsJSObject() is not { } receiver) return false;
 
         for (;; it.Next())
         {
@@ -463,7 +463,7 @@ public sealed class StoreIC : IC
                     }
 
                     // Receiver != holder.
-                    if (receiver is JSGlobalProxy)
+                    if (receiver.AsJSGlobalProxy() is not null)
                     {
                         var iter = new PrototypeIterator(_isolate, receiver);
                         return ReferenceEquals(holder, iter.GetCurrent());
@@ -550,7 +550,7 @@ public sealed class StoreIC : IC
 
             // IC handling of private fields/symbols stores on JSProxy is not
             // supported.
-            if (obj.HeapObjectOrNull is JSProxy) useIc = false;
+            if (obj.HeapObjectOrNull.AsJSProxy() is not null) useIc = false;
         }
 
         // For IsAnyDefineOwn(), we can't simply do CreateDataProperty below
@@ -564,7 +564,7 @@ public sealed class StoreIC : IC
         // been thrown if the private field already exists in the object.
         // Wasm objects are JSObjects in V8Sharp but not in V8 (IsJSObject is
         // false): they reach the WASM_OBJECT lookup state below and throw.
-        if (IsAnyDefineOwn && !name.IsAnyPrivateName && obj.HeapObjectOrNull is JSObject jsObj &&
+        if (IsAnyDefineOwn && !name.IsAnyPrivateName && obj.HeapObjectOrNull.AsJSObject() is { } jsObj &&
             !Map.IsWasmObjectMap(jsObj.Map))
         {
             if (!JSObject.CheckIfCanDefineAsConfigurable(_isolate, ref it, value, null)) return JSValue.Undefined;
@@ -652,7 +652,7 @@ public sealed class StoreIC : IC
     {
         if (_lookupStartObjectMap is null) return;
         HeapObject handler;
-        if (lookup.IsElement() && !IsAnyDefineOwn && lookup.GetReceiver().HeapObjectOrNull is JSObject receiverObject &&
+        if (lookup.IsElement() && !IsAnyDefineOwn && lookup.GetReceiver().HeapObjectOrNull.AsJSObject() is { } receiverObject &&
             MayHaveTypedArrayInPrototypeChain(_isolate, receiverObject))
         {
             // Make sure we don't handle this in IC if there's any JSTypedArray in
@@ -693,7 +693,7 @@ public sealed class StoreIC : IC
             case LookupIterator.StateKind.TRANSITION:
             {
                 JSObject storeTarget = lookup.GetStoreTarget<JSObject>();
-                if (storeTarget is JSGlobalObject)
+                if (storeTarget.AsJSGlobalObject() is not null)
                 {
                     if (LookupStartObjectMap.InstanceType == InstanceType.JSGlobalObjectType)
                     {
@@ -722,12 +722,12 @@ public sealed class StoreIC : IC
             {
                 // This is currently guaranteed by checks in StoreIC::Store.
                 JSReceiver receiver = lookup.GetReceiver().As<JSReceiver>();
-                if (lookup.Holder is not JSObject holder) return StoreHandler.StoreSlow(_isolate);
+                if (lookup.Holder.AsJSObject() is not { } holder) return StoreHandler.StoreSlow(_isolate);
 
                 if (IsAnyDefineOwn) return StoreHandler.StoreSlow(_isolate);
                 if (!holder.HasFastProperties) return StoreHandler.StoreSlow(_isolate);
                 HeapObject accessors = lookup.GetAccessors();
-                if (accessors is AccessorInfo info)
+                if (accessors.AsAccessorInfo() is { } info)
                 {
                     if (!info.HasSetter) return StoreHandler.StoreSlow(_isolate);
                     if (!lookup.HolderIsReceiverOrHiddenPrototype()) return StoreHandler.StoreSlow(_isolate);
@@ -740,10 +740,10 @@ public sealed class StoreIC : IC
                     return StoreHandler.StoreNativeDataProperty(_isolate, holder, info,
                         Map.GetOrCreatePrototypeChainValidityCell(LookupStartObjectMap, _isolate));
                 }
-                if (accessors is AccessorPair accessorPair)
+                if (accessors.AsAccessorPair() is { } accessorPair)
                 {
                     JSValue setter = accessorPair.Setter;
-                    if (!(setter.HeapObjectOrNull is JSFunction setterFunction && setterFunction.Map.IsCallable))
+                    if (!(setter.HeapObjectOrNull.AsJSFunction() is { } setterFunction && setterFunction.Map.IsCallable))
                     {
                         return StoreHandler.StoreSlow(_isolate);
                     }
@@ -760,7 +760,7 @@ public sealed class StoreIC : IC
                 if (lookup.IsElement(holder)) return StoreHandler.StoreSlow(_isolate);
                 if (lookup.IsDictionaryHolder)
                 {
-                    if (holder is JSGlobalObject)
+                    if (holder.AsJSGlobalObject() is not null)
                     {
                         return StoreHandler.StoreGlobal(_isolate, lookup.GetPropertyCell());
                     }
@@ -811,7 +811,7 @@ public static class StoreGlobalIC
         if (vector is not null)
         {
             JSValue feedback = vector.Slots[slot];
-            if (feedback._obj is PropertyCell cell)
+            if (feedback._obj.AsPropertyCell() is { } cell)
             {
                 PropertyDetails details = cell.PropertyDetails;
                 JSValue current = cell.Value;
@@ -919,9 +919,9 @@ public sealed class KeyedStoreIC : IC
     {
         // A monomorphic typed array element store: the element handler's map
         // check, then the cached data (KeyedLoadIC.Load's typed array case).
-        if (vector is not null && key.IsNumber && obj._obj is JSTypedArray typedArray &&
+        if (vector is not null && key.IsNumber && obj._obj.AsJSTypedArray() is { } typedArray &&
             ReferenceEquals(vector.Slots[slot]._obj, typedArray.Map) &&
-            vector.Slots[slot + 1]._obj is StoreHandler { HandlerKind: StoreHandler.Kind.kElement, ElementsTransitionMap: null, IsValid: true } &&
+            vector.Slots[slot + 1]._obj.AsStoreHandler() is { HandlerKind: StoreHandler.Kind.kElement, ElementsTransitionMap: null, IsValid: true } &&
             ElementAccess.TryStoreTypedElementFast(isolate, typedArray, key._num, value))
         {
             return;
@@ -934,8 +934,8 @@ public sealed class KeyedStoreIC : IC
             HeapObject? feedback = slots[slot]._obj;
             Map map = jsObject.Map;
             HeapObject? found = ReferenceEquals(feedback, map) ? slots[slot + 1]._obj
-                : feedback is FixedArray polymorphic ? LoadIC.FindPolymorphicHandler(polymorphic, map) : null;
-            if (found is StoreHandler handler && handler.HandlerKind == StoreHandler.Kind.kElement &&
+                : feedback.AsFixedArray() is { } polymorphic ? LoadIC.FindPolymorphicHandler(polymorphic, map) : null;
+            if (found.AsStoreHandler() is { } handler && handler.HandlerKind == StoreHandler.Kind.kElement &&
                 ElementAccess.TryStoreFastElement(isolate, jsObject, key._num, handler, value))
             {
                 return;
@@ -959,10 +959,10 @@ public sealed class KeyedStoreIC : IC
     public static void StoreInArrayLiteral(Isolate isolate, FeedbackVector? vector, int slot, JSValue array, JSValue index,
         JSValue value)
     {
-        if (vector is not null && index.IsNumber && array._obj is JSArray jsArray)
+        if (vector is not null && index.IsNumber && array._obj.AsJSArray() is { } jsArray)
         {
             JSValue[] slots = vector.Slots;
-            if (ReferenceEquals(slots[slot]._obj, jsArray.Map) && slots[slot + 1]._obj is StoreHandler handler &&
+            if (ReferenceEquals(slots[slot]._obj, jsArray.Map) && slots[slot + 1]._obj.AsStoreHandler() is { } handler &&
                 handler.HandlerKind == StoreHandler.Kind.kElement &&
                 ElementAccess.TryStoreFastElement(isolate, jsArray, index._num, handler, value))
             {
@@ -988,19 +988,19 @@ public sealed class KeyedStoreIC : IC
                 StoreGeneric(isolate, obj, key, value);
                 return;
             }
-            if (key.HeapObjectOrNull is Name name)
+            if (key.HeapObjectOrNull.AsName() is { } name)
             {
                 // A named key that matches the keyed IC's name: named store handlers.
-                if (ReferenceEquals(feedback._obj, name) && ICMaps.MapOf(isolate, obj) is Map map &&
-                    vector.Slots[slot + 1]._obj is FixedArray namedFeedback &&
-                    LoadIC.FindPolymorphicHandler(namedFeedback, map) is StoreHandler namedHandler &&
+                if (ReferenceEquals(feedback._obj, name) && ICMaps.MapOf(isolate, obj).AsMap() is { } map &&
+                    vector.Slots[slot + 1]._obj.AsFixedArray() is { } namedFeedback &&
+                    LoadIC.FindPolymorphicHandler(namedFeedback, map).AsStoreHandler() is { } namedHandler &&
                     StoreIC.TryHandleStore(isolate, namedHandler, obj, name, value, kind))
                 {
                     return;
                 }
             }
-            else if (obj._obj is JSObject jsObject && key.IsNumber && feedback._obj is FixedArray polymorphic &&
-                     LoadIC.FindPolymorphicHandler(polymorphic, jsObject.Map) is StoreHandler { HandlerKind: StoreHandler.Kind.kElement } elementHandler &&
+            else if (obj._obj.AsJSObject() is { } jsObject && key.IsNumber && feedback._obj.AsFixedArray() is { } polymorphic &&
+                     LoadIC.FindPolymorphicHandler(polymorphic, jsObject.Map).AsStoreHandler() is { HandlerKind: StoreHandler.Kind.kElement } elementHandler &&
                      ElementAccess.TryStoreFastElement(isolate, jsObject, key._num, elementHandler, value))
             {
                 return;
@@ -1021,18 +1021,18 @@ public sealed class KeyedStoreIC : IC
     /// </summary>
     static void StoreGeneric(Isolate isolate, JSValue obj, JSValue key, JSValue value)
     {
-        if (obj._obj is JSObject elementReceiver && key.IsNumber && !Map.IsCustomElementsReceiverMap(elementReceiver.Map))
+        if (obj._obj.AsJSObject() is { } elementReceiver && key.IsNumber && !Map.IsCustomElementsReceiverMap(elementReceiver.Map))
         {
             // EmitGenericElementStore: a store of a value that fits a fast
             // elements kind, in bounds or appended to an array; other growth
             // and transitions in the runtime.
-            if (elementReceiver is not JSTypedArray && ElementAccess.TryStoreGeneric(isolate, elementReceiver, key._num, value)) return;
+            if (elementReceiver.AsJSTypedArray() is null && ElementAccess.TryStoreGeneric(isolate, elementReceiver, key._num, value)) return;
         }
-        else if (obj._obj is JSObject receiver && !key.IsNumber && !Map.IsCustomElementsReceiverMap(receiver.Map) &&
-                 key.HeapObjectOrNull is Name name)
+        else if (obj._obj.AsJSObject() is { } receiver && !key.IsNumber && !Map.IsCustomElementsReceiverMap(receiver.Map) &&
+                 key.HeapObjectOrNull.AsName() is { } name)
         {
-            if (name is JSString { IsInternalized: false } keyString) name = isolate.StringTable.TryLookupExisting(keyString)!;
-            if (name is not null && !(name is JSString nameString && nameString.AsArrayIndex(out _)) &&
+            if (name.AsJSString() is { IsInternalized: false } keyString) name = isolate.StringTable.TryLookupExisting(keyString)!;
+            if (name is not null && !(name.AsJSString() is { } nameString && nameString.AsArrayIndex(out _)) &&
                 TryOverwriteExistingDataProperty(isolate, receiver, name, value))
             {
                 return;
@@ -1095,7 +1095,7 @@ public sealed class KeyedStoreIC : IC
         _nexus.ExtractMapsAndHandlers(mapsAndHandlers);
         foreach ((Map _, JSValue handler) in mapsAndHandlers)
         {
-            if (handler.HeapObjectOrNull is StoreHandler { HandlerKind: StoreHandler.Kind.kElement } h) return h.StoreMode;
+            if (handler.HeapObjectOrNull.AsStoreHandler() is { HandlerKind: StoreHandler.Kind.kElement } h) return h.StoreMode;
         }
         return KeyedAccessStoreMode.kInBounds;
     }
@@ -1110,10 +1110,10 @@ public sealed class KeyedStoreIC : IC
         bool oobAccess = KeyedLoadIC.IsOutOfBoundsAccess(receiver, index);
         // Don't consider this a growing store if the store would send the receiver to
         // dictionary mode.
-        bool allowGrowth = receiver is JSArray && oobAccess && index <= JSArray.kMaxArrayIndex &&
+        bool allowGrowth = receiver.AsJSArray() is not null && oobAccess && index <= JSArray.kMaxArrayIndex &&
                            !receiver.WouldConvertToSlowElements((uint)index);
         if (allowGrowth) return KeyedAccessStoreMode.kGrowAndHandleCOW;
-        if (receiver is JSTypedArray && oobAccess) return KeyedAccessStoreMode.kIgnoreTypedArrayOOB;
+        if (receiver.AsJSTypedArray() is not null && oobAccess) return KeyedAccessStoreMode.kIgnoreTypedArrayOOB;
         return receiver.Elements.IsCowArray ? KeyedAccessStoreMode.kHandleCOW : KeyedAccessStoreMode.kInBounds;
     }
 
@@ -1137,7 +1137,7 @@ public sealed class KeyedStoreIC : IC
             if (indexOut != num) return KeyType.kBailout;
             return KeyType.kIntPtr;
         }
-        if (key.HeapObjectOrNull is JSString str)
+        if (key.HeapObjectOrNull.AsJSString() is { } str)
         {
             JSString internalized = isolate.Factory.InternalizeString(str);
             if (internalized.AsArrayIndex(out uint maybeArrayIndex))
@@ -1152,7 +1152,7 @@ public sealed class KeyedStoreIC : IC
             nameOut = internalized;
             return KeyType.kName;
         }
-        if (key.HeapObjectOrNull is Symbol symbol)
+        if (key.HeapObjectOrNull.AsSymbol() is { } symbol)
         {
             nameOut = symbol;
             return KeyType.kName;
@@ -1190,8 +1190,8 @@ public sealed class KeyedStoreIC : IC
         JSObject.MakePrototypesFast(obj, WhereToStart.StartAtPrototype, _isolate);
 
         bool useIc = _state != InlineCacheState.NO_FEEDBACK && _isolate.Flags.use_ic &&
-                     !ObjectOps.IsStringWrapper(obj) && obj.HeapObjectOrNull is not JSGlobalProxy;
-        if (useIc && obj.HeapObjectOrNull is JSReceiver heapObject)
+                     !ObjectOps.IsStringWrapper(obj) && obj.HeapObjectOrNull.AsJSGlobalProxy() is null;
+        if (useIc && obj.HeapObjectOrNull.AsJSReceiver() is { } heapObject)
         {
             // Don't use ICs for maps of the objects in Array's prototype chain. We
             // expect to be able to trap element sets to objects with those maps in
@@ -1203,12 +1203,12 @@ public sealed class KeyedStoreIC : IC
         bool isArguments = false;
         bool keyIsValidIndex = keyType == KeyType.kIntPtr;
         KeyedAccessStoreMode storeMode = KeyedAccessStoreMode.kInBounds;
-        if (useIc && obj.HeapObjectOrNull is JSReceiver receiver && keyIsValidIndex)
+        if (useIc && obj.HeapObjectOrNull.AsJSReceiver() is { } receiver && keyIsValidIndex)
         {
             oldReceiverMap = receiver.Map;
-            isArguments = receiver is JSArgumentsObject;
-            keyIsValidIndex = maybeIndex >= 0 && (receiver is not JSTypedArray || true);
-            if (receiver is JSObject receiverObject && !isArguments && keyIsValidIndex)
+            isArguments = receiver.AsJSArgumentsObject() is not null;
+            keyIsValidIndex = maybeIndex >= 0 && (receiver.AsJSTypedArray() is null || true);
+            if (receiver.AsJSObject() is { } receiverObject && !isArguments && keyIsValidIndex)
             {
                 storeMode = GetStoreMode(receiverObject, (ulong)maybeIndex);
             }
@@ -1234,11 +1234,11 @@ public sealed class KeyedStoreIC : IC
                 {
                     // Slow stub: arguments receiver.
                 }
-                else if (obj.HeapObjectOrNull is JSArray array && StoreModeCanGrow(storeMode) && JSArray.HasReadOnlyLength(array))
+                else if (obj.HeapObjectOrNull.AsJSArray() is { } array && StoreModeCanGrow(storeMode) && JSArray.HasReadOnlyLength(array))
                 {
                     // Slow stub: array has read only length.
                 }
-                else if (obj.HeapObjectOrNull is JSObject objectReceiver && MayHaveTypedArrayInPrototypeChain(objectReceiver))
+                else if (obj.HeapObjectOrNull.AsJSObject() is { } objectReceiver && MayHaveTypedArrayInPrototypeChain(objectReceiver))
                 {
                     // Slow stub: typed array in the prototype chain.
                 }
@@ -1500,7 +1500,7 @@ public sealed class KeyedStoreIC : IC
                 }
                 // Keep the old handler's validity cell: if the prototype chain
                 // changed since, the recomputed handler stays invalid and misses.
-                Cell? validityCell = receiverMapsAndHandlers[i].Handler._obj is StoreHandler oldHandler ? oldHandler.ValidityCell : null;
+                Cell? validityCell = receiverMapsAndHandlers[i].Handler._obj.AsStoreHandler() is { } oldHandler ? oldHandler.ValidityCell : null;
                 if (transition is not null)
                 {
                     // ElementsTransitionAndStore (ElementAccess.TryStoreFastElement).

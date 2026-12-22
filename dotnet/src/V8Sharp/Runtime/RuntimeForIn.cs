@@ -37,7 +37,7 @@ public static class RuntimeForIn
     public static void ForInPrepare(Isolate isolate, HeapObject enumerator, FeedbackVector? vector, int slot,
         out JSValue cacheArray, out int cacheLength)
     {
-        if (enumerator is Map map)
+        if (enumerator.AsMap() is { } map)
         {
             // Load the enumeration length and cache from the {enumerator}.
             int enumLength = map.EnumLength;

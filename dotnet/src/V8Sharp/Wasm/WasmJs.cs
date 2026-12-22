@@ -316,7 +316,7 @@ public static partial class WasmJs
     /// </summary>
     static void TransferPrototype(Isolate isolate, JSObject destination, JSValue source)
     {
-        if (source.HeapObjectOrNull is not JSReceiver receiver) return;
+        if (source.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return;
         JSReceiver? prototype = JSObject.GetPrototype(isolate, receiver);
         if (ReferenceEquals(prototype, destination.Map.Prototype)) return;
         JSObject.SetPrototype(isolate, destination, prototype is null ? JSValue.Null : JSValue.FromObject(prototype),
@@ -537,7 +537,7 @@ public static partial class WasmJs
         {
             bytes = GetAndCopyFirstArgumentAsBytes(isolate, args, thrower);
         }
-        catch (JavaScriptException e) when (e.Value.HeapObjectOrNull is JSObject error &&
+        catch (JavaScriptException e) when (e.Value.HeapObjectOrNull.AsJSObject() is { } error &&
                                             ReferenceEquals(error.Map.GetConstructor(), isolate.NativeContext.WasmCompileErrorFunction))
         {
             // Clear wasm exceptions; return false instead.

@@ -86,7 +86,7 @@ public static partial class IteratorBuiltins
         JSValue iterator = method.IsUndefined ? obj : Execution.Call(isolate, method, obj, []);
 
         // 5. If iterator is not an Object, throw a TypeError exception.
-        if (iterator.HeapObjectOrNull is not JSReceiver iteratorObj)
+        if (iterator.HeapObjectOrNull.AsJSReceiver() is not { } iteratorObj)
         {
             isolate.ThrowTypeError(MessageTemplate.NotIterable, obj);
             return default;
@@ -232,7 +232,7 @@ public static partial class IteratorBuiltins
         JSValue mapper = args.AtOrUndefined(1);
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.map");
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.map");
 
         // 4. If IsCallable(mapper) is false, then
         //     a. Let error be ThrowCompletion(a newly created TypeError object).
@@ -308,7 +308,7 @@ public static partial class IteratorBuiltins
     public static JSValue IteratorPrototypeFilter(Isolate isolate, in BuiltinArguments args)
     {
         JSValue predicate = args.AtOrUndefined(1);
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.filter");
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.filter");
         if (!ObjectOps.IsCallable(predicate)) return CloseIteratorAndThrowCalledNonCallable(isolate, o, predicate);
 
         // 5. Set iterated to ? GetIteratorDirect(O).
@@ -416,7 +416,7 @@ public static partial class IteratorBuiltins
     /// <summary>Iterator.prototype.take ( limit ).</summary>
     public static JSValue IteratorPrototypeTake(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.take");
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.take");
         double integerLimit = GetIntegerLimit(isolate, o, args.AtOrUndefined(1));
 
         // 10. Set iterated to ? GetIteratorDirect(O).
@@ -471,7 +471,7 @@ public static partial class IteratorBuiltins
     /// <summary>Iterator.prototype.drop ( limit ).</summary>
     public static JSValue IteratorPrototypeDrop(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.drop");
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.drop");
         double integerLimit = GetIntegerLimit(isolate, o, args.AtOrUndefined(1));
 
         // 10. Let iterated be ? GetIteratorDirect(O).
@@ -538,7 +538,7 @@ public static partial class IteratorBuiltins
     public static JSValue IteratorPrototypeFlatMap(Isolate isolate, in BuiltinArguments args)
     {
         JSValue mapper = args.AtOrUndefined(1);
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, kFlatMapMethodName);
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, kFlatMapMethodName);
         if (!ObjectOps.IsCallable(mapper))
         {
             IteratorCloseOnException(isolate, o);
@@ -650,7 +650,7 @@ public static partial class IteratorBuiltins
     public static JSValue IteratorPrototypeReduce(Isolate isolate, in BuiltinArguments args)
     {
         const string methodName = "Iterator.prototype.reduce";
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, methodName);
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, methodName);
 
         JSValue reducer = args.AtOrUndefined(1);
         if (!ObjectOps.IsCallable(reducer)) return CloseIteratorAndThrowCalledNonCallable(isolate, o, reducer);
@@ -718,7 +718,7 @@ public static partial class IteratorBuiltins
     /// <summary>Iterator.prototype.toArray ( ).</summary>
     public static JSValue IteratorPrototypeToArray(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.toArray");
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.toArray");
 
         // 3. Let iterated be ? GetIteratorDirect(O).
         IteratorRecord iterated = GetIteratorDirect(isolate, o);
@@ -743,7 +743,7 @@ public static partial class IteratorBuiltins
     public static JSValue IteratorPrototypeForEach(Isolate isolate, in BuiltinArguments args)
     {
         JSValue fn = args.AtOrUndefined(1);
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.forEach");
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.forEach");
         if (!ObjectOps.IsCallable(fn)) return CloseIteratorAndThrowCalledNonCallable(isolate, o, fn);
 
         // 5. Set iterated to ? GetIteratorDirect(O).
@@ -784,7 +784,7 @@ public static partial class IteratorBuiltins
     /// <summary>Iterator.prototype.some / every / find.</summary>
     static JSValue IteratorPrototypeSearch(Isolate isolate, JSValue receiver, JSValue predicate, SearchKind kind, string methodName)
     {
-        if (receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, methodName);
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, methodName);
         if (!ObjectOps.IsCallable(predicate)) return CloseIteratorAndThrowCalledNonCallable(isolate, o, predicate);
 
         // 5. Set iterated to ? GetIteratorDirect(O).
@@ -862,7 +862,7 @@ public static partial class IteratorBuiltins
     /// <summary>Iterator.prototype.join ( separator ) (https://tc39.es/proposal-iterator-join).</summary>
     public static JSValue IteratorPrototypeJoin(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.join");
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.join");
 
         JSValue separator = args.AtOrUndefined(1);
         // 4. If separator is undefined, then
@@ -943,7 +943,7 @@ public static partial class IteratorBuiltins
     /// <summary>Iterator.prototype.includes ( searchElement [ , skippedElements ] ).</summary>
     public static JSValue IteratorPrototypeIncludes(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.includes");
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } o) return ThrowCalledOnNonObject(isolate, "Iterator.prototype.includes");
 
         JSValue searchElement = args.AtOrUndefined(1);
         JSValue skippedElements = args.AtOrUndefined(2);
@@ -1073,7 +1073,7 @@ public static partial class IteratorBuiltins
                     JSValue iter = Execution.Call(isolate, method, iterable, []);
 
                     // ii. If iter is not an Object, throw a TypeError exception.
-                    if (iter.HeapObjectOrNull is not JSReceiver iterObj)
+                    if (iter.HeapObjectOrNull.AsJSReceiver() is not { } iterObj)
                     {
                         return isolate.ThrowTypeError(MessageTemplate.NotIterable, iter);
                     }
@@ -1167,7 +1167,7 @@ public static partial class IteratorBuiltins
         // 2. If options is an Object, then
         //    a. Return options.
         // 3. Throw a TypeError exception.
-        if (options.HeapObjectOrNull is JSReceiver receiver) return receiver;
+        if (options.HeapObjectOrNull.AsJSReceiver() is { } receiver) return receiver;
         ThrowCalledOnNonObject(isolate, "options");
         return null!;
     }
@@ -1186,7 +1186,7 @@ public static partial class IteratorBuiltins
         JSValue modeVal = JSReceiver.GetProperty(isolate, options, isolate.Factory.InternalizeString("mode"));
         if (!modeVal.IsUndefined)
         {
-            string? mode = modeVal.HeapObjectOrNull is JSString modeStr ? modeStr.ToString() : null;
+            string? mode = modeVal.HeapObjectOrNull.AsJSString() is { } modeStr ? modeStr.ToString() : null;
             switch (mode)
             {
                 case "shortest":
@@ -1553,7 +1553,7 @@ public static partial class IteratorBuiltins
         const string methodName = "Iterator.zipKeyed";
 
         // 1. If iterables is not an Object, throw a TypeError exception.
-        if (args.AtOrUndefined(1).HeapObjectOrNull is not JSReceiver iterablesObj) return ThrowCalledOnNonObject(isolate, methodName);
+        if (args.AtOrUndefined(1).HeapObjectOrNull.AsJSReceiver() is not { } iterablesObj) return ThrowCalledOnNonObject(isolate, methodName);
 
         JSIteratorZipHelperMode zipMode = GetZipModeAndPadding(isolate, args.AtOrUndefined(2), methodName, out JSValue paddingOption);
 

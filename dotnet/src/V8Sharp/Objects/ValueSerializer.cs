@@ -397,7 +397,7 @@ public sealed class ValueSerializer
 
         // Eliminate callable and exotic objects, which should not be serialized.
         InstanceType instanceType = receiver.Map.InstanceType;
-        if (receiver.Map.IsCallable || receiver is JSProxy || instanceType is InstanceType.JSGlobalObjectType or
+        if (receiver.Map.IsCallable || receiver.AsJSProxy() is not null || instanceType is InstanceType.JSGlobalObjectType or
                 InstanceType.JSGlobalProxyType or InstanceType.JSModuleNamespaceType or
                 InstanceType.JSDeferredModuleNamespaceType)
         {
@@ -525,7 +525,7 @@ public sealed class ValueSerializer
         {
             var index = new InternalIndex(i);
             Name key = descriptors.GetKey(index);
-            if (key is not JSString keyString) continue;
+            if (key.AsJSString() is not { } keyString) continue;
             PropertyDetails details = descriptors.GetDetails(index);
             if (details.IsDontEnum) continue;
 
@@ -672,12 +672,12 @@ public sealed class ValueSerializer
             WriteTag(SerializationTag.kNumberObject);
             WriteDouble(innerValue.Number);
         }
-        else if (innerValue.HeapObjectOrNull is BigInt bigint)
+        else if (innerValue.HeapObjectOrNull.AsBigInt() is { } bigint)
         {
             WriteTag(SerializationTag.kBigIntObject);
             WriteBigIntContents(bigint);
         }
-        else if (innerValue.HeapObjectOrNull is JSString s)
+        else if (innerValue.HeapObjectOrNull.AsJSString() is { } s)
         {
             WriteTag(SerializationTag.kStringObject);
             WriteString(s);
@@ -821,7 +821,7 @@ public sealed class ValueSerializer
         }
         WriteTag(SerializationTag.kArrayBufferView);
         byte tag;
-        if (view is JSTypedArray typedArray)
+        if (view.AsJSTypedArray() is { } typedArray)
         {
             if (typedArray.IsOutOfBounds)
             {
@@ -897,7 +897,7 @@ public sealed class ValueSerializer
         }
 
         JSValue stack = ObjectOps.GetProperty(_isolate, error, ReadOnlyRoots.stack_string);
-        if (stack.HeapObjectOrNull is JSString stackString)
+        if (stack.HeapObjectOrNull.AsJSString() is { } stackString)
         {
             WriteVarint((byte)'s');
             WriteString(stackString);
@@ -1847,7 +1847,7 @@ public sealed class ValueDeserializer
     }
 
     static bool IsValidObjectKey(JSValue value) =>
-        value.IsSmi || value.IsNumber || value.HeapObjectOrNull is Name;
+        value.IsSmi || value.IsNumber || value.HeapObjectOrNull.AsName() is not null;
 
     /// <summary>
     /// Reads key-value pairs into the object until the specified end tag is
@@ -1866,7 +1866,7 @@ public sealed class ValueDeserializer
             }
 
             if (ReadObject() is not { } key || !IsValidObjectKey(key)) return null;
-            if (key.HeapObjectOrNull is JSString keyString) key = _isolate.Factory.InternalizeString(keyString);
+            if (key.HeapObjectOrNull.AsJSString() is { } keyString) key = _isolate.Factory.InternalizeString(keyString);
             if (ReadObject() is not { } value) return null;
 
             // We checked earlier that IsValidObjectKey(key).

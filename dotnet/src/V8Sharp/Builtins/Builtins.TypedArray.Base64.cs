@@ -50,7 +50,7 @@ public static partial class BuiltinsTypedArray
         JSValue optAlphabet = JSObject.ReadFromOptionsBag(options, ReadOnlyRoots.alphabet_string, isolate);
         // 2. If alphabet is undefined, set alphabet to "base64".
         if (optAlphabet.IsUndefined) return Base64Alphabet.Base64;
-        if (optAlphabet.HeapObjectOrNull is JSString s)
+        if (optAlphabet.HeapObjectOrNull.AsJSString() is { } s)
         {
             // 3. If alphabet is neither "base64" nor "base64url", throw a TypeError
             //    exception.
@@ -76,7 +76,7 @@ public static partial class BuiltinsTypedArray
         {
             // 6. If lastChunkHandling is not one of "loose", "strict", or
             //     "stop-before-partial", throw a TypeError exception.
-            ReadOnlySpan<char> chars = optLastChunkHandling.HeapObjectOrNull is JSString s ? s.FlatSpan() : default;
+            ReadOnlySpan<char> chars = optLastChunkHandling.HeapObjectOrNull.AsJSString() is { } s ? s.FlatSpan() : default;
             if (optLastChunkHandling.IsString && chars.SequenceEqual("loose")) lastChunkHandling = LastChunkHandling.Loose;
             else if (optLastChunkHandling.IsString && chars.SequenceEqual("strict")) lastChunkHandling = LastChunkHandling.Strict;
             else if (optLastChunkHandling.IsString && chars.SequenceEqual("stop-before-partial")) lastChunkHandling = LastChunkHandling.StopBeforePartial;
@@ -405,7 +405,7 @@ public static partial class BuiltinsTypedArray
         else
         {
             // CHECK_RECEIVER(JSTypedArray, uint8array, method_name)
-            if (receiver.HeapObjectOrNull is not JSTypedArray ta)
+            if (receiver.HeapObjectOrNull.AsJSTypedArray() is not { } ta)
             {
                 isolate.ThrowTypeError(MessageTemplate.IncompatibleMethodReceiver, ArrayBuiltinsUtils.NewString(isolate, methodName),
                     receiver);
@@ -426,7 +426,7 @@ public static partial class BuiltinsTypedArray
     static JSString InputStringOrThrow(Isolate isolate, JSValue input)
     {
         // If string is not a String, throw a TypeError exception.
-        if (input.HeapObjectOrNull is JSString s) return s;
+        if (input.HeapObjectOrNull.AsJSString() is { } s) return s;
         isolate.ThrowTypeError(MessageTemplate.ArgumentIsNonString, ReadOnlyRoots.input_string);
         return null!;
     }

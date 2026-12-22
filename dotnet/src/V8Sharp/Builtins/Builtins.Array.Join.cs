@@ -250,7 +250,7 @@ public static partial class BuiltinsArray
     /// <summary>CannotUseSameArrayAccessor&lt;JSArray | JSTypedArray&gt;.</summary>
     static bool CannotUseSameArrayAccessor(Isolate isolate, JSReceiver receiver, Map originalMap, double originalLen)
     {
-        if (receiver is JSTypedArray typedArray)
+        if (receiver.AsJSTypedArray() is { } typedArray)
         {
             if (typedArray.Buffer.WasDetached) return true;
             if (typedArray.IsVariableLength) return true;
@@ -270,7 +270,7 @@ public static partial class BuiltinsArray
         Map map = receiver.Map;
         ElementsKind kind = map.ElementsKind;
         JoinLoad load = JoinLoad.Generic;
-        if (receiver is JSArray array && array.Length.Number == lenNumber &&
+        if (receiver.AsJSArray() is { } array && array.Length.Number == lenNumber &&
             IsPrototypeInitialArrayPrototype(isolate, map) && Protectors.IsNoElementsIntact(isolate))
         {
             if (kind <= ElementsKind.HOLEY_ELEMENTS)
@@ -319,7 +319,7 @@ public static partial class BuiltinsArray
     static bool JoinStackPush(Isolate isolate, JSReceiver receiver)
     {
         NativeContext context = isolate.NativeContext;
-        if (context.ArrayJoinStack.HeapObjectOrNull is not FixedArray stack)
+        if (context.ArrayJoinStack.HeapObjectOrNull.AsFixedArray() is not { } stack)
         {
             stack = FixedArray.NewWithHoles((int)JSArray.kMinJoinStackSize);
             stack.Data[0] = receiver;

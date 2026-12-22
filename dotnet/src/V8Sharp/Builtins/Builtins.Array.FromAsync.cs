@@ -153,7 +153,7 @@ public static class BuiltinsArrayFromAsync
                     case Label.kCheckIteratorValueAndMapping:
                     {
                         // 5. If nextResult is not an Object, throw a TypeError exception.
-                        if (awaitedValue.HeapObjectOrNull is not JSReceiver nextJSReceiver)
+                        if (awaitedValue.HeapObjectOrNull.AsJSReceiver() is not { } nextJSReceiver)
                         {
                             return isolate.ThrowTypeError(MessageTemplate.IteratorResultNotAnObject,
                                 ArrayBuiltinsUtils.NewString(isolate, "Array.fromAsync"));

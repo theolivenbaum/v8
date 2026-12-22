@@ -682,11 +682,11 @@ public sealed class Map : HeapObject
     // ---- Constructor and back pointer --------------------------------------------------
 
     /// <summary>The back pointer, or null (V8: undefined) for root maps.</summary>
-    public HeapObject? GetBackPointer() => ConstructorOrBackPointer as Map;
+    public HeapObject? GetBackPointer() => ConstructorOrBackPointer.AsMap();
 
     public bool TryGetBackPointer(out Map backPointer)
     {
-        if (ConstructorOrBackPointer is Map m)
+        if (ConstructorOrBackPointer.AsMap() is { } m)
         {
             backPointer = m;
             return true;
@@ -697,7 +697,7 @@ public sealed class Map : HeapObject
 
     public void SetBackPointer(Map value)
     {
-        Debug.Assert(ConstructorOrBackPointer is not Map || ReferenceEquals(ConstructorOrBackPointer, value) ||
+        Debug.Assert(ConstructorOrBackPointer.AsMap() is null || ReferenceEquals(ConstructorOrBackPointer, value) ||
                      ReferenceEquals(value.GetConstructorRaw(), GetConstructorRaw()));
         ConstructorOrBackPointer = value;
     }
@@ -706,7 +706,7 @@ public sealed class Map : HeapObject
     {
         HeapObject? maybeConstructor = ConstructorOrBackPointer;
         // Follow any back pointers.
-        while (maybeConstructor is Map m) maybeConstructor = m.ConstructorOrBackPointer;
+        while (maybeConstructor.AsMap() is { } m) maybeConstructor = m.ConstructorOrBackPointer;
         return maybeConstructor;
     }
 
@@ -715,14 +715,14 @@ public sealed class Map : HeapObject
 
     public void SetConstructor(HeapObject? constructor)
     {
-        Debug.Assert(ConstructorOrBackPointer is not Map);
+        Debug.Assert(ConstructorOrBackPointer.AsMap() is null);
         ConstructorOrBackPointer = constructor;
     }
 
     public HeapObject? TryGetConstructor(int maxSteps)
     {
         HeapObject? maybeConstructor = ConstructorOrBackPointer;
-        while (maybeConstructor is Map m)
+        while (maybeConstructor.AsMap() is { } m)
         {
             if (maxSteps-- == 0) return null;
             maybeConstructor = m.ConstructorOrBackPointer;
@@ -852,7 +852,7 @@ public sealed class Map : HeapObject
     /// <summary>Map::SetPrototype.</summary>
     public static void SetPrototype(Isolate isolate, Map map, JSReceiver? prototype, bool enablePrototypeSetupMode = true)
     {
-        if (prototype is JSObject protoObj && JSObject.IsJSObjectThatCanBeTrackedAsPrototype(protoObj))
+        if (prototype.AsJSObject() is { } protoObj && JSObject.IsJSObjectThatCanBeTrackedAsPrototype(protoObj))
         {
             JSObject.OptimizeAsPrototype(isolate, protoObj, enablePrototypeSetupMode);
         }
@@ -1398,7 +1398,7 @@ public sealed class Map : HeapObject
         {
             const string reason = "TooManyFastProperties";
             HeapObject? maybeConstructor = map.GetConstructor();
-            if (isolate.Flags.feedback_normalization && map.NewTargetIsBase && maybeConstructor is JSFunction constructor &&
+            if (isolate.Flags.feedback_normalization && map.NewTargetIsBase && maybeConstructor.AsJSFunction() is { } constructor &&
                 !constructor.Shared.Native)
             {
                 Map initialMap = constructor.InitialMap;
@@ -1449,7 +1449,7 @@ public sealed class Map : HeapObject
             DescriptorArray descriptors = transition._instanceDescriptors;
             InternalIndex lastDescriptor = transition.LastAdded();
             JSValue maybePair = descriptors.GetStrongValue(lastDescriptor);
-            if (maybePair.HeapObjectOrNull is not AccessorPair pair0)
+            if (maybePair.HeapObjectOrNull.AsAccessorPair() is not { } pair0)
             {
                 return Normalize(isolate, map, mode, "TransitionToAccessorFromNonPair");
             }
@@ -1478,7 +1478,7 @@ public sealed class Map : HeapObject
                 return Normalize(isolate, map, mode, "AccessorsWithAttributes");
             }
             JSValue maybePair = oldDescriptors.GetStrongValue(descriptor);
-            if (maybePair.HeapObjectOrNull is not AccessorPair currentPair)
+            if (maybePair.HeapObjectOrNull.AsAccessorPair() is not { } currentPair)
             {
                 return Normalize(isolate, map, mode, "AccessorsOverwritingNonPair");
             }
@@ -1894,7 +1894,7 @@ public sealed class Map : HeapObject
         Map map = isolate.NativeContext.ObjectFunction.InitialMap;
         if (ReferenceEquals(map.Prototype, prototype)) return map;
         if (prototype is null) return isolate.NativeContext.SlowObjectWithNullPrototypeMap;
-        if (prototype is JSObject jsPrototype && JSObject.IsJSObjectThatCanBeTrackedAsPrototype(jsPrototype))
+        if (prototype.AsJSObject() is { } jsPrototype && JSObject.IsJSObjectThatCanBeTrackedAsPrototype(jsPrototype))
         {
             if (!jsPrototype.Map.IsPrototypeMap) JSObject.OptimizeAsPrototype(isolate, jsPrototype);
             PrototypeInfo info = GetOrCreatePrototypeInfo(jsPrototype, isolate);
@@ -1917,7 +1917,7 @@ public sealed class Map : HeapObject
     public static Map GetDerivedMap(Isolate isolate, Map from, JSReceiver prototype)
     {
         Debug.Assert(from.GetBackPointer() is null);
-        if (prototype is JSObject jsPrototype && JSObject.IsJSObjectThatCanBeTrackedAsPrototype(jsPrototype))
+        if (prototype.AsJSObject() is { } jsPrototype && JSObject.IsJSObjectThatCanBeTrackedAsPrototype(jsPrototype))
         {
             if (!jsPrototype.Map.IsPrototypeMap) JSObject.OptimizeAsPrototype(isolate, jsPrototype);
             PrototypeInfo info = GetOrCreatePrototypeInfo(jsPrototype, isolate);

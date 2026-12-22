@@ -45,7 +45,7 @@ public static partial class InterpreterExecution
         // Maglev code is entered through its direct entry (a lazy or frameless
         // one builds no interpreter frame), as V8's Call builtin jumps to the
         // closure's optimized code.
-        if (!isConstruct && function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } maglevCode } &&
+        if (!isConstruct && function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } maglevCode } &&
             arguments.Length <= maglevCode.FastCallArity)
         {
             return Maglev.MaglevCalls.InvokeFastCall(isolate, maglevCode, function, receiver, arguments);
@@ -81,7 +81,7 @@ public static partial class InterpreterExecution
     {
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) isolate.StackOverflow();
         // Maglev code: its direct entry (as Invoke).
-        if (!isConstruct && function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } maglevCode } &&
+        if (!isConstruct && function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } maglevCode } &&
             argc <= maglevCode.FastCallArity)
         {
             return Maglev.MaglevCalls.InvokeFastCall(isolate, maglevCode, function, receiver, argsStart, argc, argc);
@@ -178,7 +178,7 @@ public static partial class InterpreterExecution
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static FeedbackVector? FeedbackVectorOnEntry(Isolate isolate, JSFunction function)
     {
-        if (function.RawFeedbackCell.Value is FeedbackVector feedbackVector)
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { } feedbackVector)
         {
             feedbackVector.InvocationCount++;
             return feedbackVector;
@@ -191,7 +191,7 @@ public static partial class InterpreterExecution
     {
         if (function.RawFeedbackCell.Value is ClosureFeedbackCellArray) return null;
         JSFunctionFeedback.InitializeFeedbackCell(isolate, function, false);
-        return function.RawFeedbackCell.Value as FeedbackVector;
+        return function.RawFeedbackCell.Value.AsFeedbackVector();
     }
 
     /// <summary>

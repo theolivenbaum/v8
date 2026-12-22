@@ -138,7 +138,7 @@ public static class BuiltinsDate
             else
             {
                 value = ObjectOps.ToPrimitive(isolate, value);
-                if (value.HeapObjectOrNull is JSString s)
+                if (value.HeapObjectOrNull.AsJSString() is { } s)
                 {
                     timeVal = DateStrings.ParseDateTimeString(isolate, s);
                 }
@@ -701,14 +701,14 @@ public static class BuiltinsDate
         JSValue receiver = args.Receiver;
         JSValue hint = args.AtOrUndefined(1);
         // Check if the {receiver} is actually a JSReceiver.
-        if (receiver.HeapObjectOrNull is not JSReceiver r)
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is not { } r)
         {
             isolate.ThrowTypeError(MessageTemplate.IncompatibleMethodReceiver,
                 isolate.Factory.NewStringFromAsciiChecked("Date.prototype [ @@toPrimitive ]"), receiver);
             return default;
         }
         // Dispatch to the appropriate OrdinaryToPrimitive builtin.
-        if (hint.HeapObjectOrNull is JSString s)
+        if (hint.HeapObjectOrNull.AsJSString() is { } s)
         {
             if (ReferenceEquals(s, ReadOnlyRoots.number_string) || s.IsEqualTo("number"))
             {

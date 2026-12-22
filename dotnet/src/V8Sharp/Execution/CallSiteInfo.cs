@@ -62,7 +62,7 @@ public sealed class CallSiteInfo : HeapObject
     public bool IsUserJavaScript() => !IsWasm && GetSharedFunctionInfo().IsUserJavaScript();
     public bool IsMethodCall() => !IsWasm && !IsToplevel() && !IsConstructor;
 
-    public bool IsToplevel() => ReceiverOrInstance.HeapObjectOrNull is JSGlobalProxy || ReceiverOrInstance.IsNullOrUndefined;
+    public bool IsToplevel() => ReceiverOrInstance.HeapObjectOrNull.AsJSGlobalProxy() is not null || ReceiverOrInstance.IsNullOrUndefined;
 
     public SharedFunctionInfo GetSharedFunctionInfo() => Function.Shared;
 
@@ -75,7 +75,7 @@ public sealed class CallSiteInfo : HeapObject
         {
             int position = GetSourcePosition(info);
             int lineNumber = script.GetLineNumber(position) + 1;
-            if (script.SourceUrl.HeapObjectOrNull is JSString url && url.Length != 0)
+            if (script.SourceUrl.HeapObjectOrNull.AsJSString() is { } url && url.Length != 0)
             {
                 lineNumber -= script.LineOffset;
             }
@@ -92,7 +92,7 @@ public sealed class CallSiteInfo : HeapObject
         {
             script.GetPositionInfo(position, out Script.PositionInfo positionInfo);
             int columnNumber = positionInfo.Column + 1;
-            if (script.SourceUrl.HeapObjectOrNull is JSString url && url.Length != 0 && positionInfo.Line == script.LineOffset)
+            if (script.SourceUrl.HeapObjectOrNull.AsJSString() is { } url && url.Length != 0 && positionInfo.Line == script.LineOffset)
             {
                 columnNumber -= script.ColumnOffset;
             }
@@ -151,11 +151,11 @@ public sealed class CallSiteInfo : HeapObject
     static JSString FormatEvalOrigin(Isolate isolate, Script script)
     {
         JSValue sourceURL = script.GetNameOrSourceURL();
-        if (sourceURL.HeapObjectOrNull is JSString s) return s;
+        if (sourceURL.HeapObjectOrNull.AsJSString() is { } s) return s;
 
         var builder = new IncrementalStringBuilder(isolate);
         builder.AppendCStringLiteral("eval at ");
-        if (script.EvalFromShared is SharedFunctionInfo evalShared)
+        if (script.EvalFromShared.AsSharedFunctionInfo() is { } evalShared)
         {
             JSString evalName = SharedFunctionInfo.DebugName(isolate, evalShared);
             if (evalName.Length != 0) builder.AppendString(evalName);
@@ -171,7 +171,7 @@ public sealed class CallSiteInfo : HeapObject
                 else
                 {
                     // eval script originated from "real" source.
-                    if (evalScript.Name.HeapObjectOrNull is JSString evalScriptName)
+                    if (evalScript.Name.HeapObjectOrNull.AsJSString() is { } evalScriptName)
                     {
                         builder.AppendString(evalScriptName);
                         if (evalScript.GetPositionInfo(script.GetEvalPosition(), out Script.PositionInfo info, Script.OffsetFlag.NoOffset))
@@ -278,7 +278,7 @@ public sealed class CallSiteInfo : HeapObject
         for (int i = 0; i < n; i++)
         {
             Name key = descriptors.GetKey(i);
-            if (key is Symbol) continue;
+            if (key.AsSymbol() is not null) continue;
             PropertyDetails details = descriptors.GetDetails(i);
             if (details.IsDontEnum) continue;
             JSValue value;
@@ -294,7 +294,7 @@ public sealed class CallSiteInfo : HeapObject
             }
             if (!ReferenceEquals(value.HeapObjectOrNull, fun))
             {
-                if (value.HeapObjectOrNull is not AccessorPair pair) continue;
+                if (value.HeapObjectOrNull.AsAccessorPair() is not { } pair) continue;
                 if (!ReferenceEquals(pair.Getter.HeapObjectOrNull, fun) && !ReferenceEquals(pair.Setter.HeapObjectOrNull, fun)) continue;
             }
             if (!ReferenceEquals(name.HeapObjectOrNull, key))
@@ -313,7 +313,7 @@ public sealed class CallSiteInfo : HeapObject
             var entry = new InternalIndex(i);
             if (!dictionary.ToKey(entry, out JSValue key)) continue;
             // GlobalDictionaryShape::Unwrap: the key of a global dictionary entry is its cell's name.
-            if (key.HeapObjectOrNull is PropertyCell cell) key = cell.Name;
+            if (key.HeapObjectOrNull.AsPropertyCell() is { } cell) key = cell.Name;
             if (key.IsSymbol) continue;
             PropertyDetails details;
             JSValue value;
@@ -334,7 +334,7 @@ public sealed class CallSiteInfo : HeapObject
             if (details.IsDontEnum) continue;
             if (!ReferenceEquals(value.HeapObjectOrNull, fun))
             {
-                if (value.HeapObjectOrNull is not AccessorPair pair) continue;
+                if (value.HeapObjectOrNull.AsAccessorPair() is not { } pair) continue;
                 if (!ReferenceEquals(pair.Getter.HeapObjectOrNull, fun) && !ReferenceEquals(pair.Setter.HeapObjectOrNull, fun)) continue;
             }
             if (!name.IsIdenticalTo(key))
@@ -351,17 +351,17 @@ public sealed class CallSiteInfo : HeapObject
         for (var it = new PrototypeIterator(isolate, receiver, WhereToStart.StartAtReceiver); !it.IsAtEnd; it.Advance())
         {
             JSReceiver? current = it.GetCurrent();
-            if (current is not JSObject obj) break;
+            if (current.AsJSObject() is not { } obj) break;
             // Object::IsAccessCheckNeeded: a global proxy needs one only when
             // detached from the current global object.
-            if (obj is JSGlobalProxy proxy
+            if (obj.AsJSGlobalProxy() is { } proxy
                     ? isolate.Context is null || proxy.IsDetachedFrom(isolate.Context.GlobalObject)
                     : obj.Map.IsAccessCheckNeeded)
             {
                 break;
             }
             if (obj.HasFastProperties) name = InferMethodNameFromFastObject(isolate, obj, fun, name);
-            else if (obj is JSGlobalObject global) name = InferMethodNameFromDictionary(isolate, global.GlobalDictionary, fun, name);
+            else if (obj.AsJSGlobalObject() is { } global) name = InferMethodNameFromDictionary(isolate, global.GlobalDictionary, fun, name);
             else name = InferMethodNameFromDictionary(isolate, obj.PropertyDictionary, fun, name);
         }
         if (name.IsUndefined) return JSValue.Null;
@@ -413,7 +413,7 @@ public sealed class CallSiteInfo : HeapObject
             }
             else if (it.State == LookupIterator.StateKind.ACCESSOR)
             {
-                if (it.GetAccessors() is AccessorPair pair &&
+                if (it.GetAccessors().AsAccessorPair() is { } pair &&
                     (ReferenceEquals(pair.Getter.HeapObjectOrNull, function) || ReferenceEquals(pair.Setter.HeapObjectOrNull, function)))
                 {
                     return name;
@@ -429,8 +429,8 @@ public sealed class CallSiteInfo : HeapObject
         if (info.IsWasm) return JSValue.Null;
         if (!info.IsMethodCall()) return JSValue.Null;
         JSReceiver receiver = ObjectOps.ToObject(isolate, info.ReceiverOrInstance);
-        if (receiver is JSProxy) return ReadOnlyRoots.Proxy_string;
-        if (receiver is JSFunction function)
+        if (receiver.AsJSProxy() is not null) return ReadOnlyRoots.Proxy_string;
+        if (receiver.AsJSFunction() is { } function)
         {
             JSString className = JSFunction.GetDebugName(isolate, function);
             if (className.Length != 0) return className;
@@ -465,7 +465,7 @@ public sealed class CallSiteInfo : HeapObject
         return true;
     }
 
-    static bool IsNonEmptyString(JSValue obj) => obj.HeapObjectOrNull is JSString s && s.Length > 0;
+    static bool IsNonEmptyString(JSValue obj) => obj.HeapObjectOrNull.AsJSString() is { } s && s.Length > 0;
 
     static void AppendFileLocation(Isolate isolate, CallSiteInfo frame, ref IncrementalStringBuilder builder)
     {

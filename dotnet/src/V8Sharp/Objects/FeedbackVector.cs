@@ -720,9 +720,9 @@ public readonly struct FeedbackNexus
                 if (IsUninitializedSentinel(feedback)) return InlineCacheState.UNINITIALIZED;
                 if (IsMegamorphicSentinel(feedback)) return InlineCacheState.MEGAMORPHIC;
                 if (IsMegaDOMSentinel(feedback)) return InlineCacheState.MEGADOM;
-                if (feedback.HeapObjectOrNull is Map || FeedbackVector.IsCleared(feedback)) return InlineCacheState.MONOMORPHIC;
-                if (feedback.HeapObjectOrNull is FixedArray) return InlineCacheState.POLYMORPHIC;
-                if (feedback.HeapObjectOrNull is Name)
+                if (feedback.HeapObjectOrNull.AsMap() is not null || FeedbackVector.IsCleared(feedback)) return InlineCacheState.MONOMORPHIC;
+                if (feedback.HeapObjectOrNull.AsFixedArray() is not null) return InlineCacheState.POLYMORPHIC;
+                if (feedback.HeapObjectOrNull.AsName() is not null)
                 {
                     var extraArray = extra.As<FixedArray>();
                     return extraArray.Length > 2 ? InlineCacheState.POLYMORPHIC : InlineCacheState.MONOMORPHIC;
@@ -737,7 +737,7 @@ public readonly struct FeedbackNexus
                 {
                     return InlineCacheState.MONOMORPHIC;
                 }
-                if (feedback.HeapObjectOrNull is AllocationSite) return InlineCacheState.MONOMORPHIC;
+                if (feedback.HeapObjectOrNull.AsAllocationSite() is not null) return InlineCacheState.MONOMORPHIC;
                 return InlineCacheState.UNINITIALIZED;
 
             case FeedbackSlotKind.kBinaryOp:
@@ -781,13 +781,13 @@ public readonly struct FeedbackNexus
 
             case FeedbackSlotKind.kDefineKeyedOwnPropertyInLiteral:
                 if (IsUninitializedSentinel(feedback)) return InlineCacheState.UNINITIALIZED;
-                if (feedback.HeapObjectOrNull is Map || FeedbackVector.IsCleared(feedback)) return InlineCacheState.MONOMORPHIC;
+                if (feedback.HeapObjectOrNull.AsMap() is not null || FeedbackVector.IsCleared(feedback)) return InlineCacheState.MONOMORPHIC;
                 return InlineCacheState.MEGAMORPHIC;
 
             case FeedbackSlotKind.kCloneObject:
                 if (IsUninitializedSentinel(feedback)) return InlineCacheState.UNINITIALIZED;
                 if (IsMegamorphicSentinel(feedback)) return InlineCacheState.MEGAMORPHIC;
-                if (feedback.HeapObjectOrNull is Map || FeedbackVector.IsCleared(feedback)) return InlineCacheState.MONOMORPHIC;
+                if (feedback.HeapObjectOrNull.AsMap() is not null || FeedbackVector.IsCleared(feedback)) return InlineCacheState.MONOMORPHIC;
                 return InlineCacheState.POLYMORPHIC;
 
             default:
@@ -990,7 +990,7 @@ public readonly struct FeedbackNexus
     public JSObject? GetConstructorFeedback()
     {
         if (Kind != FeedbackSlotKind.kInstanceOf) return null;
-        return GetFeedback().HeapObjectOrNull as JSObject;
+        return GetFeedback().HeapObjectOrNull.AsJSObject();
     }
 
     /// <summary>FeedbackNexus::ConfigureCloneObject.</summary>
@@ -1078,18 +1078,18 @@ public struct FeedbackIterator
         _polymorphicFeedback = null;
 
         (JSValue feedback, JSValue extra) = nexus.GetFeedbackPair();
-        if (feedback.HeapObjectOrNull is Map map)
+        if (feedback.HeapObjectOrNull.AsMap() is { } map)
         {
             // Monomorphic.
             Map = map;
             Handler = extra;
             return;
         }
-        if (feedback.HeapObjectOrNull is FixedArray array)
+        if (feedback.HeapObjectOrNull.AsFixedArray() is { } array)
         {
             _polymorphicFeedback = array;
         }
-        else if (FeedbackNexus.IsPropertyNameFeedback(feedback) && extra.HeapObjectOrNull is FixedArray extraArray)
+        else if (FeedbackNexus.IsPropertyNameFeedback(feedback) && extra.HeapObjectOrNull.AsFixedArray() is { } extraArray)
         {
             _polymorphicFeedback = extraArray;
         }
@@ -1124,7 +1124,7 @@ public struct FeedbackIterator
                 return;
             }
             JSValue maybeMap = array[_index];
-            if (maybeMap.HeapObjectOrNull is Map map)
+            if (maybeMap.HeapObjectOrNull.AsMap() is { } map)
             {
                 Map = map;
                 Handler = array[_index + kHandlerOffset];
@@ -1146,10 +1146,10 @@ public static class JSFunctionFeedback
     public const int kMaxInterruptBudget = 1 << 30;
 
     /// <summary>JSFunction::has_feedback_vector.</summary>
-    public static bool HasFeedbackVector(JSFunction function) => function.RawFeedbackCell.Value is FeedbackVector;
+    public static bool HasFeedbackVector(JSFunction function) => function.RawFeedbackCell.Value.AsFeedbackVector() is not null;
 
     /// <summary>JSFunction::feedback_vector (null when not allocated).</summary>
-    public static FeedbackVector? GetFeedbackVector(JSFunction function) => function.RawFeedbackCell.Value as FeedbackVector;
+    public static FeedbackVector? GetFeedbackVector(JSFunction function) => function.RawFeedbackCell.Value.AsFeedbackVector();
 
     /// <summary>JSFunction::has_closure_feedback_cell_array.</summary>
     public static bool HasClosureFeedbackCellArray(JSFunction function) =>
@@ -1207,7 +1207,7 @@ public static class JSFunctionFeedback
     /// <summary>JSFunction::EnsureFeedbackVector.</summary>
     public static FeedbackVector EnsureFeedbackVector(Isolate isolate, JSFunction function)
     {
-        if (function.RawFeedbackCell.Value is FeedbackVector existing) return existing;
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { } existing) return existing;
         // V8 14.7: asm.js modules translated to wasm have no feedback vector
         // (V8 returns without one; the callers of V8Sharp's expect a vector).
         if (function.Shared.HasAsmWasmData) return FeedbackVector.New(isolate, function.Shared, Objects.ClosureFeedbackCellArray.Empty, new FeedbackCell());

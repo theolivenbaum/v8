@@ -75,11 +75,11 @@ public static class ObjectOps
     public static bool IsConstructor(in JSValue value) => AsReceiverOrNull(value) is { } r && r.Map.IsConstructor;
 
     /// <summary>IsUndetectable (document.all-like objects).</summary>
-    public static bool IsUndetectable(in JSValue value) => value.HeapObjectOrNull is JSReceiver r && r.Map.IsUndetectable;
+    public static bool IsUndetectable(in JSValue value) => value.HeapObjectOrNull.AsJSReceiver() is { } r && r.Map.IsUndetectable;
 
     /// <summary>IsStringWrapper: a JSPrimitiveWrapper around a string.</summary>
     public static bool IsStringWrapper(in JSValue value) =>
-        value.HeapObjectOrNull is JSPrimitiveWrapper w && w.Value.IsString;
+        value.HeapObjectOrNull.AsJSPrimitiveWrapper() is { } w && w.Value.IsString;
 
     /// <summary>IsSpecialIndex (lookup.cc): a string key that JSTypedArray treats as a canonical numeric string.</summary>
     public static bool IsSpecialIndex(JSString str)
@@ -108,8 +108,8 @@ public static class ObjectOps
     public static bool IsArray(Isolate isolate, JSValue obj)
     {
         HeapObject? heapObject = obj.HeapObjectOrNull;
-        if (heapObject is JSArray) return true;
-        if (heapObject is not JSProxy proxy) return false;
+        if (heapObject.AsJSArray() is not null) return true;
+        if (heapObject.AsJSProxy() is not { } proxy) return false;
         return JSProxy.IsArray(isolate, proxy);
     }
 
@@ -118,10 +118,10 @@ public static class ObjectOps
     {
         if (filter == PropertyFilter.PRIVATE_NAMES_ONLY)
         {
-            if (obj.HeapObjectOrNull is not Symbol s) return true;
+            if (obj.HeapObjectOrNull.AsSymbol() is not { } s) return true;
             return !s.IsAnyPrivateName;
         }
-        if (obj.HeapObjectOrNull is Symbol symbol)
+        if (obj.HeapObjectOrNull.AsSymbol() is { } symbol)
         {
             if ((filter & PropertyFilter.SKIP_SYMBOLS) != 0) return true;
             if (symbol.IsAnyPrivate) return true;
@@ -182,7 +182,7 @@ public static class ObjectOps
         if (representation.IsNone) return FieldType.None;
         if (isolate.Flags.track_field_types)
         {
-            if (representation.IsHeapObject && obj.HeapObjectOrNull is JSReceiver receiver)
+            if (representation.IsHeapObject && obj.HeapObjectOrNull.AsJSReceiver() is { } receiver)
             {
                 // We can track only JavaScript objects with stable maps.
                 Map map = receiver.Map;
@@ -291,7 +291,7 @@ public static class ObjectOps
     /// <summary>Object::ToObject.</summary>
     public static JSReceiver ToObject(Isolate isolate, JSValue obj, string? methodName = null)
     {
-        if (obj.HeapObjectOrNull is JSReceiver receiver) return receiver;
+        if (obj.HeapObjectOrNull.AsJSReceiver() is { } receiver) return receiver;
         return ToObjectImpl(isolate, obj, methodName);
     }
 
@@ -344,7 +344,7 @@ public static class ObjectOps
     /// <summary>Object::ConvertReceiver: OrdinaryCallBindThis for a sloppy callee (ES6 9.2.1.2).</summary>
     public static JSReceiver ConvertReceiver(Isolate isolate, JSValue obj)
     {
-        if (obj.HeapObjectOrNull is JSReceiver receiver) return receiver;
+        if (obj.HeapObjectOrNull.AsJSReceiver() is { } receiver) return receiver;
         if (obj.IsNullOrUndefined) return isolate.NativeContext.GlobalProxyObject;
         return ToObject(isolate, obj);
     }
@@ -352,7 +352,7 @@ public static class ObjectOps
     /// <summary>Object::ToPrimitive.</summary>
     public static JSValue ToPrimitive(Isolate isolate, JSValue input, ToPrimitiveHint hint = ToPrimitiveHint.Default)
     {
-        if (input.HeapObjectOrNull is not JSReceiver receiver) return input;
+        if (input.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return input;
         return JSReceiver.ToPrimitive(isolate, receiver, hint);
     }
 
@@ -451,7 +451,7 @@ public static class ObjectOps
     /// <summary>Object::ToName.</summary>
     public static Name ToName(Isolate isolate, JSValue input)
     {
-        if (input.HeapObjectOrNull is Name name) return name;
+        if (input.HeapObjectOrNull.AsName() is { } name) return name;
         return ConvertToName(isolate, input);
     }
 
@@ -459,14 +459,14 @@ public static class ObjectOps
     public static Name ConvertToName(Isolate isolate, JSValue input)
     {
         input = ToPrimitive(isolate, input, ToPrimitiveHint.String);
-        if (input.HeapObjectOrNull is Name name) return name;
+        if (input.HeapObjectOrNull.AsName() is { } name) return name;
         return ToString(isolate, input);
     }
 
     /// <summary>Object::ToPropertyKey: a Name, or a Smi-valued number (an element index).</summary>
     public static JSValue ToPropertyKey(Isolate isolate, JSValue value)
     {
-        if (value.IsSmi || value.HeapObjectOrNull is Name) return value;
+        if (value.IsSmi || value.HeapObjectOrNull.AsName() is not null) return value;
         return ConvertToPropertyKey(isolate, value);
     }
 
@@ -494,7 +494,7 @@ public static class ObjectOps
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JSString ToString(Isolate isolate, JSValue input)
     {
-        if (input.StringOrNull is JSString s) return s;
+        if (input.StringOrNull.AsJSString() is { } s) return s;
         return ConvertToString(isolate, input);
     }
 
@@ -521,7 +521,7 @@ public static class ObjectOps
             input = JSReceiver.ToPrimitive(isolate, (JSReceiver)obj, ToPrimitiveHint.String);
             // The previous isString() check happened in Object::ToString and thus we
             // put it at the end of the loop in this helper.
-            if (input.StringOrNull is JSString str) return str;
+            if (input.StringOrNull.AsJSString() is { } str) return str;
         }
     }
 
@@ -607,6 +607,7 @@ public static class ObjectOps
             return !Unsafe.As<JSReceiver>(o).Map.IsUndetectable;  // Undetectable object is false.
         }
         if (type <= InstanceTypeChecks.LastString) return Unsafe.As<JSString>(o).Length != 0;
+        if (type == InstanceType.OddballType) return ReferenceEquals(o, Oddball.True);
         switch (o)
         {
             case Oddball oddball:
@@ -656,16 +657,16 @@ public static class ObjectOps
         // ES6 section 7.2.11 Abstract Relational Comparison step 3 and 4.
         x = ToPrimitive(isolate, x, ToPrimitiveHint.Number);
         y = ToPrimitive(isolate, y, ToPrimitiveHint.Number);
-        if (x.StringOrNull is JSString xs && y.StringOrNull is JSString ys)
+        if (x.StringOrNull.AsJSString() is { } xs && y.StringOrNull.AsJSString() is { } ys)
         {
             // ES6 section 7.2.11 Abstract Relational Comparison step 5.
             return JSString.Compare(xs, ys);
         }
-        if (x.HeapObjectOrNull is BigInt xb && y.StringOrNull is JSString ys2)
+        if (x.HeapObjectOrNull.AsBigInt() is { } xb && y.StringOrNull.AsJSString() is { } ys2)
         {
             return BigInt.CompareToString(isolate, xb, ys2);
         }
-        if (x.StringOrNull is JSString xs2 && y.HeapObjectOrNull is BigInt yb)
+        if (x.StringOrNull.AsJSString() is { } xs2 && y.HeapObjectOrNull.AsBigInt() is { } yb)
         {
             return Reverse(BigInt.CompareToString(isolate, yb, xs2));
         }
@@ -692,9 +693,9 @@ public static class ObjectOps
             {
                 if (y.IsNumber) return StrictNumberEquals(x.Number, y.Number);
                 if (y.IsBoolean) return StrictNumberEquals(x.Number, y.IsTrue ? 1 : 0);
-                if (y.StringOrNull is JSString ys) return StrictNumberEquals(x.Number, JSString.ToNumber(ys));
-                if (y.HeapObjectOrNull is BigInt yb) return BigInt.EqualToNumber(yb, x);
-                if (y.HeapObjectOrNull is JSReceiver yr)
+                if (y.StringOrNull.AsJSString() is { } ys) return StrictNumberEquals(x.Number, JSString.ToNumber(ys));
+                if (y.HeapObjectOrNull.AsBigInt() is { } yb) return BigInt.EqualToNumber(yb, x);
+                if (y.HeapObjectOrNull.AsJSReceiver() is { } yr)
                 {
                     y = JSReceiver.ToPrimitive(isolate, yr);
                 }
@@ -703,13 +704,13 @@ public static class ObjectOps
                     return false;
                 }
             }
-            else if (x.StringOrNull is JSString xs)
+            else if (x.StringOrNull.AsJSString() is { } xs)
             {
-                if (y.StringOrNull is JSString ys) return JSString.Equals(xs, ys);
+                if (y.StringOrNull.AsJSString() is { } ys) return JSString.Equals(xs, ys);
                 if (y.IsNumber) return StrictNumberEquals(JSString.ToNumber(xs), y.Number);
                 if (y.IsBoolean) return StrictNumberEquals(JSString.ToNumber(xs), y.IsTrue ? 1 : 0);
-                if (y.HeapObjectOrNull is BigInt yb) return BigInt.EqualToString(isolate, yb, xs);
-                if (y.HeapObjectOrNull is JSReceiver yr)
+                if (y.HeapObjectOrNull.AsBigInt() is { } yb) return BigInt.EqualToString(isolate, yb, xs);
+                if (y.HeapObjectOrNull.AsJSReceiver() is { } yr)
                 {
                     y = JSReceiver.ToPrimitive(isolate, yr);
                 }
@@ -723,9 +724,9 @@ public static class ObjectOps
                 double xn = x.IsTrue ? 1 : 0;
                 if (y.IsOddball || y.IsUndefined) return x.IsIdenticalTo(y);
                 if (y.IsNumber) return StrictNumberEquals(xn, y.Number);
-                if (y.StringOrNull is JSString ys) return StrictNumberEquals(xn, JSString.ToNumber(ys));
-                if (y.HeapObjectOrNull is BigInt yb) return BigInt.EqualToNumber(yb, JSValue.FromNumber(xn));
-                if (y.HeapObjectOrNull is JSReceiver yr)
+                if (y.StringOrNull.AsJSString() is { } ys) return StrictNumberEquals(xn, JSString.ToNumber(ys));
+                if (y.HeapObjectOrNull.AsBigInt() is { } yb) return BigInt.EqualToNumber(yb, JSValue.FromNumber(xn));
+                if (y.HeapObjectOrNull.AsJSReceiver() is { } yr)
                 {
                     y = JSReceiver.ToPrimitive(isolate, yr);
                     x = JSValue.FromNumber(xn);
@@ -738,7 +739,7 @@ public static class ObjectOps
             else if (x.IsSymbol)
             {
                 if (y.IsSymbol) return x.IsIdenticalTo(y);
-                if (y.HeapObjectOrNull is JSReceiver yr)
+                if (y.HeapObjectOrNull.AsJSReceiver() is { } yr)
                 {
                     y = JSReceiver.ToPrimitive(isolate, yr);
                 }
@@ -747,12 +748,12 @@ public static class ObjectOps
                     return false;
                 }
             }
-            else if (x.HeapObjectOrNull is BigInt xb)
+            else if (x.HeapObjectOrNull.AsBigInt() is { } xb)
             {
-                if (y.HeapObjectOrNull is BigInt yb) return BigInt.EqualToBigInt(xb, yb);
+                if (y.HeapObjectOrNull.AsBigInt() is { } yb) return BigInt.EqualToBigInt(xb, yb);
                 return Equals(isolate, y, x);
             }
-            else if (x.HeapObjectOrNull is JSReceiver xr)
+            else if (x.HeapObjectOrNull.AsJSReceiver() is { } xr)
             {
                 if (y.IsJSReceiver) return x.IsIdenticalTo(y);
                 // V8: null and undefined are undetectable oddballs.
@@ -804,8 +805,8 @@ public static class ObjectOps
     {
         if (other.IsIdenticalTo(obj)) return true;
         if (obj.IsNumber && other.IsNumber) return SameNumberValue(obj.Number, other.Number);
-        if (obj.StringOrNull is JSString s && other.StringOrNull is JSString t) return JSString.Equals(s, t);
-        if (obj.HeapObjectOrNull is BigInt b && other.HeapObjectOrNull is BigInt c) return BigInt.EqualToBigInt(b, c);
+        if (obj.StringOrNull.AsJSString() is { } s && other.StringOrNull.AsJSString() is { } t) return JSString.Equals(s, t);
+        if (obj.HeapObjectOrNull.AsBigInt() is { } b && other.HeapObjectOrNull.AsBigInt() is { } c) return BigInt.EqualToBigInt(b, c);
         return false;
     }
 
@@ -820,8 +821,8 @@ public static class ObjectOps
             // +0 == -0 is true
             return thisValue == otherValue || (double.IsNaN(thisValue) && double.IsNaN(otherValue));
         }
-        if (obj.StringOrNull is JSString s && other.StringOrNull is JSString t) return JSString.Equals(s, t);
-        if (obj.HeapObjectOrNull is BigInt b && other.HeapObjectOrNull is BigInt c) return BigInt.EqualToBigInt(b, c);
+        if (obj.StringOrNull.AsJSString() is { } s && other.StringOrNull.AsJSString() is { } t) return JSString.Equals(s, t);
+        if (obj.HeapObjectOrNull.AsBigInt() is { } b && other.HeapObjectOrNull.AsBigInt() is { } c) return BigInt.EqualToBigInt(b, c);
         return false;
     }
 
@@ -830,22 +831,22 @@ public static class ObjectOps
     {
         if (obj.IsNumber) return ReadOnlyRoots.number_string;
         HeapObject? o = obj.HeapObjectOrNull;
+        if (o.AsJSReceiver() is { } receiver)
+        {
+            if (receiver.Map.IsUndetectable) return ReadOnlyRoots.undefined_string;
+            return receiver.Map.IsCallable ? ReadOnlyRoots.function_string : ReadOnlyRoots.object_string;
+        }
+        if (o.AsJSString() is not null) return ReadOnlyRoots.string_string;
         switch (o)
         {
             case null:
                 return ReadOnlyRoots.undefined_string;
             case Oddball oddball:
                 return OddballTypeOf(oddball);
-            case JSString:
-                return ReadOnlyRoots.string_string;
             case Symbol:
                 return ReadOnlyRoots.symbol_string;
             case BigInt:
                 return ReadOnlyRoots.bigint_string;
-            case JSReceiver r:
-                if (r.Map.IsUndetectable) return ReadOnlyRoots.undefined_string;
-                if (r.Map.IsCallable) return ReadOnlyRoots.function_string;
-                return ReadOnlyRoots.object_string;
             default:
                 return ReadOnlyRoots.object_string;
         }
@@ -855,7 +856,7 @@ public static class ObjectOps
     public static JSValue Add(Isolate isolate, JSValue lhs, JSValue rhs)
     {
         if (lhs.IsNumber && rhs.IsNumber) return JSValue.FromNumber(lhs.Number + rhs.Number);
-        if (lhs.StringOrNull is JSString ls && rhs.StringOrNull is JSString rs)
+        if (lhs.StringOrNull.AsJSString() is { } ls && rhs.StringOrNull.AsJSString() is { } rs)
         {
             return isolate.Factory.NewConsString(ls, rs);
         }
@@ -882,7 +883,7 @@ public static class ObjectOps
 
         // Check if {callable} is a bound function, and if so retrieve its
         // [[BoundTargetFunction]] and use that instead of {callable}.
-        if (callable.HeapObjectOrNull is JSBoundFunction bound)
+        if (callable.HeapObjectOrNull.AsJSBoundFunction() is { } bound)
         {
             // Since there is a mutual recursion here, we might run out of stack
             // space for long chains of bound functions.
@@ -897,7 +898,7 @@ public static class ObjectOps
         // "prototype" is the function prototype accessor, the prototype comes
         // from prototype_or_initial_map, and the chain walk loads map prototypes
         // until it meets a receiver that needs the full [[GetPrototypeOf]].
-        if (callable.HeapObjectOrNull is JSFunction function && !function.Map.IsDictionaryMap)
+        if (callable.HeapObjectOrNull.AsJSFunction() is { } function && !function.Map.IsDictionaryMap)
         {
             Map functionMap = function.Map;
             DescriptorArray descriptors = functionMap.InstanceDescriptors;
@@ -949,7 +950,7 @@ public static class ObjectOps
 
         // Lookup the @@hasInstance method on {callable}.
         JSValue instOfHandler;
-        if (callableReceiver is JSFunction function && !function.Map.IsDictionaryMap &&
+        if (callableReceiver.AsJSFunction() is { } function && !function.Map.IsDictionaryMap &&
             ReferenceEquals(function.Map.Prototype, function.Context.NativeContext.FunctionPrototype) &&
             function.Map.InstanceDescriptors.Search(ReadOnlyRoots.has_instance_symbol, function.Map).IsNotFound)
         {
@@ -1042,7 +1043,7 @@ public static class ObjectOps
     internal static int FastInstanceOf(in JSValue obj, in JSValue callable)
     {
         const int kNotHandled = -1;
-        if (callable._obj is not JSFunction function) return kNotHandled;
+        if (callable._obj.AsJSFunction() is not { } function) return kNotHandled;
         Map functionMap = function.Map;
         sbyte state = functionMap.OrdinaryHasInstanceState;
         if (state == 0) functionMap.OrdinaryHasInstanceState = state = ComputeOrdinaryHasInstanceState(functionMap);
@@ -1086,7 +1087,7 @@ public static class ObjectOps
     {
         if (elementTypes == ElementTypes.All)
         {
-            if (obj.HeapObjectOrNull is JSArray array)
+            if (obj.HeapObjectOrNull.AsJSArray() is { } array)
             {
                 uint arrayLength = 0;
                 if (!array.HasArrayPrototype(isolate) || !ToUint32(array.Length, out arrayLength) ||
@@ -1096,7 +1097,7 @@ public static class ObjectOps
                 }
                 return array.GetElementsAccessor().CreateListFromArrayLike(isolate, array, arrayLength);
             }
-            if (obj.HeapObjectOrNull is JSTypedArray typedArray)
+            if (obj.HeapObjectOrNull.AsJSTypedArray() is { } typedArray)
             {
                 ulong length = typedArray.GetLength();
                 if (typedArray.IsDetachedOrOutOfBounds || length > FixedArrayBase.kMaxLength) return null;
@@ -1113,7 +1114,7 @@ public static class ObjectOps
         FixedArray? fastResult = CreateListFromArrayLikeFastPath(isolate, obj, elementTypes);
         if (fastResult is not null) return fastResult;
         // 3. If Type(obj) is not Object, throw a TypeError exception.
-        if (obj.HeapObjectOrNull is not JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             isolate.Throw(isolate.Factory.NewTypeError(MessageTemplate.CalledOnNonObject,
                 isolate.Factory.NewStringFromAsciiChecked("CreateListFromArrayLike")));
@@ -1142,7 +1143,7 @@ public static class ObjectOps
                 case ElementTypes.StringAndSymbol:
                     // 7c. If Type(next) is not an element of elementTypes, throw a
                     //     TypeError exception.
-                    if (next.HeapObjectOrNull is not Name nextName)
+                    if (next.HeapObjectOrNull.AsName() is not { } nextName)
                     {
                         isolate.Throw(isolate.Factory.NewTypeError(MessageTemplate.NotPropertyName, next));
                         return null!;
@@ -1181,7 +1182,7 @@ public static class ObjectOps
                     JSValue receiver = it.GetReceiver();
                     // In case of global IC, the receiver is the global object. Replace by
                     // the global proxy.
-                    if (receiver.HeapObjectOrNull is JSGlobalObject global) receiver = global.GlobalProxy!;
+                    if (receiver.HeapObjectOrNull.AsJSGlobalObject() is { } global) receiver = global.GlobalProxy!;
                     if (isGlobalReference)
                     {
                         if (!JSProxy.HasProperty(it.Isolate, it.GetHolder<JSProxy>(), it.GetName()))
@@ -1203,7 +1204,7 @@ public static class ObjectOps
                     if (it.HasAccess()) continue;
                     // JSObject::GetPropertyWithFailedAccessCheck (no interceptors).
                     // Cross-Origin [[Get]] of Well-Known Symbols does not throw, and returns undefined.
-                    if (it.GetName() is Symbol { IsWellKnownSymbol: true }) return JSValue.Undefined;
+                    if (it.GetName().AsSymbol() is { IsWellKnownSymbol: true }) return JSValue.Undefined;
                     return it.Isolate.ReportFailedAccessCheck(it.GetHolder<JSObject>());
                 case LookupIterator.StateKind.MODULE_NAMESPACE:
                     JSDeferredModuleNamespace.MaybeEvaluate(ref it);
@@ -1288,7 +1289,7 @@ public static class ObjectOps
         HeapObject structure = it.GetAccessors();
 
         // API style callbacks.
-        if (structure is AccessorInfo info)
+        if (structure.AsAccessorInfo() is { } info)
         {
             Name name = it.GetName();
             if (!info.HasGetter) return JSValue.Undefined;
@@ -1310,7 +1311,7 @@ public static class ObjectOps
         JSValue receiver = it.GetReceiver();
         // In case of global IC, the receiver is the global object. Replace by the
         // global proxy.
-        if (receiver.HeapObjectOrNull is JSGlobalObject global) receiver = global.GlobalProxy!;
+        if (receiver.HeapObjectOrNull.AsJSGlobalObject() is { } global) receiver = global.GlobalProxy!;
 
         if (IsCallable(getter)) return GetPropertyWithDefinedGetter(isolate, receiver, getter.As<JSReceiver>());
         // Getter is not a function.
@@ -1324,7 +1325,7 @@ public static class ObjectOps
         HeapObject structure = it.GetAccessors();
 
         // API style callbacks.
-        if (structure is AccessorInfo info)
+        if (structure.AsAccessorInfo() is { } info)
         {
             Name name = it.GetName();
             if (!info.HasSetter)
@@ -1353,7 +1354,7 @@ public static class ObjectOps
         JSValue receiver = it.GetReceiver();
         // In case of global IC, the receiver is the global object. Replace by the
         // global proxy.
-        if (receiver.HeapObjectOrNull is JSGlobalObject global) receiver = global.GlobalProxy!;
+        if (receiver.HeapObjectOrNull.AsJSGlobalObject() is { } global) receiver = global.GlobalProxy!;
 
         if (IsCallable(setter))
         {
@@ -1383,7 +1384,7 @@ public static class ObjectOps
     /// <summary>Object::GetPrototypeChainRootMap.</summary>
     public static Map GetPrototypeChainRootMap(in JSValue obj, Isolate isolate)
     {
-        if (obj.HeapObjectOrNull is JSReceiver receiver) return receiver.Map.GetPrototypeChainRootMap(isolate);
+        if (obj.HeapObjectOrNull.AsJSReceiver() is { } receiver) return receiver.Map.GetPrototypeChainRootMap(isolate);
         return GetPrototypeChainRoot(obj, isolate).InitialMap;
     }
 
@@ -1423,20 +1424,19 @@ public static class ObjectOps
             }
             return Hashing.SmiHash64((ulong)BitConverter.DoubleToInt64Bits(num));
         }
-        switch (obj.HeapObjectOrNull)
+        HeapObject? o = obj.HeapObjectOrNull;
+        if (o.AsJSReceiver() is not null) return -1;
+        if (o.AsName() is { } name) return name.EnsureHash();
+        switch (o)
         {
             case null:
                 return ReadOnlyRoots.undefined_string.EnsureHash();
-            case Name name:
-                return name.EnsureHash();
             case Oddball oddball:
                 return OddballToString(oddball).EnsureHash();
             case BigInt bigint:
                 return BigInt.Hash(bigint) & (uint)JSValue.SmiMaxValue;
             case Script script:
                 return Hashing.SmiHash32((uint)script.Id);
-            case JSReceiver:
-                return -1;
             default:
                 return (uint)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Object) & (uint)JSValue.SmiMaxValue;
         }
@@ -1468,7 +1468,7 @@ public static class ObjectOps
     {
         JSValue defaultSpecies = isolate.NativeContext.ArrayFunction;
         if (!isolate.Flags.builtin_subclassing) return defaultSpecies;
-        if (originalArray.HeapObjectOrNull is JSArray array && array.HasArrayPrototype(isolate) &&
+        if (originalArray.HeapObjectOrNull.AsJSArray() is { } array && array.HasArrayPrototype(isolate) &&
             Protectors.IsArraySpeciesLookupChainIntact(isolate))
         {
             return defaultSpecies;
@@ -1487,7 +1487,7 @@ public static class ObjectOps
                     constructor = JSValue.Undefined;
                 }
             }
-            if (constructor.HeapObjectOrNull is JSReceiver ctorReceiver)
+            if (constructor.HeapObjectOrNull.AsJSReceiver() is { } ctorReceiver)
             {
                 constructor = JSReceiver.GetProperty(isolate, ctorReceiver, ReadOnlyRoots.species_symbol);
                 if (constructor.IsNull) constructor = JSValue.Undefined;
@@ -1508,7 +1508,7 @@ public static class ObjectOps
 
         if (ctorObj.IsUndefined) return defaultCtor;
 
-        if (ctorObj.HeapObjectOrNull is not JSReceiver ctor)
+        if (ctorObj.HeapObjectOrNull.AsJSReceiver() is not { } ctor)
         {
             isolate.Throw(isolate.Factory.NewTypeError(MessageTemplate.ConstructorNotReceiver));
             return default;
@@ -1527,11 +1527,11 @@ public static class ObjectOps
     public static bool IterationHasObservableEffects(Isolate isolate, in JSValue obj)
     {
         // Check that this object is an array.
-        if (obj.HeapObjectOrNull is not JSArray array) return true;
+        if (obj.HeapObjectOrNull.AsJSArray() is not { } array) return true;
 
         // Check that we have the original ArrayPrototype.
         JSReceiver? arrayProto = array.Map.Prototype;
-        if (arrayProto is not JSObject) return true;
+        if (arrayProto.AsJSObject() is null) return true;
         NativeContext? nativeContext = array.GetCreationContext();
         if (nativeContext is null || !ReferenceEquals(nativeContext.InitialArrayPrototype, arrayProto)) return true;
 
@@ -1554,9 +1554,9 @@ public static class ObjectOps
     // ---- NoSideEffectsToString --------------------------------------------------------
 
     static bool IsErrorObject(Isolate isolate, in JSValue obj) =>
-        obj.HeapObjectOrNull is JSObject o && ErrorUtils.HasErrorStackSymbolOwnProperty(isolate, o);
+        obj.HeapObjectOrNull.AsJSObject() is { } o && ErrorUtils.HasErrorStackSymbolOwnProperty(isolate, o);
 
-    static JSString AsStringOrEmpty(in JSValue obj) => obj.HeapObjectOrNull as JSString ?? ReadOnlyRoots.empty_string;
+    static JSString AsStringOrEmpty(in JSValue obj) => obj.HeapObjectOrNull.AsJSString() ?? ReadOnlyRoots.empty_string;
 
     static JSString NoSideEffectsErrorToString(Isolate isolate, JSReceiver error)
     {
@@ -1604,7 +1604,7 @@ public static class ObjectOps
     public static JSString? NoSideEffectsToMaybeString(Isolate isolate, JSValue input)
     {
         HeapObject? obj = input.HeapObjectOrNull;
-        if (obj is Oddball hole && hole.IsHole)
+        if (obj.AsOddball() is { } hole && hole.IsHole)
         {
             return isolate.Factory.NewStringFromAsciiChecked(hole.Kind switch
             {
@@ -1613,17 +1613,17 @@ public static class ObjectOps
                 _ => "HashTableHole",
             });
         }
-        if (input.IsUndefined || input.IsNumber || obj is JSString || obj is Oddball)
+        if (input.IsUndefined || input.IsNumber || obj.AsJSString() is not null || obj.AsOddball() is not null)
         {
             return ToString(isolate, input);
         }
-        if (obj is JSProxy proxy)
+        if (obj.AsJSProxy() is { } proxy)
         {
             JSValue currInput = proxy.Target;
-            while (currInput.HeapObjectOrNull is JSProxy p) currInput = p.Target;
+            while (currInput.HeapObjectOrNull.AsJSProxy() is { } p) currInput = p.Target;
             return NoSideEffectsToMaybeString(isolate, currInput);
         }
-        if (obj is BigInt bigint) return BigInt.NoSideEffectsToString(isolate, bigint);
+        if (obj.AsBigInt() is { } bigint) return BigInt.NoSideEffectsToString(isolate, bigint);
         if (obj is JSFunctionOrBoundFunctionOrWrappedFunction)
         {
             // -- F u n c t i o n
@@ -1644,14 +1644,14 @@ public static class ObjectOps
             }
             return funStr;
         }
-        if (obj is Symbol symbol)
+        if (obj.AsSymbol() is { } symbol)
         {
             // -- S y m b o l
             if (symbol.IsAnyPrivateName) return (JSString)symbol.Description.Object;
 
             var builder = new IncrementalStringBuilder(isolate);
             builder.AppendCStringLiteral("Symbol(");
-            if (symbol.Description.StringOrNull is JSString description)
+            if (symbol.Description.StringOrNull.AsJSString() is { } description)
             {
                 if (description.Length > 128)
                 {
@@ -1668,7 +1668,7 @@ public static class ObjectOps
             builder.AppendCharacter(')');
             return builder.Finish();
         }
-        if (obj is JSReceiver receiver)
+        if (obj.AsJSReceiver() is { } receiver)
         {
             // -- J S R e c e i v e r
             JSValue toString = JSReceiver.GetDataProperty(isolate, receiver, ReadOnlyRoots.toString_string);
@@ -1731,7 +1731,7 @@ public static class ObjectOps
 
         // At this point, input is either none of the above or a JSReceiver.
         JSReceiver receiver;
-        if (input.HeapObjectOrNull is JSReceiver r)
+        if (input.HeapObjectOrNull.AsJSReceiver() is { } r)
         {
             receiver = r;
         }
@@ -1749,7 +1749,7 @@ public static class ObjectOps
 
         JSString builtinTag = receiver.ClassName();
         JSValue tagObj = JSReceiver.GetDataProperty(isolate, receiver, ReadOnlyRoots.to_string_tag_symbol);
-        JSString tag = tagObj.HeapObjectOrNull as JSString ?? builtinTag;
+        JSString tag = tagObj.HeapObjectOrNull.AsJSString() ?? builtinTag;
 
         var builder = new IncrementalStringBuilder(isolate);
         builder.AppendCStringLiteral("[object ");
@@ -1796,7 +1796,7 @@ public static class ObjectOps
                     JSValue receiver = it.GetReceiver();
                     // In case of global IC, the receiver is the global object. Replace by
                     // the global proxy.
-                    if (receiver.HeapObjectOrNull is JSGlobalObject global) receiver = global.GlobalProxy!;
+                    if (receiver.HeapObjectOrNull.AsJSGlobalObject() is { } global) receiver = global.GlobalProxy!;
                     return JSProxy.SetProperty(it.Isolate, it.GetHolder<JSProxy>(), it.GetName(), value, receiver, shouldThrow);
                 }
 
@@ -1816,7 +1816,7 @@ public static class ObjectOps
                 {
                     if (it.IsReadOnly) return WriteToReadOnlyProperty(ref it, value, shouldThrow);
                     HeapObject accessors = it.GetAccessors();
-                    if (accessors is AccessorInfo && !it.HolderIsReceiverOrHiddenPrototype()) return null;
+                    if (accessors.AsAccessorInfo() is not null && !it.HolderIsReceiverOrHiddenPrototype()) return null;
                     return SetPropertyWithAccessor(ref it, value, shouldThrow);
                 }
                 case LookupIterator.StateKind.TYPED_ARRAY_INDEX_NOT_FOUND:
@@ -1875,7 +1875,7 @@ public static class ObjectOps
     {
         Isolate isolate = it.Isolate;
 
-        if (it.GetReceiver().HeapObjectOrNull is JSGlobalObject &&
+        if (it.GetReceiver().HeapObjectOrNull.AsJSGlobalObject() is not null &&
             GetShouldThrow(isolate, shouldThrow) == ShouldThrow.ThrowOnError)
         {
             if (it.State == LookupIterator.StateKind.TRANSITION)
@@ -1921,7 +1921,7 @@ public static class ObjectOps
         // The property either doesn't exist on the holder or exists there as a data
         // property.
 
-        if (it.GetReceiver().HeapObjectOrNull is not JSReceiver receiver) return WriteToReadOnlyProperty(ref it, value, shouldThrow);
+        if (it.GetReceiver().HeapObjectOrNull.AsJSReceiver() is not { } receiver) return WriteToReadOnlyProperty(ref it, value, shouldThrow);
 
         // Note, the callers rely on the fact that this code is redoing the full own
         // lookup from scratch.
@@ -1936,7 +1936,7 @@ public static class ObjectOps
                     return true;
 
                 case LookupIterator.StateKind.ACCESSOR:
-                    if (ownLookup.GetAccessors() is AccessorInfo)
+                    if (ownLookup.GetAccessors().AsAccessorInfo() is not null)
                     {
                         if (ownLookup.IsReadOnly) return WriteToReadOnlyProperty(ref ownLookup, value, shouldThrow);
                         return SetPropertyWithAccessor(ref ownLookup, value, shouldThrow);
@@ -2040,7 +2040,7 @@ public static class ObjectOps
 
         JSValue toAssign = value;
         // Convert the incoming value to a number for storing into typed arrays.
-        if (it.IsElement() && receiver is JSObject receiverObj && receiverObj.HasTypedArrayOrRabGsabTypedArrayElements)
+        if (it.IsElement() && receiver.AsJSObject() is { } receiverObj && receiverObj.HasTypedArrayOrRabGsabTypedArrayElements)
         {
             var receiverTa = (JSTypedArray)receiver;
             ElementsKind elementsKind = receiverObj.GetElementsKind();
@@ -2076,7 +2076,7 @@ public static class ObjectOps
 
         // Private symbols should be installed on JSProxy using
         // JSProxy::SetPrivateSymbol.
-        if (it.GetReceiver().HeapObjectOrNull is JSProxy && it.GetName().IsPrivateInternal)
+        if (it.GetReceiver().HeapObjectOrNull.AsJSProxy() is not null && it.GetName().IsPrivateInternal)
         {
             return ReturnFailure(it.Isolate, GetShouldThrow(it.Isolate, shouldThrow), MessageTemplate.ProxyPrivate);
         }
@@ -2087,7 +2087,7 @@ public static class ObjectOps
 
         // If the receiver is a JSGlobalProxy, store on the prototype (JSGlobalObject)
         // instead. If the prototype is Null, the proxy is detached.
-        if (receiver is JSGlobalProxy) return true;
+        if (receiver.AsJSGlobalProxy() is not null) return true;
 
         Isolate isolate = it.Isolate;
 
@@ -2104,7 +2104,7 @@ public static class ObjectOps
 
         if (it.IsElement(receiver))
         {
-            if (receiver is JSArray array)
+            if (receiver.AsJSArray() is { } array)
             {
                 if (JSArray.WouldChangeReadOnlyLength(isolate, array, it.ArrayIndex))
                 {

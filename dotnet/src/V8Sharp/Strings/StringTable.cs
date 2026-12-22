@@ -106,7 +106,7 @@ public sealed class StringTable
     public JSString LookupString(Isolate isolate, JSString str)
     {
         if (str.IsInternalized) return str;
-        if (str.InternalizedForward is JSString forward) return forward;
+        if (str.InternalizedForward.AsJSString() is { } forward) return forward;
         string flat = str.Flatten();
         uint hash = str.EnsureRawHash();
         if (Find(flat, hash) is { } existing)
@@ -114,7 +114,7 @@ public sealed class StringTable
             str.InternalizedForward = existing;
             return existing;
         }
-        if (str is SeqString seq)
+        if (str.AsSeqString() is { } seq)
         {
             // Internalize in place (V8 migrates the map to an internalized one).
             seq.IsInternalized = true;
@@ -155,7 +155,7 @@ public sealed class StringTable
     public JSString? TryLookupExisting(JSString str)
     {
         if (str.IsInternalized) return str;
-        if (str.InternalizedForward is JSString forward) return forward;
+        if (str.InternalizedForward.AsJSString() is { } forward) return forward;
         if (Find(str.Flatten(), str.EnsureRawHash()) is { } existing)
         {
             str.InternalizedForward = existing;

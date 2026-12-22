@@ -259,7 +259,7 @@ public static class Bootstrapper
         {
             prototype = factory.NewFunctionPrototype(result);
         }
-        JSFunction.SetInitialMap(isolate, result, initialMap, prototype.HeapObjectOrNull as JSReceiver);
+        JSFunction.SetInitialMap(isolate, result, initialMap, prototype.HeapObjectOrNull.AsJSReceiver());
         return result;
     }
 

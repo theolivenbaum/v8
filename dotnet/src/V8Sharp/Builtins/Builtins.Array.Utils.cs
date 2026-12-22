@@ -22,14 +22,14 @@ public static class ArrayBuiltinsUtils
     /// <summary>GetLengthProperty: ToLength(Get(o, "length")), with the JSArray fast path.</summary>
     public static double GetLengthProperty(Isolate isolate, JSReceiver o)
     {
-        if (o is JSArray array) return array.Length.Number;
+        if (o.AsJSArray() is { } array) return array.Length.Number;
         return ObjectOps.GetLengthFromArrayLike(isolate, o).Number;
     }
 
     /// <summary>SetPropertyLength (base.tq): Set(o, "length", length, true), with the JSArray fast path.</summary>
     public static void SetPropertyLength(Isolate isolate, JSReceiver o, double length)
     {
-        if (o is JSArray array && !JSArray.HasReadOnlyLength(array) && length <= uint.MaxValue)
+        if (o.AsJSArray() is { } array && !JSArray.HasReadOnlyLength(array) && length <= uint.MaxValue)
         {
             JSArray.SetLength(isolate, array, (uint)length);
             return;
@@ -118,7 +118,7 @@ public static class ArrayBuiltinsUtils
 
     /// <summary>The "is a constructor" check of Torque's Cast&lt;Constructor&gt;.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool IsConstructor(JSValue value) => value.HeapObjectOrNull is JSReceiver r && r.Map.IsConstructor;
+    public static bool IsConstructor(JSValue value) => value.HeapObjectOrNull.AsJSReceiver() is { } r && r.Map.IsConstructor;
 
     /// <summary>ThrowCalledNonCallable.</summary>
     public static JSValue ThrowCalledNonCallable(Isolate isolate, JSValue value) =>
@@ -160,7 +160,7 @@ public static class ArrayBuiltinsUtils
             isolate.Throw(ErrorUtils.NewIteratorError(isolate, obj));
         }
         JSValue iterator = Execution.Call(isolate, method, obj, []);
-        if (iterator.HeapObjectOrNull is not JSReceiver iteratorObject)
+        if (iterator.HeapObjectOrNull.AsJSReceiver() is not { } iteratorObject)
         {
             // Runtime::kThrowSymbolIteratorInvalid
             isolate.ThrowTypeError(MessageTemplate.SymbolIteratorInvalid);
@@ -182,7 +182,7 @@ public static class ArrayBuiltinsUtils
         // 1. a. Let result be ? Invoke(iterator, "next", « »).
         JSValue result = Execution.Call(isolate, iterator.Next, iterator.Object, []);
         // 3. If Type(result) is not Object, throw a TypeError exception.
-        if (result.HeapObjectOrNull is not JSReceiver resultObject)
+        if (result.HeapObjectOrNull.AsJSReceiver() is not { } resultObject)
         {
             // Runtime::kThrowIteratorResultNotAnObject
             isolate.ThrowTypeError(MessageTemplate.IteratorResultNotAnObject, result);

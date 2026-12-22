@@ -41,9 +41,9 @@ public static partial class RuntimeTest
         else status |= kOptimizeOnNextCallOptimizesToMaglev;
         if (isolate.Flags.deopt_every_n_times != 0) status |= kMaybeDeopted;
         if (functionObject.IsUndefined) return JSValue.FromInt(status);
-        if (functionObject.HeapObjectOrNull is not JSFunction function) return JSValue.FromInt(status);
+        if (functionObject.HeapObjectOrNull.AsJSFunction() is not { } function) return JSValue.FromInt(status);
         status |= kIsFunction;
-        if (function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } code })
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } code })
         {
             status |= code.MarkedForDeoptimization ? kMarkedForDeoptimization : kOptimized;
             status |= kMaglevved;
@@ -76,7 +76,7 @@ public static partial class RuntimeTest
     /// <summary>Runtime_CompileBaseline.</summary>
     public static JSValue CompileBaseline(Isolate isolate, JSValue functionObject)
     {
-        if (functionObject.HeapObjectOrNull is not JSFunction function || !function.Shared.IsUserJavaScript())
+        if (functionObject.HeapObjectOrNull.AsJSFunction() is not { } function || !function.Shared.IsUserJavaScript())
         {
             throw new InvalidOperationException("V8Sharp: %CompileBaseline needs a user JavaScript function");
         }
@@ -94,7 +94,7 @@ public static partial class RuntimeTest
 
     /// <summary>Runtime_ActiveTierIsSparkplug.</summary>
     public static JSValue ActiveTierIsSparkplug(JSValue functionObject) =>
-        JSValue.FromBoolean(functionObject.HeapObjectOrNull is JSFunction function && TieringManager.ActiveTierIsBaseline(function));
+        JSValue.FromBoolean(functionObject.HeapObjectOrNull.AsJSFunction() is { } function && TieringManager.ActiveTierIsBaseline(function));
 
     /// <summary>
     /// Runtime_BaselineOsr: baseline-compiles the function of the topmost
@@ -113,7 +113,7 @@ public static partial class RuntimeTest
     /// </summary>
     public static JSValue EnsureFeedbackVector(Isolate isolate, JSValue functionObject)
     {
-        if (functionObject.HeapObjectOrNull is not JSFunction function) return JSValue.Undefined;
+        if (functionObject.HeapObjectOrNull.AsJSFunction() is not { } function) return JSValue.Undefined;
         if (!function.Shared.IsCompiled && !Codegen.Compiler.CompileLazy(isolate, function)) return JSValue.Undefined;
         if (function.Shared.FunctionData is Interpreter.BytecodeArray) JSFunctionFeedback.EnsureFeedbackVector(isolate, function);
         return JSValue.Undefined;
@@ -122,14 +122,14 @@ public static partial class RuntimeTest
     /// <summary>%ClearFunctionFeedback.</summary>
     public static JSValue ClearFunctionFeedback(Isolate isolate, JSValue functionObject)
     {
-        if (functionObject.HeapObjectOrNull is not JSFunction function) return JSValue.Undefined;
+        if (functionObject.HeapObjectOrNull.AsJSFunction() is not { } function) return JSValue.Undefined;
         if (JSFunctionFeedback.GetFeedbackVector(function) is { } vector)
         {
             vector.ClearSlots(isolate, ClearBehavior.kClearAll);
         }
         // JSFunction::ClearAllTypeFeedbackInfoForTesting: also zero the
         // embedded-feedback bytes inside the BytecodeArray.
-        if (function.Shared.FunctionData is BytecodeArray bytecode)
+        if (function.Shared.FunctionData.AsBytecodeArray() is { } bytecode)
         {
             for (var it = new BytecodeArrayIterator(bytecode); !it.Done(); it.Advance())
             {
@@ -152,11 +152,11 @@ public static partial class RuntimeTest
 
     /// <summary>%HasFastProperties.</summary>
     public static JSValue HasFastProperties(Isolate isolate, JSValue obj) =>
-        JSValue.FromBoolean(obj.HeapObjectOrNull is JSReceiver r && r.HasFastProperties);
+        JSValue.FromBoolean(obj.HeapObjectOrNull.AsJSReceiver() is { } r && r.HasFastProperties);
 
     /// <summary>%HaveSameMap.</summary>
     public static JSValue HaveSameMap(Isolate isolate, JSValue a, JSValue b) =>
-        JSValue.FromBoolean(a.HeapObjectOrNull is JSReceiver ra && b.HeapObjectOrNull is JSReceiver rb &&
+        JSValue.FromBoolean(a.HeapObjectOrNull.AsJSReceiver() is { } ra && b.HeapObjectOrNull.AsJSReceiver() is { } rb &&
                             ReferenceEquals(ra.Map, rb.Map));
 
     /// <summary>%IsSmi.</summary>
@@ -164,12 +164,12 @@ public static partial class RuntimeTest
 
     /// <summary>ELEMENTS_KIND_CHECK_RUNTIME_FUNCTION: a predicate on the object's elements kind.</summary>
     public static JSValue HasElementsKind(JSValue obj, Func<ElementsKind, bool> predicate) =>
-        JSValue.FromBoolean(obj.HeapObjectOrNull is JSObject o && predicate(o.GetElementsKind()));
+        JSValue.FromBoolean(obj.HeapObjectOrNull.AsJSObject() is { } o && predicate(o.GetElementsKind()));
 
     /// <summary>%ToFastProperties.</summary>
     public static JSValue ToFastProperties(Isolate isolate, JSValue obj)
     {
-        if (obj.HeapObjectOrNull is JSObject o && o is not JSGlobalObject && !o.HasFastProperties)
+        if (obj.HeapObjectOrNull.AsJSObject() is { } o && o.AsJSGlobalObject() is null && !o.HasFastProperties)
         {
             JSObject.MigrateSlowToFast(isolate, o, 0, "RuntimeToFastProperties");
         }
@@ -221,7 +221,7 @@ public static partial class RuntimeTest
                 JSString name = summary.Function.Shared.Name();
                 @out.Append(name.Length == 0 ? kUnknownName : name.ToString());
                 Script? script = summary.Function.Shared.Script;
-                if (script is not null && script.GetNameOrSourceURL().HeapObjectOrNull is JSString nameOrUrl)
+                if (script is not null && script.GetNameOrSourceURL().HeapObjectOrNull.AsJSString() is { } nameOrUrl)
                 {
                     string currentName = nameOrUrl.ToString();
                     if (currentName == prevScriptName)
@@ -289,7 +289,7 @@ public static partial class RuntimeTest
 
     /// <summary>%IsInternalizedString.</summary>
     public static JSValue IsInternalizedString(Isolate isolate, JSValue obj) =>
-        JSValue.FromBoolean(obj.HeapObjectOrNull is JSString s && s.IsInternalized);
+        JSValue.FromBoolean(obj.HeapObjectOrNull.AsJSString() is { } s && s.IsInternalized);
 
     /// <summary>%InternalizeString.</summary>
     public static JSValue InternalizeString(Isolate isolate, JSValue obj) =>
@@ -312,7 +312,7 @@ public static partial class RuntimeTest
     /// <summary>%HasOwnConstDataProperty: V8Sharp does not track dictionary constness; answers for fast properties.</summary>
     public static JSValue HasOwnConstDataProperty(Isolate isolate, JSValue obj, JSValue property)
     {
-        if (obj.HeapObjectOrNull is not JSObject o) return JSValue.Undefined;
+        if (obj.HeapObjectOrNull.AsJSObject() is not { } o) return JSValue.Undefined;
         PropertyKey key = PropertyKey.FromKey(isolate, property);
         var it = new LookupIterator(isolate, o, key, LookupIterator.Configuration.OWN);
         if (it.State != LookupIterator.StateKind.DATA) return JSValue.Undefined;
@@ -362,7 +362,7 @@ public static partial class RuntimeTest
         uint index = unchecked((uint)(int)args[1].Number);
         if (FailedUnlessFuzzing(isolate, index < (uint)s.Length)) return JSValue.Undefined;
         JSString sliced = isolate.Factory.NewSubString(s, (int)index, s.Length);
-        if (FailedUnlessFuzzing(isolate, sliced is SlicedString)) return JSValue.Undefined;
+        if (FailedUnlessFuzzing(isolate, sliced.AsSlicedString() is not null)) return JSValue.Undefined;
         return sliced;
     }
 
@@ -384,7 +384,7 @@ public static partial class RuntimeTest
         if (FailedUnlessFuzzing(isolate, args.Length == 1)) return JSValue.Undefined;
         if (FailedUnlessFuzzing(isolate, args[0].IsString)) return JSValue.Undefined;
         JSString s = args[0].As<JSString>();
-        if (s is ConsString) return s;
+        if (s.AsConsString() is not null) return s;
         if (FailedUnlessFuzzing(isolate, s.Length >= ConsString.kMinLength)) return JSValue.Undefined;
         return isolate.Factory.NewConsString(ReadOnlyRoots.empty_string, s);
     }
@@ -393,7 +393,7 @@ public static partial class RuntimeTest
     public static JSValue FlattenString(Isolate isolate, JSValue str) => JSString.Flatten(isolate, str.As<JSString>());
 
     /// <summary>%StringIsFlat.</summary>
-    public static JSValue StringIsFlat(JSValue str) => JSValue.FromBoolean(str.As<JSString>() is not ConsString);
+    public static JSValue StringIsFlat(JSValue str) => JSValue.FromBoolean(str.As<JSString>().AsConsString() is null);
 
     /// <summary>%StringLessThan.</summary>
     public static JSValue StringLessThan(Isolate isolate, JSValue x, JSValue y) =>
@@ -436,7 +436,7 @@ public static partial class RuntimeTest
     // ---- Objects -------------------------------------------------------------------------
 
     /// <summary>%IsArray.</summary>
-    public static JSValue IsArray(JSValue obj) => JSValue.FromBoolean(obj.HeapObjectOrNull is JSArray);
+    public static JSValue IsArray(JSValue obj) => JSValue.FromBoolean(obj.HeapObjectOrNull.AsJSArray() is not null);
 
     /// <summary>%IsSameHeapObject.</summary>
     public static JSValue IsSameHeapObject(JSValue a, JSValue b) =>

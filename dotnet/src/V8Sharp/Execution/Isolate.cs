@@ -456,7 +456,7 @@ public sealed partial class Isolate
     public bool ComputeLocationFromException(out MessageLocation target, JSValue exception)
     {
         target = default!;
-        if (exception.HeapObjectOrNull is not JSObject exceptionObject) return false;
+        if (exception.HeapObjectOrNull.AsJSObject() is not { } exceptionObject) return false;
 
         JSValue startPos = JSReceiver.GetDataProperty(this, exceptionObject, ReadOnlyRoots.error_start_pos_symbol);
         if (!startPos.IsSmi) return false;
@@ -477,7 +477,7 @@ public sealed partial class Isolate
     public bool ComputeLocationFromSimpleStackTrace(out MessageLocation target, JSValue exception)
     {
         target = default!;
-        if (exception.HeapObjectOrNull is not JSReceiver receiver) return false;
+        if (exception.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return false;
         FixedArray callSiteInfos = GetSimpleStackTrace(receiver);
         for (int i = 0; i < callSiteInfos.Length; ++i)
         {
@@ -542,7 +542,7 @@ public sealed partial class Isolate
     public FixedArray GetSimpleStackTrace(JSReceiver maybeErrorObject)
     {
         ErrorUtils.StackPropertyLookupResult lookup = ErrorUtils.GetErrorStackProperty(this, maybeErrorObject);
-        if (lookup.ErrorStack.HeapObjectOrNull is FixedArray rawData) return rawData;
+        if (lookup.ErrorStack.HeapObjectOrNull.AsFixedArray() is { } rawData) return rawData;
         if (lookup.ErrorStack.HeapObjectOrNull is ErrorStackData data && data.CallSiteInfos is not null) return data.CallSiteInfos;
         return FixedArray.Empty;
     }
@@ -589,7 +589,7 @@ public sealed partial class Isolate
     public Microtask? CurrentMicrotask;
 
     static bool IsBuiltinFunction(JSValue obj, Builtin builtin) =>
-        obj.HeapObjectOrNull is JSFunction function && function.Shared.BuiltinId == builtin;
+        obj.HeapObjectOrNull.AsJSFunction() is { } function && function.Shared.BuiltinId == builtin;
 
     // Check if the function is one of the known async function or
     // async generator fulfill handlers.
@@ -665,7 +665,7 @@ public sealed partial class Isolate
 
                 // NativeContext is used as a marker that the closure was already
                 // called. We can't access the element context any more.
-                if (context is NativeContext) return;
+                if (context.AsNativeContext() is not null) return;
 
                 // Now peek into the resolve (reject) element context to find the
                 // promise capability that's being resolved when all (any of) the
@@ -674,13 +674,13 @@ public sealed partial class Isolate
                     ? PromiseBuiltins.kPromiseAnyRejectElementCapabilitySlot
                     : PromiseBuiltins.kPromiseAllResolveElementCapabilitySlot;
                 if (context[index].HeapObjectOrNull is not PromiseCapability capability) return;
-                if (capability.Promise.HeapObjectOrNull is not JSPromise next) return;
+                if (capability.Promise.HeapObjectOrNull.AsJSPromise() is not { } next) return;
                 promise = next;
             }
             else if (IsBuiltinFunction(reaction.FulfillHandler, Builtin.PromiseCapabilityDefaultResolve))
             {
                 Context context = reaction.FulfillHandler.As<JSFunction>().Context;
-                if (context[PromiseBuiltins.kPromiseIfNotResolvedSlot].HeapObjectOrNull is not JSPromise next) return;
+                if (context[PromiseBuiltins.kPromiseIfNotResolvedSlot].HeapObjectOrNull.AsJSPromise() is not { } next) return;
                 promise = next;
             }
             else
@@ -694,7 +694,7 @@ public sealed partial class Isolate
                         promise = next;
                         break;
                     case PromiseCapability capability:
-                        if (capability.Promise.HeapObjectOrNull is not JSPromise capabilityPromise) return;
+                        if (capability.Promise.HeapObjectOrNull.AsJSPromise() is not { } capabilityPromise) return;
                         promise = capabilityPromise;
                         break;
                     default:
@@ -733,7 +733,7 @@ public sealed partial class Isolate
                 // yield inside an async generator), but we might still be able to
                 // find an async frame if we follow along the chain of promises on
                 // the {promise_reaction_job_task}.
-                return task.PromiseOrCapability.HeapObjectOrNull as JSPromise;
+                return task.PromiseOrCapability.HeapObjectOrNull.AsJSPromise();
             }
             case PromiseResolveThenableJobTask thenableTask:
                 return thenableTask.PromiseToResolve;

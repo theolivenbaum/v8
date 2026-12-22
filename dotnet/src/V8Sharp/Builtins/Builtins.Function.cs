@@ -251,7 +251,7 @@ public static class BuiltinsFunction
             try
             {
                 Span<JSValue> span = buffer.AsSpan(0, length);
-                if (elements is FixedArray fixedArray)
+                if (elements.AsFixedArray() is { } fixedArray)
                 {
                     fixedArray.Data.AsSpan(0, length).CopyTo(span);
                     // Holes (holey arrays with intact protectors) read as undefined.
@@ -309,7 +309,7 @@ public static class BuiltinsFunction
         {
             // Try to extract the elements from a JSArgumentsObject with standard map.
             JSValue lengthValue = obj.InObjectPropertyRef(JSArgumentsObject.kLengthIndex);
-            if (obj.Elements is not FixedArray argumentsElements || !lengthValue.IsSmi ||
+            if (obj.Elements.AsFixedArray() is not { } argumentsElements || !lengthValue.IsSmi ||
                 (int)lengthValue.Number != argumentsElements.Length)
             {
                 return false;
@@ -320,7 +320,7 @@ public static class BuiltinsFunction
         }
 
         // Check if {arguments_list} is a fast JSArray.
-        if (obj is not JSArray array) return false;
+        if (obj.AsJSArray() is not { } array) return false;
         ElementsKind kind = map.ElementsKind;
         if (kind > ElementsKind.LAST_ANY_NONEXTENSIBLE_ELEMENTS_KIND) return false;
         if (ElementsKinds.IsHoleyElementsKindForRead(kind))
@@ -412,7 +412,7 @@ public static class BuiltinsFunction
 
     static bool IsAccessorInfoAt(DescriptorArray descriptors, int index, Name name) =>
         ReferenceEquals(descriptors.GetKey(index), name) &&
-        descriptors.GetStrongValue(new InternalIndex(index)).HeapObjectOrNull is AccessorInfo;
+        descriptors.GetStrongValue(new InternalIndex(index)).HeapObjectOrNull.AsAccessorInfo() is not null;
 
     /// <summary>ES6 section 19.2.3.2 Function.prototype.bind ( thisArg, ...args ).</summary>
     public static JSValue FunctionPrototypeBind(Isolate isolate, in BuiltinArguments args) =>
@@ -470,7 +470,7 @@ public static class BuiltinsFunction
     // Legacy .arguments / .caller (!V8_FUNCTION_ARGUMENTS_CALLER_ARE_OWN_PROPS)
 
     static bool IsSloppyNormalJSFunction(JSValue receiver) =>
-        receiver.HeapObjectOrNull is JSFunction function &&
+        receiver.HeapObjectOrNull.AsJSFunction() is { } function &&
         function.Shared.Kind == FunctionKind.NormalFunction && function.Shared.LanguageMode == LanguageMode.Sloppy;
 
     public static JSValue FunctionPrototypeLegacyArgumentsGetter(Isolate isolate, in BuiltinArguments args)

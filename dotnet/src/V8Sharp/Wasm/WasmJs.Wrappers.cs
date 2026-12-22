@@ -273,7 +273,7 @@ public static partial class WasmJs
                     jsArgs[i] = engine.ToJSValue(wasmArgs[i], paramTypes[i]);
                 }
                 JSValue result = Execution.Call(isolate, callable, JSValue.Undefined, jsArgs);
-                if (suspending && result.HeapObjectOrNull is JSPromise)
+                if (suspending && result.HeapObjectOrNull.AsJSPromise() is not null)
                 {
                     // V8Sharp cannot suspend the wasm stack (deviations.md).
                     isolate.Throw(isolate.Factory.NewError(isolate.NativeContext.WasmSuspendErrorFunction,

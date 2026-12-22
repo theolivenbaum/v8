@@ -211,7 +211,7 @@ public static partial class TemporalBuiltins
         JSValue itemObj = Arg(args, 1);
         TimeZone timeZone;
         JSValue temporalTimeObj = JSValue.Undefined;
-        if (itemObj.HeapObjectOrNull is JSReceiver item)
+        if (itemObj.HeapObjectOrNull.AsJSReceiver() is { } item)
         {
             JSValue timeZoneLike = JSReceiver.GetProperty(isolate, item, isolate.Factory.InternalizeString("timeZone"));
             if (timeZoneLike.IsUndefined)
@@ -744,7 +744,7 @@ public static partial class TemporalBuiltins
     public static JSValue TemporalPlainYearMonthPrototypeToPlainDate(Isolate isolate, in BuiltinArguments args)
     {
         PlainYearMonth ym = PYM(isolate, args, "toPlainDate");
-        if (Arg(args, 1).HeapObjectOrNull is not JSReceiver item)
+        if (Arg(args, 1).HeapObjectOrNull.AsJSReceiver() is not { } item)
         {
             return ThrowTemporalTypeError(isolate, kYearMustBeObject);
         }
@@ -829,7 +829,7 @@ public static partial class TemporalBuiltins
     public static JSValue TemporalPlainMonthDayPrototypeToPlainDate(Isolate isolate, in BuiltinArguments args)
     {
         PlainMonthDay md = PMD(isolate, args, "toPlainDate");
-        if (Arg(args, 1).HeapObjectOrNull is not JSReceiver item)
+        if (Arg(args, 1).HeapObjectOrNull.AsJSReceiver() is not { } item)
         {
             return ThrowTemporalTypeError(isolate, kYearMustBeObject);
         }

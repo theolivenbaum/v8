@@ -398,7 +398,7 @@ public sealed partial class JSRegExp
         regexp.Flags = flags;
 
         Map map = regexp.Map;
-        if (map.GetConstructor() is JSFunction constructor && constructor.HasInitialMap &&
+        if (map.GetConstructor().AsJSFunction() is { } constructor && constructor.HasInitialMap &&
             ReferenceEquals(constructor.InitialMap, map))
         {
             // If we still have the original map, set in-object properties directly.

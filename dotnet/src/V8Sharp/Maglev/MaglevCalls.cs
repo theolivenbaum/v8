@@ -24,7 +24,7 @@ public static class MaglevCalls
     {
         if (AsJSFunction(callee) is { } function)
         {
-            if (function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } code } vector)
+            if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } code } vector)
             {
                 SharedFunctionInfo shared = function.Shared;
                 if (!shared.IsClassConstructor)
@@ -79,6 +79,7 @@ public static class MaglevCalls
         }
         // A builtin's fast path on entry (BuiltinFastPaths, as MaglevCalls.Call).
         if (IsBuiltin(callee) && Builtins.BuiltinFastPaths.TryCall0(isolate, callee, receiver, out JSValue builtinResult)) return builtinResult;
+        if (IsBuiltinOrBound(callee)) return CallBuiltinOrBound(isolate, callee, receiver, 0, default, default, default, default, default, default);
         return CallValues0(isolate, callee, receiver, mode);
     }
 
@@ -98,6 +99,7 @@ public static class MaglevCalls
         }
         // A builtin's fast path on entry (BuiltinFastPaths, as MaglevCalls.Call).
         if (IsBuiltin(callee) && Builtins.BuiltinFastPaths.TryCall1(isolate, callee, receiver, a0, out JSValue builtinResult)) return builtinResult;
+        if (IsBuiltinOrBound(callee)) return CallBuiltinOrBound(isolate, callee, receiver, 1, a0, default, default, default, default, default);
         return CallValues1(isolate, callee, receiver, a0, mode);
     }
 
@@ -116,6 +118,7 @@ public static class MaglevCalls
         }
         // A builtin's fast path on entry (BuiltinFastPaths, as MaglevCalls.Call).
         if (IsBuiltin(callee) && Builtins.BuiltinFastPaths.TryCall2(isolate, callee, receiver, a0, a1, out JSValue builtinResult)) return builtinResult;
+        if (IsBuiltinOrBound(callee)) return CallBuiltinOrBound(isolate, callee, receiver, 2, a0, a1, default, default, default, default);
         return CallValues2(isolate, callee, receiver, a0, a1, mode);
     }
 
@@ -126,6 +129,7 @@ public static class MaglevCalls
         {
             return InvokeFastCallValues(isolate, code, function, receiver, 3, a0, a1, a2);
         }
+        if (IsBuiltinOrBound(callee)) return CallBuiltinOrBound(isolate, callee, receiver, 3, a0, a1, a2, default, default, default);
         return CallValues3(isolate, callee, receiver, a0, a1, a2, mode);
     }
 
@@ -137,6 +141,7 @@ public static class MaglevCalls
         {
             return InvokeFastCallValues(isolate, code, function, receiver, 4, a0, a1, a2, a3, default, default);
         }
+        if (IsBuiltinOrBound(callee)) return CallBuiltinOrBound(isolate, callee, receiver, 4, a0, a1, a2, a3, default, default);
         return CallValuesN(isolate, callee, receiver, 4, a0, a1, a2, a3, default, default, mode);
     }
 
@@ -148,6 +153,7 @@ public static class MaglevCalls
         {
             return InvokeFastCallValues(isolate, code, function, receiver, 5, a0, a1, a2, a3, a4, default);
         }
+        if (IsBuiltinOrBound(callee)) return CallBuiltinOrBound(isolate, callee, receiver, 5, a0, a1, a2, a3, a4, default);
         return CallValuesN(isolate, callee, receiver, 5, a0, a1, a2, a3, a4, default, mode);
     }
 
@@ -159,7 +165,71 @@ public static class MaglevCalls
         {
             return InvokeFastCallValues(isolate, code, function, receiver, 6, a0, a1, a2, a3, a4, a5);
         }
+        if (IsBuiltinOrBound(callee)) return CallBuiltinOrBound(isolate, callee, receiver, 6, a0, a1, a2, a3, a4, a5);
         return CallValuesN(isolate, callee, receiver, 6, a0, a1, a2, a3, a4, a5, mode);
+    }
+
+    /// <summary>A callee CallBuiltinOrBound dispatches: a builtin function with an implementation, or a bound function.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static bool IsBuiltinOrBound(JSValue callee) =>
+        AsJSFunction(callee) is { } f
+            ? f.Shared.BuiltinId is not (Builtins.Builtin.NoBuiltinId or Builtins.Builtin.CompileLazy)
+            : callee._obj is { InstanceType: InstanceType.JSBoundFunctionType };
+
+    /// <summary>
+    /// The Call builtin for a builtin function or a bound function, the
+    /// arguments as values. Function.prototype.call calls its receiver with
+    /// the arguments moved down (Generate_FunctionPrototypeCall: no frame of
+    /// its own) and a bound function without bound arguments calls its target
+    /// with the bound receiver (Generate_CallBoundFunctionImpl); neither
+    /// builds a register window for the arguments.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static JSValue CallBuiltinOrBound(Isolate isolate, JSValue callee, JSValue receiver, int argc, JSValue a0, JSValue a1, JSValue a2,
+        JSValue a3, JSValue a4, JSValue a5)
+    {
+        // A loop: chains of bound functions are as long as the program makes them.
+        bool retargeted = false;
+        while (true)
+        {
+            if (AsJSFunction(callee) is { } function)
+            {
+                Builtins.Builtin id = function.Shared.BuiltinId;
+                if (id == Builtins.Builtin.FunctionPrototypeCall && argc > 0 && AsJSFunction(receiver) is not null)
+                {
+                    callee = receiver;
+                    receiver = a0;
+                    (a0, a1, a2, a3, a4, a5) = (a1, a2, a3, a4, a5, default);
+                    argc--;
+                    retargeted = true;
+                    continue;
+                }
+                if (id is Builtins.Builtin.NoBuiltinId or Builtins.Builtin.CompileLazy) break;
+                if (retargeted && TryBuiltinFastPath(isolate, callee, receiver, argc, a0, a1, out JSValue result)) return result;
+                ReadOnlySpan<JSValue> args = [a0, a1, a2, a3, a4, a5];
+                return InterpreterCalls.CallBuiltin(isolate, function, receiver, args[..argc], JSValue.Undefined);
+            }
+            if (callee._obj.AsJSBoundFunction() is { } bound && bound.BoundArguments.Length == 0)
+            {
+                receiver = bound.BoundThis;
+                callee = bound.BoundTargetFunction;
+                retargeted = true;
+                continue;
+            }
+            return CallValuesN(isolate, callee, receiver, argc, a0, a1, a2, a3, a4, a5, (int)ConvertReceiverMode.Any);
+        }
+        return CallWithValuesN(isolate, callee, receiver, argc, a0, a1, a2, a3, a4, a5);
+    }
+
+    static bool TryBuiltinFastPath(Isolate isolate, JSValue callee, JSValue receiver, int argc, JSValue a0, JSValue a1, out JSValue result)
+    {
+        switch (argc)
+        {
+            case 0: return Builtins.BuiltinFastPaths.TryCall0(isolate, callee, receiver, out result);
+            case 1: return Builtins.BuiltinFastPaths.TryCall1(isolate, callee, receiver, a0, out result);
+            case 2: return Builtins.BuiltinFastPaths.TryCall2(isolate, callee, receiver, a0, a1, out result);
+            default: result = default; return false;
+        }
     }
 
     /// <summary>The slow path of CallWithValues4..6 (as CallValuesN): a register window above the stack top.</summary>
@@ -205,7 +275,7 @@ public static class MaglevCalls
         JSValue a0, JSValue a1, JSValue a2, JSValue a3, JSValue a4, JSValue a5)
     {
         var function = Unsafe.As<JSFunction>(target._obj!);
-        if (function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } code } && argc <= code.FastCallArity)
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } code } && argc <= code.FastCallArity)
         {
             int stubStart = isolate.AllocateRegisters(InterpreterCalls.kConstructStubFrameSlots);
             // The direct entry (argc's sign bit: a construct, new.target in the isolate).
@@ -235,7 +305,7 @@ public static class MaglevCalls
     static bool TryGetFastCallee(Isolate isolate, JSValue callee, ref JSValue receiver, int argc, out JSFunction function,
         out MaglevCode code)
     {
-        if (AsJSFunction(callee) is { } f && f.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } c } && argc <= c.FastCallArity)
+        if (AsJSFunction(callee) is { } f && f.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } c } && argc <= c.FastCallArity)
         {
             SharedFunctionInfo shared = f.Shared;
             if (!shared.IsClassConstructor)
@@ -363,7 +433,7 @@ public static class MaglevCalls
         var function = Unsafe.As<JSFunction>(target._obj!);
         int stubStart = isolate.AllocateRegisters(InterpreterCalls.kConstructStubFrameSlots);
         JSValue result;
-        if (function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } code } vector)
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } code } vector)
         {
             if (argc <= code.FastCallArity)
             {
@@ -730,6 +800,7 @@ public static class MaglevCalls
         {
             return InvokeFastCallValues(isolate, code, function, receiver, argc, a0, a1, a2, a3, a4, a5);
         }
+        if (IsBuiltinOrBound(target)) return CallBuiltinOrBound(isolate, target, receiver, argc, a0, a1, a2, a3, a4, a5);
         return CallValuesN(isolate, target, receiver, argc, a0, a1, a2, a3, a4, a5, (int)ConvertReceiverMode.Any);
     }
 

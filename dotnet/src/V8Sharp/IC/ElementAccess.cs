@@ -20,13 +20,13 @@ public static class ElementAccess
         if (handler.HandlerKind == LoadHandler.Kind.kElementWithTransition)
         {
             // Runtime_TransitionElementsKindWithKind, then the element load.
-            if (obj is not JSArray || !ElementsKinds.IsFastElementsKind(obj.Map.ElementsKind)) return false;
+            if (obj.AsJSArray() is null || !ElementsKinds.IsFastElementsKind(obj.Map.ElementsKind)) return false;
             JSObject.TransitionElementsKind(isolate, obj, handler.ElementsKind);
             if (obj.Map.ElementsKind != handler.ElementsKind) return false;
         }
         if (!ElementsKinds.IsFastElementsKind(handler.ElementsKind))
         {
-            if (ElementsKinds.IsTypedArrayOrRabGsabTypedArrayElementsKind(handler.ElementsKind) && obj is JSTypedArray typedArray)
+            if (ElementsKinds.IsTypedArrayOrRabGsabTypedArrayElementsKind(handler.ElementsKind) && obj.AsJSTypedArray() is { } typedArray)
             {
                 return TryLoadTypedElement(isolate, typedArray, key, handler, out result);
             }
@@ -46,7 +46,7 @@ public static class ElementAccess
             result = JSValue.Undefined;
             return true;
         }
-        if (elements is FixedArray fixedArray)
+        if (elements.AsFixedArray() is { } fixedArray)
         {
             if (!ElementsKinds.IsSmiOrObjectElementsKind(handler.ElementsKind)) return false;
             JSValue value = fixedArray._data[index];
@@ -58,7 +58,7 @@ public static class ElementAccess
             result = value;
             return true;
         }
-        if (elements is FixedDoubleArray doubleArray)
+        if (elements.AsFixedDoubleArray() is { } doubleArray)
         {
             if (!ElementsKinds.IsDoubleElementsKind(handler.ElementsKind)) return false;
             double d = doubleArray._data[index];
@@ -160,7 +160,7 @@ public static class ElementAccess
         if (!handler.IsValid) return false;
         int index = (int)key;
         if (index != key || index < 0) return false;
-        if (handler.ElementsTransitionMap is Map transition)
+        if (handler.ElementsTransitionMap.AsMap() is { } transition)
         {
             // ElementsTransitionAndStore: the pessimistic transition to the most
             // general kind among the polymorphic receiver maps, then the store.
@@ -176,7 +176,7 @@ public static class ElementAccess
         ElementsKind kind = obj.Map.ElementsKind;
         if (!ElementsKinds.IsFastElementsKind(kind))
         {
-            return ElementsKinds.IsTypedArrayOrRabGsabTypedArrayElementsKind(handler.ElementsKind) && obj is JSTypedArray typedArray &&
+            return ElementsKinds.IsTypedArrayOrRabGsabTypedArrayElementsKind(handler.ElementsKind) && obj.AsJSTypedArray() is { } typedArray &&
                    TryStoreTypedElement(isolate, typedArray, key, handler, value);
         }
 
@@ -192,7 +192,7 @@ public static class ElementAccess
 
         FixedArrayBase elements = obj.Elements;
         if (elements.IsCowArray) return false;
-        JSArray? array = obj as JSArray;
+        JSArray? array = obj.AsJSArray();
         int length = array is not null ? (int)array.Length._num : elements.Length;
         if (index >= length)
         {
@@ -233,7 +233,7 @@ public static class ElementAccess
         if (obj.InstanceType == InstanceType.JSArrayType && index >= Unsafe.As<JSArray>(obj).Length._num) return false;
         ElementsKind kind = obj.Map.ElementsKind;
         FixedArrayBase elements = obj.Elements;
-        if (elements is FixedArray fixedArray)
+        if (elements.AsFixedArray() is { } fixedArray)
         {
             JSValue[] data = fixedArray._data;
             if ((uint)index >= (uint)data.Length || !ElementsKinds.IsSmiOrObjectElementsKind(kind)) return false;
@@ -242,7 +242,7 @@ public static class ElementAccess
             result = value;
             return true;
         }
-        if (elements is FixedDoubleArray doubleArray)
+        if (elements.AsFixedDoubleArray() is { } doubleArray)
         {
             double[] data = doubleArray._data;
             if ((uint)index >= (uint)data.Length || !ElementsKinds.IsDoubleElementsKind(kind) || FixedDoubleArray.IsHoleBits(data[index]))
@@ -268,7 +268,7 @@ public static class ElementAccess
         FixedArrayBase elements = obj.Elements;
         ElementsKind kind = obj.Map.ElementsKind;
         if (obj.InstanceType == InstanceType.JSArrayType && index >= Unsafe.As<JSArray>(obj).Length._num) return false;
-        if (elements is FixedArray fixedArray)
+        if (elements.AsFixedArray() is { } fixedArray)
         {
             JSValue[] data = fixedArray._data;
             if ((uint)index >= (uint)data.Length || fixedArray.IsCowArray) return false;
@@ -285,7 +285,7 @@ public static class ElementAccess
             JSValue.StoreSlot(ref slot, value);
             return true;
         }
-        if (elements is FixedDoubleArray doubleArray)
+        if (elements.AsFixedDoubleArray() is { } doubleArray)
         {
             double[] data = doubleArray._data;
             if ((uint)index >= (uint)data.Length || !ElementsKinds.IsDoubleElementsKind(kind) ||
@@ -309,7 +309,7 @@ public static class ElementAccess
     static bool TryStoreTypedElement(Isolate isolate, JSTypedArray array, double key, StoreHandler handler, JSValue value)
     {
         if (TryStoreTypedElementFast(isolate, array, key, value)) return true;
-        if (ElementsKinds.IsBigIntTypedArrayElementsKind(handler.ElementsKind) ? value._obj is not BigInt : !value.IsNumber)
+        if (ElementsKinds.IsBigIntTypedArrayElementsKind(handler.ElementsKind) ? value._obj.AsBigInt() is null : !value.IsNumber)
         {
             return false;
         }
@@ -366,7 +366,7 @@ public static class ElementAccess
         }
         FixedArrayBase elements = obj.Elements;
         if (elements.IsCowArray || !PrototypesHaveNoElements(map)) return false;
-        JSArray? array = obj as JSArray;
+        JSArray? array = obj.AsJSArray();
         int length = array is not null ? (int)array.Length._num : elements.Length;
         if (index < length)
         {
@@ -395,7 +395,7 @@ public static class ElementAccess
     {
         for (JSReceiver? prototype = map.Prototype; prototype is not null; prototype = prototype.Map.Prototype)
         {
-            if (Map.IsSpecialReceiverMap(prototype.Map) || prototype is not JSObject p || p.Elements.Length != 0 ||
+            if (Map.IsSpecialReceiverMap(prototype.Map) || prototype.AsJSObject() is not { } p || p.Elements.Length != 0 ||
                 !ElementsKinds.IsFastElementsKind(p.Map.ElementsKind) && p.Map.ElementsKind != ElementsKind.DICTIONARY_ELEMENTS)
             {
                 return false;
@@ -414,13 +414,13 @@ public static class ElementAccess
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static bool WriteElement(FixedArrayBase elements, ElementsKind kind, int index, JSValue value)
     {
-        if (elements is FixedArray fixedArray)
+        if (elements.AsFixedArray() is { } fixedArray)
         {
             if (!ElementsKinds.IsSmiOrObjectElementsKind(kind)) return false;
             JSValue.StoreSlot(ref fixedArray._data[index], value);
             return true;
         }
-        if (elements is FixedDoubleArray doubleArray)
+        if (elements.AsFixedDoubleArray() is { } doubleArray)
         {
             if (!ElementsKinds.IsDoubleElementsKind(kind)) return false;
             doubleArray.Set(index, value._num);

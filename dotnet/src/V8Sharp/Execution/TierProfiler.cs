@@ -127,9 +127,9 @@ public sealed class TierProfiler
         int slot = fp + InterpreterRuntime.kClosureOffset;
         JSValue[] stack = _isolate.RegisterStack;
         if ((uint)slot >= (uint)stack.Length) return;
-        if (stack[slot]._obj is not JSFunction function) return;
+        if (stack[slot]._obj.AsJSFunction() is not { } function) return;
         SharedFunctionInfo shared = function.Shared;
-        bool hasMaglevCode = function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: not null };
+        bool hasMaglevCode = function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: not null };
         lock (_lock)
         {
             if (!_functions.TryGetValue(shared, out long[]? counts)) _functions[shared] = counts = new long[5];
@@ -170,7 +170,7 @@ public sealed class TierProfiler
         {
             (SharedFunctionInfo shared, long[] c) = (rows[k].Key, rows[k].Value);
             if (c[0] + c[1] == 0) break;
-            int length = shared.FunctionData is BytecodeArray bytecode ? bytecode.Length : -1;
+            int length = shared.FunctionData.AsBytecodeArray() is { } bytecode ? bytecode.Length : -1;
             string? disabled = Maglev.MaglevCompiler.DisabledReason(shared);
             (int deopts, int compiles, int invalidations) = Maglev.MaglevCompiler.Stats(shared);
             writer.WriteLine($"@tier-fn {c[0],6} {c[1],6} {c[2],6} {c[4],6} | {Maglev.MaglevCompiler.DebugName(shared)}#{shared.FunctionLiteralId} " +

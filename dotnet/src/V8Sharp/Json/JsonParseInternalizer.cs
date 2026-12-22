@@ -54,7 +54,7 @@ sealed class JsonParseInternalizer
             ? NoSource(initialReviverMode)
             : initialReviverMode;
 
-        if (value.HeapObjectOrNull is JSReceiver obj)
+        if (value.HeapObjectOrNull.AsJSReceiver() is { } obj)
         {
             // Value is non-primitive, so we may have to recurse deeper.
             if (ObjectOps.IsArray(_isolate, value))

@@ -100,7 +100,7 @@ public static class BuiltinsGlobal
         // allow_code_gen_from_strings can be many things, so we'll always check
         // against the 'false' literal, so that e.g. undefined and 'true' are treated
         // the same.
-        if (!context.AllowCodeGenFromStrings.IsFalse && originalSource.HeapObjectOrNull is JSString s)
+        if (!context.AllowCodeGenFromStrings.IsFalse && originalSource.HeapObjectOrNull.AsJSString() is { } s)
         {
             unhandledObject = false;
             return s;
@@ -149,7 +149,7 @@ public static class BuiltinsGlobal
             // The sense of comparison is important for the NaN case.
             return value.Number == 0 ? JSValue.Zero : value;
         }
-        JSString s = value.HeapObjectOrNull as JSString ?? ObjectOps.ToString(isolate, value);
+        JSString s = value.HeapObjectOrNull.AsJSString() ?? ObjectOps.ToString(isolate, value);
         // Check if the string is a cached array index.
         if (TryGetCachedArrayIndex(s, out uint arrayIndex)) return JSValue.FromNumber(arrayIndex);
         // Fall back to the runtime to convert string to a number (Runtime_StringParseFloat).
@@ -183,7 +183,7 @@ public static class BuiltinsGlobal
                 double absInput = Math.Abs(asFloat64);
                 if (absInput < kMaxAbsValue && absInput >= 1.0) return JSValue.FromInt(asInt32);
             }
-            else if (input.HeapObjectOrNull is JSString s && TryGetCachedArrayIndex(s, out uint arrayIndex))
+            else if (input.HeapObjectOrNull.AsJSString() is { } s && TryGetCachedArrayIndex(s, out uint arrayIndex))
             {
                 // Check if the string is a cached array index.
                 return JSValue.FromNumber(arrayIndex);

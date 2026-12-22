@@ -65,7 +65,7 @@ public static class BuiltinsBigInt
         // [[Call]]
         JSValue value = args.AtOrUndefined(1);
 
-        if (value.HeapObjectOrNull is JSReceiver receiver)
+        if (value.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             value = JSReceiver.ToPrimitive(isolate, receiver, ToPrimitiveHint.Number);
         }
@@ -97,9 +97,9 @@ public static class BuiltinsBigInt
     public static BigInt ThisBigIntValue(Isolate isolate, JSValue value, string caller)
     {
         // 1. If Type(value) is BigInt, return value.
-        if (value.HeapObjectOrNull is BigInt bigint) return bigint;
+        if (value.HeapObjectOrNull.AsBigInt() is { } bigint) return bigint;
         // 2. If Type(value) is Object and value has a [[BigIntData]] internal slot:
-        if (value.HeapObjectOrNull is JSPrimitiveWrapper wrapper && wrapper.Value.HeapObjectOrNull is BigInt data)
+        if (value.HeapObjectOrNull.AsJSPrimitiveWrapper() is { } wrapper && wrapper.Value.HeapObjectOrNull.AsBigInt() is { } data)
         {
             return data;
         }
@@ -154,7 +154,7 @@ public static class BuiltinsBigInt
     /// </summary>
     public static BigInt BinaryOp(Isolate isolate, JSValue left, JSValue right, Operation op)
     {
-        if (left.HeapObjectOrNull is not BigInt x || right.HeapObjectOrNull is not BigInt y)
+        if (left.HeapObjectOrNull.AsBigInt() is not { } x || right.HeapObjectOrNull.AsBigInt() is not { } y)
         {
             isolate.ThrowTypeError(MessageTemplate.BigIntMixedTypes);
             return null!;

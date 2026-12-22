@@ -27,7 +27,7 @@ public static class RuntimeTypedArray
     /// <summary>Runtime_HasFixed&lt;Type&gt;Elements.</summary>
     public static JSValue HasFixedElements(JSValue obj, ElementsKind kind)
     {
-        if (obj.HeapObjectOrNull is not JSObject o) return JSValue.False;
+        if (obj.HeapObjectOrNull.AsJSObject() is not { } o) return JSValue.False;
         ElementsKind k = o.GetElementsKind();
         if (ElementsKinds.IsRabGsabTypedArrayElementsKind(k)) k = ElementsKinds.GetCorrespondingNonRabGsabElementsKind(k);
         return JSValue.FromBoolean(k == kind);

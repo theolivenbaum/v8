@@ -51,7 +51,7 @@ internal static class InterpreterInlineCalls
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryGetInlineMode(JSValue callee, out JSFunction function, out int mode)
     {
-        if (callee._obj is JSFunction f)
+        if (callee._obj.AsJSFunction() is { } f)
         {
             function = f;
             mode = InlineCallMode(f.Shared);
@@ -76,7 +76,7 @@ internal static class InterpreterInlineCalls
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int CheckClosure(JSFunction function)
     {
-        if (function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: not null }) return 0;
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: not null }) return 0;
         SharedFunctionInfo shared = function.Shared;
         return !shared.Native && shared.LanguageMode == LanguageMode.Sloppy ? kCallModeInlineSloppy : kCallModeInline;
     }
@@ -85,7 +85,7 @@ internal static class InterpreterInlineCalls
     static int ComputeInlineCallMode(SharedFunctionInfo shared)
     {
         byte mode = kCallModeNotInline;
-        if (shared.FunctionData is BytecodeArray && !shared.HasBuiltinId && !shared.IsClassConstructor &&
+        if (shared.FunctionData.AsBytecodeArray() is not null && !shared.HasBuiltinId && !shared.IsClassConstructor &&
             !Globals.IsResumableFunction(shared.Kind) && shared.BaselineCode is null)
         {
             mode = shared.MayHaveMaglevCode ? kCallModeCheckClosure
@@ -243,7 +243,7 @@ internal static class InterpreterInlineCalls
             }
             else if (receiverObject.InstanceType < InstanceTypeChecks.FirstJSReceiver) return false;
         }
-        if (function.RawFeedbackCell.Value is not FeedbackVector feedbackVector) return false;
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is not { } feedbackVector) return false;
         var bytecode = Unsafe.As<BytecodeArray>(shared.FunctionData!);
         if (bytecode.ConstantPoolValues is null) return false;
         int argc = args.Count;
@@ -369,8 +369,8 @@ internal static class InterpreterInlineCalls
         ref JSValue feedback = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
         HeapObject? recorded = feedback._obj;
         if (!ReferenceEquals(recorded, function) && !ReferenceEquals(recorded, ReadOnlyRoots.megamorphic_symbol)) return false;
-        if (function.PrototypeOrInitialMap is not Map initialMap || initialMap.IsDictionaryMap || !function.Map.IsConstructor) return false;
-        if (function.RawFeedbackCell.Value is not FeedbackVector feedbackVector) return false;
+        if (function.PrototypeOrInitialMap.AsMap() is not { } initialMap || initialMap.IsDictionaryMap || !function.Map.IsConstructor) return false;
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is not { } feedbackVector) return false;
         var bytecode = Unsafe.As<BytecodeArray>(shared.FunctionData!);
         if (bytecode.ConstantPoolValues is null) return false;
         int formal = bytecode.ParameterCount - 1;
@@ -450,7 +450,7 @@ internal static class InterpreterInlineCalls
         // CallProperty2 <apply> <target> <thisArg> <argumentsList> <slot>, single scale.
         ref JSValue regBase = ref Unsafe.Subtract(ref callerFp, -InterpreterRuntime.kRegisterOperandBase);
         JSValue target = Unsafe.Subtract(ref regBase, (sbyte)Unsafe.Add(ref ip, 2));
-        if (target._obj is not JSFunction function) return false;
+        if (target._obj.AsJSFunction() is not { } function) return false;
         HeapObject? recorded = slots[slot]._obj;
         if (!FeedbackCovers(slots, slot, apply) &&
             !(ReferenceEquals(recorded, function) && InterpreterCalls.FeedbackValueIsReceiver(slots, slot)))
@@ -486,7 +486,7 @@ internal static class InterpreterInlineCalls
     /// </summary>
     static void CopyToWindow(ref JSValue window, FixedArrayBase? elements, int length)
     {
-        if (elements is FixedArray fixedArray)
+        if (elements.AsFixedArray() is { } fixedArray)
         {
             JSValue[] data = fixedArray.Data;
             for (int i = 0; i < length; i++)
@@ -495,7 +495,7 @@ internal static class InterpreterInlineCalls
                 Unsafe.Add(ref window, i) = ReferenceEquals(value._obj, Oddball.TheHole) ? default : value;
             }
         }
-        else if (elements is FixedDoubleArray doubles)
+        else if (elements.AsFixedDoubleArray() is { } doubles)
         {
             for (int i = 0; i < length; i++)
             {
@@ -547,7 +547,7 @@ internal static class InterpreterInlineCalls
     public static bool TryPushConstructFrame(Isolate isolate, ref InterpreterState st, FeedbackVector? feedbackVector, int slot, JSValue constructor,
         JSValue newTarget, int argsStart, int argc, int returnPc)
     {
-        if (constructor._obj is not JSFunction function) return false;
+        if (constructor._obj.AsJSFunction() is not { } function) return false;
         // The construct mode, cached on the SharedFunctionInfo like the call
         // mode (V8 decides by the constructor's code: JSConstructStubGeneric
         // with the interpreter entry trampoline).
@@ -582,7 +582,7 @@ internal static class InterpreterInlineCalls
         // JSConstructStubGeneric: FastNewObject when new.target is the
         // constructor and its initial map exists (the allocation needs nothing
         // from the context), the runtime otherwise.
-        JSObject implicitReceiver = ReferenceEquals(newTargetObject, function) && function.PrototypeOrInitialMap is Map initialMap &&
+        JSObject implicitReceiver = ReferenceEquals(newTargetObject, function) && function.PrototypeOrInitialMap.AsMap() is { } initialMap &&
             !initialMap.IsDictionaryMap
             ? isolate.Factory.FastNewObject(initialMap)
             : NewImplicitReceiver(isolate, function, Unsafe.As<JSReceiver>(newTargetObject));
@@ -614,7 +614,7 @@ internal static class InterpreterInlineCalls
     static int ComputeInlineConstructMode(SharedFunctionInfo shared)
     {
         byte mode = kCallModeNotInline;
-        if (shared.FunctionData is BytecodeArray && !shared.HasBuiltinId && !Globals.IsDerivedConstructor(shared.Kind) &&
+        if (shared.FunctionData.AsBytecodeArray() is not null && !shared.HasBuiltinId && !Globals.IsDerivedConstructor(shared.Kind) &&
             !Globals.IsResumableFunction(shared.Kind) && shared.BaselineCode is null)
         {
             mode = shared.MayHaveMaglevCode ? kCallModeCheckClosure : kCallModeInline;

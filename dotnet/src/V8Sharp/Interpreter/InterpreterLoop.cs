@@ -237,7 +237,7 @@ public static partial class InterpreterExecution
                 {
                     // LoadGlobalIC.Load's hit on a global object PropertyCell.
                     FeedbackVector? fv = InterpreterRuntime.FrameFeedbackVector(ref fpSlot);
-                    if (fv is not null && fv.Slots[Unsigned<TS>(ref ip, 1 + S)]._obj is PropertyCell cell)
+                    if (fv is not null && fv.Slots[Unsigned<TS>(ref ip, 1 + S)]._obj.AsPropertyCell() is { } cell)
                     {
                         JSValue value = cell.Value;
                         if (!ReferenceEquals(value._obj, Oddball.TheHole) && !ReferenceEquals(value._obj, Oddball.PropertyCellHole) &&
@@ -301,7 +301,7 @@ public static partial class InterpreterExecution
                                 ip = ref Unsafe.Add(ref ip, 1 + 3 * S);
                                 goto starLookahead;
                             }
-                            if (handlerSlot._obj is LoadHandler handler)
+                            if (handlerSlot._obj.AsLoadHandler() is { } handler)
                             {
                                 if (handler.IsPrototypeConstant && handler.IsValid)
                                 {
@@ -347,14 +347,14 @@ public static partial class InterpreterExecution
                         HeapObject? feedback = slots[slot]._obj;
                         Map map = Unsafe.As<JSReceiver>(o).Map;
                         HeapObject? found = ReferenceEquals(feedback, map) ? slots[slot + 1]._obj
-                            : feedback is FixedArray polymorphic ? FindPolymorphicHandler(polymorphic, map) : null;
-                        if (found is LoadHandler handler && handler.FastElementsMode != 0 && JSValue.TryGetIndex(acc._num, out int index))
+                            : feedback.AsFixedArray() is { } polymorphic ? FindPolymorphicHandler(polymorphic, map) : null;
+                        if (found.AsLoadHandler() is { } handler && handler.FastElementsMode != 0 && JSValue.TryGetIndex(acc._num, out int index))
                         {
                             // The map matched the handler's receiver map: {o} is a JSObject.
                             FixedArrayBase elements = Unsafe.As<JSObject>(o).Elements;
                             if (!handler.IsJSArray || index < Unsafe.As<JSArray>(o).Length._num)
                             {
-                                if (elements is FixedArray fixedArray)
+                                if (elements.AsFixedArray() is { } fixedArray)
                                 {
                                     JSValue[] data = fixedArray._data;
                                     if ((uint)index < (uint)data.Length && !ReferenceEquals(data[index]._obj, Oddball.TheHole))
@@ -364,7 +364,7 @@ public static partial class InterpreterExecution
                                         goto starLookahead;
                                     }
                                 }
-                                else if (elements is FixedDoubleArray doubleArray)
+                                else if (elements.AsFixedDoubleArray() is { } doubleArray)
                                 {
                                     double[] data = doubleArray._data;
                                     if ((uint)index < (uint)data.Length && !FixedDoubleArray.IsHoleBits(data[index]))
@@ -378,7 +378,7 @@ public static partial class InterpreterExecution
                         }
                     }
                     {
-                        JSValue loaded = o is JSTypedArray ? GetKeyedTypedArray<TS>(st.Isolate, ref fpSlot, ref ip, acc) : InterpreterInlineCalls.NotHandled;
+                        JSValue loaded = o.AsJSTypedArray() is not null ? GetKeyedTypedArray<TS>(st.Isolate, ref fpSlot, ref ip, acc) : InterpreterInlineCalls.NotHandled;
                         acc = ReferenceEquals(loaded._obj, InterpreterInlineCalls.NotHandledMarker) ? GetKeyedPropertySlow<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc) : loaded;
                     }
                     ip = ref Unsafe.Add(ref ip, 1 + 2 * S);
@@ -407,7 +407,7 @@ public static partial class InterpreterExecution
                             ref JSValue handlerSlot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot + 1);
                             long encoded = handlerSlot._bits;
                             if (encoded != 0 ? StoreIC.TryStoreEncodedField(Unsafe.As<JSObject>(o), encoded, acc)
-                                : handlerSlot._obj is StoreHandler handler && StoreIC.TryStoreOwnField(Unsafe.As<JSObject>(o), handler, acc))
+                                : handlerSlot._obj.AsStoreHandler() is { } handler && StoreIC.TryStoreOwnField(Unsafe.As<JSObject>(o), handler, acc))
                             {
                                 ip = ref Unsafe.Add(ref ip, 1 + 3 * S);
                                 continue;
@@ -434,14 +434,14 @@ public static partial class InterpreterExecution
                     {
                         JSValue[] slots = fv.Slots;
                         int slot = Unsigned<TS>(ref ip, 1 + 2 * S);
-                        if (ReferenceEquals(slots[slot]._obj, Unsafe.As<JSReceiver>(o).Map) && slots[slot + 1]._obj is StoreHandler handler &&
+                        if (ReferenceEquals(slots[slot]._obj, Unsafe.As<JSReceiver>(o).Map) && slots[slot + 1]._obj.AsStoreHandler() is { } handler &&
                             handler.IsSimpleElementStore && handler.IsValid && ElementAccess.TryStoreInBounds(Unsafe.As<JSObject>(o), key._num, acc))
                         {
                             ip = ref Unsafe.Add(ref ip, 1 + 3 * S);
                             continue;
                         }
                     }
-                    if (o is not JSTypedArray || !SetKeyedProperty<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc)) SetKeyedPropertySlow<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+                    if (o.AsJSTypedArray() is null || !SetKeyedProperty<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc)) SetKeyedPropertySlow<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 1 + 3 * S);
                     continue;
                 }
@@ -558,7 +558,7 @@ public static partial class InterpreterExecution
                     // (JumpLoop reloads the feedback vector from the closure when the
                     // frame's cache is empty.)
                     if (st.Isolate.MayHaveBaselineCode && InterpreterRuntime.FrameFunction(ref fpSlot).Shared.BaselineCode is not null &&
-                        (InterpreterRuntime.FrameFeedbackVector(ref fpSlot) ?? InterpreterRuntime.FrameFunction(ref fpSlot).RawFeedbackCell.Value as FeedbackVector) is { } osrVector)
+                        (InterpreterRuntime.FrameFeedbackVector(ref fpSlot) ?? InterpreterRuntime.FrameFunction(ref fpSlot).RawFeedbackCell.Value.AsFeedbackVector()) is { } osrVector)
                     {
                         Unsafe.Add(ref fpSlot, InterpreterRuntime.kFeedbackVectorOffset) = osrVector;
                         st.Pc = PcOf(ref fpSlot, ref ip);

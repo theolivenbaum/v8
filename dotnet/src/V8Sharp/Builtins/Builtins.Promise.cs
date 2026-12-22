@@ -115,7 +115,7 @@ namespace V8Sharp.Builtins
             JSPromise? promise = promiseOrCapability.HeapObjectOrNull switch
             {
                 JSPromise p => p,
-                PromiseCapability capability => capability.Promise.HeapObjectOrNull as JSPromise,
+                PromiseCapability capability => capability.Promise.HeapObjectOrNull.AsJSPromise(),
                 _ => null,
             };
             if (promise is null) return;
@@ -141,7 +141,7 @@ namespace V8Sharp.Builtins
         {
             JSValue hook = isolate.NativeContext.PromiseHookInitFunction;
             if (!ObjectOps.IsCallable(hook)) return;
-            JSValue parentObject = parent.HeapObjectOrNull is JSPromise ? parent : JSValue.Undefined;
+            JSValue parentObject = parent.HeapObjectOrNull.AsJSPromise() is not null ? parent : JSValue.Undefined;
             try
             {
                 Execution.Call(isolate, hook, JSValue.Undefined, [promise, parentObject]);
@@ -178,7 +178,7 @@ namespace V8Sharp.Builtins
                 switch (type)
                 {
                     case PromiseHookType.kInit:
-                        if (promiseOrCapability.HeapObjectOrNull is JSPromise initPromise)
+                        if (promiseOrCapability.HeapObjectOrNull.AsJSPromise() is { } initPromise)
                         {
                             RunContextPromiseHookInit(isolate, initPromise, parent);
                         }
@@ -199,7 +199,7 @@ namespace V8Sharp.Builtins
                 JSValue promise = promiseOrCapability.HeapObjectOrNull is PromiseCapability capability
                     ? capability.Promise
                     : promiseOrCapability;
-                if (promise.HeapObjectOrNull is JSPromise p) hook(type, p, parent);
+                if (promise.HeapObjectOrNull.AsJSPromise() is { } p) hook(type, p, parent);
             }
         }
 
@@ -321,7 +321,7 @@ namespace V8Sharp.Builtins
             JSValue reason = args.AtOrUndefined(1);
             // 2. Let promise be promiseOrEmpty.[[Value]].
             // 1. If promiseOrEmpty.[[Value]] is ~empty~, return undefined.
-            if (context[kPromiseIfNotResolvedSlot].HeapObjectOrNull is not JSPromise promise) return JSValue.Undefined;
+            if (context[kPromiseIfNotResolvedSlot].HeapObjectOrNull.AsJSPromise() is not { } promise) return JSValue.Undefined;
 
             // 3. Set promiseOrEmpty.[[Value]] to ~empty~.
             context[kPromiseIfNotResolvedSlot] = JSValue.Undefined;
@@ -339,7 +339,7 @@ namespace V8Sharp.Builtins
             JSValue resolution = args.AtOrUndefined(1);
             // 2. Let promise be promiseOrEmpty.[[Value]].
             // 1. If promiseOrEmpty.[[Value]] is ~empty~, return undefined.
-            if (context[kPromiseIfNotResolvedSlot].HeapObjectOrNull is not JSPromise promise) return JSValue.Undefined;
+            if (context[kPromiseIfNotResolvedSlot].HeapObjectOrNull.AsJSPromise() is not { } promise) return JSValue.Undefined;
 
             // 3. Set promiseOrEmpty.[[Value]] to ~empty~.
             context[kPromiseIfNotResolvedSlot] = JSValue.Undefined;
@@ -392,7 +392,7 @@ namespace V8Sharp.Builtins
 
             // 8. If Type(resolution) is not Object, then
             // 8.a Return FulfillPromise(promise, resolution).
-            if (resolution.HeapObjectOrNull is not JSReceiver resolutionReceiver)
+            if (resolution.HeapObjectOrNull.AsJSReceiver() is not { } resolutionReceiver)
             {
                 return FulfillPromise(isolate, promise, resolution);
             }
@@ -687,7 +687,7 @@ namespace V8Sharp.Builtins
             // is intact, as that guards the lookup path for the "then" property
             // on JSPromise instances which have the (initial) %PromisePrototype%.
             JSValue then;
-            if (receiver.HeapObjectOrNull is JSReceiver r && IsPromiseThenLookupChainIntact(isolate, nativeContext, r.Map))
+            if (receiver.HeapObjectOrNull.AsJSReceiver() is { } r && IsPromiseThenLookupChainIntact(isolate, nativeContext, r.Map))
             {
                 then = nativeContext.PromiseThen;
             }
@@ -743,7 +743,7 @@ namespace V8Sharp.Builtins
             NativeContext nativeContext = isolate.NativeContext;
             JSFunction promiseFun = nativeContext.PromiseFunction;
             // Check if {value} is a JSPromise.
-            if (value.HeapObjectOrNull is JSPromise valuePromise)
+            if (value.HeapObjectOrNull.AsJSPromise() is { } valuePromise)
             {
                 // We can skip the "constructor" lookup on {value} if it's [[Prototype]]
                 // is the (initial) Promise.prototype and the @@species protector is
@@ -787,7 +787,7 @@ namespace V8Sharp.Builtins
         {
             // 1. Let C be the this value.
             // 2. If Type(C) is not Object, throw a TypeError exception.
-            if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+            if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
             {
                 return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject, isolate.Factory.NewStringFromUtf16("PromiseResolve"));
             }
@@ -800,7 +800,7 @@ namespace V8Sharp.Builtins
         {
             // 1. Let C be the this value.
             // 2. If Type(C) is not Object, throw a TypeError exception.
-            if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+            if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
             {
                 return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject, isolate.Factory.NewStringFromUtf16("PromiseReject"));
             }
@@ -892,7 +892,7 @@ namespace V8Sharp.Builtins
         {
             // 1. Let promise be the this value.
             // 2. If IsPromise(promise) is false, throw a TypeError exception.
-            if (args.Receiver.HeapObjectOrNull is not JSPromise promise)
+            if (args.Receiver.HeapObjectOrNull.AsJSPromise() is not { } promise)
             {
                 return isolate.ThrowTypeError(MessageTemplate.IncompatibleMethodReceiver,
                     isolate.Factory.NewStringFromUtf16("Promise.prototype.then"), args.Receiver);

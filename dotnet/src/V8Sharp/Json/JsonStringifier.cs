@@ -106,7 +106,7 @@ public sealed class JsonStringifier
                 {
                     key = ObjectOps.ToString(_isolate, element);
                 }
-                else if (element.HeapObjectOrNull is JSPrimitiveWrapper wrapper)
+                else if (element.HeapObjectOrNull.AsJSPrimitiveWrapper() is { } wrapper)
                 {
                     JSValue value = wrapper.Value;
                     if (value.IsNumber || value.IsString) key = ObjectOps.ToString(_isolate, element);
@@ -127,7 +127,7 @@ public sealed class JsonStringifier
     void InitializeGap(JSValue gap)
     {
         Debug.Assert(_gap is null);
-        if (gap.HeapObjectOrNull is JSPrimitiveWrapper wrapper)
+        if (gap.HeapObjectOrNull.AsJSPrimitiveWrapper() is { } wrapper)
         {
             JSValue value = wrapper.Value;
             if (value.IsString)
@@ -140,7 +140,7 @@ public sealed class JsonStringifier
             }
         }
 
-        if (gap.HeapObjectOrNull is JSString gapString)
+        if (gap.HeapObjectOrNull.AsJSString() is { } gapString)
         {
             if (gapString.Length > 0)
             {
@@ -330,7 +330,7 @@ public sealed class JsonStringifier
         for (var iter = new PrototypeIterator(isolate, obj, WhereToStart.StartAtReceiver); !iter.IsAtEnd; iter.Advance())
         {
             JSReceiver current = iter.GetCurrent()!;
-            if (current is JSProxy || current.Map.MayHaveInterestingProperties) return true;
+            if (current.AsJSProxy() is not null || current.Map.MayHaveInterestingProperties) return true;
         }
         return false;
     }
@@ -342,7 +342,7 @@ public sealed class JsonStringifier
         if (stackGuard.HasPendingInterrupts) stackGuard.HandleInterrupts();
 
         JSValue initialValue = obj;
-        if ((obj.HeapObjectOrNull is JSReceiver receiver && MayHaveInterestingProperties(_isolate, receiver)) || obj.IsBigInt)
+        if ((obj.HeapObjectOrNull.AsJSReceiver() is { } receiver && MayHaveInterestingProperties(_isolate, receiver)) || obj.IsBigInt)
         {
             obj = ApplyToJsonFunction(obj, key);
         }
@@ -420,7 +420,7 @@ public sealed class JsonStringifier
             case JSReceiver r:
                 if (ObjectOps.IsCallable(obj)) return Result.UNCHANGED;
                 if (deferredStringKey) SerializeDeferredKey(comma, key);
-                if (r is JSProxy proxy) return SerializeJSProxy(proxy, key);
+                if (r.AsJSProxy() is { } proxy) return SerializeJSProxy(proxy, key);
                 return SerializeJSObject((JSObject)r, key);
             default:
                 throw new InvalidOperationException("JSON.stringify: unexpected internal object " + heapObject);
@@ -483,7 +483,7 @@ public sealed class JsonStringifier
         // Object.prototype are guaranteed to not have elements in any native context.
         if (!Protectors.IsNoElementsIntact(isolate)) return false;
         HeapObject? proto = obj.Map.Prototype;
-        return proto is JSObject p && ReferenceEquals(p, isolate.NativeContext.InitialArrayPrototype);
+        return proto.AsJSObject() is { } p && ReferenceEquals(p, isolate.NativeContext.InitialArrayPrototype);
     }
 
     static bool CanFastSerializeJSObject(JSObject obj)
@@ -695,7 +695,7 @@ public sealed class JsonStringifier
             DescriptorArray descriptors = map.InstanceDescriptors;
             Name name = descriptors.GetKey(index);
             // TODO(rossberg): Should this throw?
-            if (name is not JSString keyName) continue;
+            if (name.AsJSString() is not { } keyName) continue;
             PropertyDetails details = descriptors.GetDetails(index);
             if (!details.IsEnumerable) continue;
             JSValue property;

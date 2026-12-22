@@ -187,7 +187,7 @@ public static partial class PromiseBuiltins
         // We take the generic (slow-)path if a PromiseHook is enabled or the
         // debugger is active, to make sure we expose spec compliant behavior.
         NativeContext nativeContext = isolate.NativeContext;
-        if (ReferenceEquals(then.HeapObjectOrNull, nativeContext.PromiseThen) && thenable is JSPromise thenablePromise &&
+        if (ReferenceEquals(then.HeapObjectOrNull, nativeContext.PromiseThen) && thenable.AsJSPromise() is { } thenablePromise &&
             !NeedsAnyPromiseHooks(isolate) &&
             IsPromiseSpeciesLookupChainIntact(isolate, nativeContext, thenable.Map))
         {

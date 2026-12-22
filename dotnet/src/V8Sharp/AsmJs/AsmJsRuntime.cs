@@ -46,8 +46,8 @@ namespace V8Sharp.AsmJs
         public static JSValue InstantiateAsmJs(Isolate isolate, JSFunction function, JSValue stdlibValue,
             JSValue foreignValue, JSValue heapValue)
         {
-            JSReceiver? stdlib = stdlibValue.HeapObjectOrNull as JSReceiver;
-            JSReceiver? foreign = foreignValue.HeapObjectOrNull as JSReceiver;
+            JSReceiver? stdlib = stdlibValue.HeapObjectOrNull.AsJSReceiver();
+            JSReceiver? foreign = foreignValue.HeapObjectOrNull.AsJSReceiver();
             JSArrayBuffer? memory = heapValue.HeapObjectOrNull as JSArrayBuffer;
             SharedFunctionInfo shared = function.Shared;
             if (shared.FunctionData is AsmWasmData data)
@@ -81,7 +81,7 @@ namespace V8Sharp.AsmJs
         /// <summary>Runtime_IsAsmWasmCode.</summary>
         public static JSValue IsAsmWasmCode(JSValue value)
         {
-            if (value.HeapObjectOrNull is not JSFunction function) return JSValue.False;
+            if (value.HeapObjectOrNull.AsJSFunction() is not { } function) return JSValue.False;
             return JSValue.FromBoolean(function.Shared.HasAsmWasmData);
         }
     }

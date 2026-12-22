@@ -39,13 +39,13 @@ public static class BuiltinsError
 
         isolate.CountUsage("kErrorCaptureStackTrace");
 
-        if (objectObj.HeapObjectOrNull is not JSObject obj)
+        if (objectObj.HeapObjectOrNull.AsJSObject() is not { } obj)
         {
             return isolate.ThrowTypeError(MessageTemplate.InvalidArgument, objectObj);
         }
 
         JSValue caller = args.AtOrUndefined(2);
-        FrameSkipMode mode = caller.HeapObjectOrNull is JSFunction ? FrameSkipMode.SKIP_UNTIL_SEEN : FrameSkipMode.SKIP_FIRST;
+        FrameSkipMode mode = caller.HeapObjectOrNull.AsJSFunction() is not null ? FrameSkipMode.SKIP_UNTIL_SEEN : FrameSkipMode.SKIP_FIRST;
 
         // Collect the stack trace and install the stack accessors.
         ErrorUtils.CaptureStackTrace(isolate, obj, mode, caller);
@@ -68,7 +68,7 @@ public static class BuiltinsError
         // 3. Return false.
         // (V8 also answers true for DOMExceptions, which are API wrapper
         // objects; V8Sharp has no API wrappers.)
-        return JSValue.FromBoolean(obj.HeapObjectOrNull is JSReceiver receiver && receiver.Map.InstanceType == InstanceType.JSErrorType);
+        return JSValue.FromBoolean(obj.HeapObjectOrNull.AsJSReceiver() is { } receiver && receiver.Map.InstanceType == InstanceType.JSErrorType);
     }
 
     /// <summary>AggregateError ( errors, message [ , options ] ) (aggregate-error.tq).</summary>

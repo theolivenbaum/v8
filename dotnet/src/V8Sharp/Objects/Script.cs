@@ -12,7 +12,7 @@ public sealed partial class Script : IParsingScript
     string? _sourceString;
 
     /// <summary>The source as a .NET string (flattened once and cached).</summary>
-    public string SourceString => _sourceString ??= Source.HeapObjectOrNull is JSString s ? s.ToString() : "";
+    public string SourceString => _sourceString ??= Source.HeapObjectOrNull.AsJSString() is { } s ? s.ToString() : "";
 
     /// <summary>Sets <see cref="SourceString"/> when the compiler already flattened the source (for the compilation cache).</summary>
     internal void SetSourceString(string source) => _sourceString = source;

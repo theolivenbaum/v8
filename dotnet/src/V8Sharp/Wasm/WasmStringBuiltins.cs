@@ -31,12 +31,12 @@ public sealed class CompileTimeImports
     public static CompileTimeImports FromArgument(Isolate isolate, JSValue arg)
     {
         var result = new CompileTimeImports();
-        if (arg.HeapObjectOrNull is not JSReceiver receiver) return result;
+        if (arg.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return result;
         Factory factory = isolate.Factory;
 
         // ==================== Builtins ====================
         JSValue builtins = ObjectOps.GetProperty(isolate, receiver, factory.InternalizeString("builtins"));
-        if (builtins.HeapObjectOrNull is JSReceiver builtinsObject)
+        if (builtins.HeapObjectOrNull.AsJSReceiver() is { } builtinsObject)
         {
             double rawLength = ObjectOps.ToNumber(isolate,
                 ObjectOps.GetProperty(isolate, builtinsObject, factory.InternalizeString("length"))).Number;

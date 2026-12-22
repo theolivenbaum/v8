@@ -23,13 +23,13 @@ public static partial class BuiltinsString
         out JSValue result)
     {
         result = default;
-        if (obj.HeapObjectOrNull is not JSReceiver receiver) return false;
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return false;
 
         // Take the fast path for RegExps.
         // There's two conditions: {object} needs to be a fast regexp, and
         // {maybe_string} must be a string (we can't call ToString on the fast path
         // since it may mutate {object}).
-        if (maybeString.HeapObjectOrNull is JSString s &&
+        if (maybeString.HeapObjectOrNull.AsJSString() is { } s &&
             BuiltinsRegExp.IsFastRegExp(isolate, obj, BuiltinsRegExp.PrototypeCheck.kCheckPrototypePropertyConstness,
                 additionalPropertyToCheck))
         {
@@ -86,8 +86,8 @@ public static partial class BuiltinsString
 
         // Fast-path single-char {search}, long cons {receiver}, and simple string
         // {replace}.
-        if (searchLength == 1 && subjectLength > 0xFF && replace.HeapObjectOrNull is JSString replaceStr &&
-            subjectString is ConsString { IsFlat: false } &&
+        if (searchLength == 1 && subjectLength > 0xFF && replace.HeapObjectOrNull.AsJSString() is { } replaceStr &&
+            subjectString.AsConsString() is { IsFlat: false } &&
             StringSearch.IndexOf(replaceStr.FlatSpan(), '$', 0) < 0)
         {
             // Searching by traversing a cons string tree and replace with cons of
@@ -167,7 +167,7 @@ public static partial class BuiltinsString
         RequireObjectCoercible(isolate, receiver, "String.prototype.replaceAll");
 
         // 2. If searchValue is an Object, then
-        if (searchValue.HeapObjectOrNull is JSReceiver searchReceiver)
+        if (searchValue.HeapObjectOrNull.AsJSReceiver() is { } searchReceiver)
         {
             // a. Let isRegExp be ? IsRegExp(searchString).
             // b. If isRegExp is true, then
@@ -255,7 +255,7 @@ public static partial class BuiltinsString
         RequireObjectCoercible(isolate, receiver, methodName);
 
         // 3. Let string be ? ToString(O).
-        if (receiver.HeapObjectOrNull is JSString fastString && regexp.HeapObjectOrNull is not null &&
+        if (receiver.HeapObjectOrNull.AsJSString() is { } fastString && regexp.HeapObjectOrNull is not null &&
             (isMatch ? BuiltinsRegExp.IsFastRegExpForMatch(isolate, regexp) : BuiltinsRegExp.IsFastRegExpForSearch(isolate, regexp)))
         {
             var fastRegExp = (JSRegExp)regexp.Object;
@@ -266,7 +266,7 @@ public static partial class BuiltinsString
 
         Symbol fnSymbol = isMatch ? ReadOnlyRoots.match_symbol : ReadOnlyRoots.search_symbol;
         // 2. If regexp is an Object, then
-        if (regexp.HeapObjectOrNull is JSReceiver regexpReceiver)
+        if (regexp.HeapObjectOrNull.AsJSReceiver() is { } regexpReceiver)
         {
             // a. Let fn be ? GetMethod(regexp, %Symbol.match%/%Symbol.search%).
             // b. If fn is not undefined, then

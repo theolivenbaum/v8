@@ -83,7 +83,7 @@ public sealed class CompilationCacheScript
             key = new Key(hash, source.Length, null, 0, 0, 0);
             return true;
         }
-        if (details.NameObj.HeapObjectOrNull is JSString name)
+        if (details.NameObj.HeapObjectOrNull.AsJSString() is { } name)
         {
             key = new Key(hash, source.Length, name.ToString(), details.LineOffset, details.ColumnOffset,
                 details.OriginOptionsFlags);
@@ -105,7 +105,7 @@ public sealed class CompilationCacheScript
         if (script.OriginOptionsIsModule != isModule) return false;
         // The API compiles without host-defined options or wrapped arguments.
         if (script.IsWrapped) return false;
-        if (!script.HostDefinedOptions.IsUndefined && script.HostDefinedOptions.HeapObjectOrNull is not FixedArray { Length: 0 })
+        if (!script.HostDefinedOptions.IsUndefined && script.HostDefinedOptions.HeapObjectOrNull.AsFixedArray() is not { Length: 0 })
             return false;
         return string.Equals(script.SourceString, source, StringComparison.Ordinal);
     }

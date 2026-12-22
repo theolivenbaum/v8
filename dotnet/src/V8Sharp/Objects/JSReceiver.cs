@@ -76,7 +76,7 @@ public abstract partial class JSReceiver
             return GetOwnPropertyDescriptor(isolate, obj, name, ref desc);
         }
 
-        if (obj is JSObject)
+        if (obj.AsJSObject() is not null)
         {
             // Shortcut.
             var key = new PropertyKey(isolate, name);
@@ -90,7 +90,7 @@ public abstract partial class JSReceiver
 
     public static bool HasOwnProperty(Isolate isolate, JSReceiver obj, uint index)
     {
-        if (obj is JSObject)
+        if (obj.AsJSObject() is not null)
         {
             var it = new LookupIterator(isolate, obj, index, obj, LookupIterator.Configuration.OWN);
             return HasProperty(ref it);
@@ -125,7 +125,7 @@ public abstract partial class JSReceiver
                 {
                     // Special handling for AccessorInfo, which behaves like a data
                     // property.
-                    if (allowAllocation && it.GetAccessors() is AccessorInfo info && info.HasNoSideEffect)
+                    if (allowAllocation && it.GetAccessors().AsAccessorInfo() is { } info && info.HasNoSideEffect)
                     {
                         try
                         {
@@ -251,9 +251,9 @@ public abstract partial class JSReceiver
     {
         // Non-empty strings are the only non-JSReceivers that need to be handled
         // explicitly by Object.assign.
-        if (source.HeapObjectOrNull is not JSReceiver sourceReceiver)
+        if (source.HeapObjectOrNull.AsJSReceiver() is not { } sourceReceiver)
         {
-            return source.HeapObjectOrNull is not JSString s || s.Length == 0;
+            return source.HeapObjectOrNull.AsJSString() is not { } s || s.Length == 0;
         }
 
         // If the target is deprecated, the object will be updated on first store. If
@@ -287,7 +287,7 @@ public abstract partial class JSReceiver
                 Name nextKey = map.InstanceDescriptors.GetKey(index);
                 if (mode == PropertiesEnumerationMode.EnumerationOrder)
                 {
-                    if (nextKey is Symbol)
+                    if (nextKey.AsSymbol() is not null)
                     {
                         hasSymbol = true;
                         if (!processSymbolOnly) continue;
@@ -379,7 +379,7 @@ public abstract partial class JSReceiver
             {
                 // Convert to slow properties if we're guaranteed to overflow the number
                 // of descriptors.
-                int sourceLength = from is JSGlobalObject g
+                int sourceLength = from.AsJSGlobalObject() is { } g
                     ? g.GlobalDictionary.NumberOfEnumerableProperties()
                     : from.PropertyDictionary.NumberOfEnumerableProperties();
                 if (sourceLength > Map.kMaxNumberOfDescriptors)
@@ -485,9 +485,9 @@ public abstract partial class JSReceiver
         // constructor on the map provides the most accurate name.
         // Don't provide the info for prototypes, since their constructors are
         // reclaimed and replaced by Object in OptimizeAsPrototype.
-        if (receiver is not JSProxy && receiver.Map.NewTargetIsBase && !receiver.Map.IsPrototypeMap)
+        if (receiver.AsJSProxy() is null && receiver.Map.NewTargetIsBase && !receiver.Map.IsPrototypeMap)
         {
-            if (receiver.Map.GetConstructor() is JSFunction constructor)
+            if (receiver.Map.GetConstructor().AsJSFunction() is { } constructor)
             {
                 JSString name = JSFunction.GetDebugName(isolate, constructor, allowAllocation: false);
                 if (name.Length != 0 && !JSString.Equals(name, ReadOnlyRoots.Object_string))
@@ -504,7 +504,7 @@ public abstract partial class JSReceiver
             var itToStringTag = new LookupIterator(isolate, receiver, ReadOnlyRoots.to_string_tag_symbol, current,
                 LookupIterator.Configuration.OWN_SKIP_INTERCEPTOR);
             JSValue maybeToStringTag = GetDataProperty(ref itToStringTag, allowAllocation: false);
-            if (maybeToStringTag.HeapObjectOrNull is JSString tag) return (null, tag);
+            if (maybeToStringTag.HeapObjectOrNull.AsJSString() is { } tag) return (null, tag);
 
             // Consider the following example:
             //
@@ -521,7 +521,7 @@ public abstract partial class JSReceiver
                 var itConstructor = new LookupIterator(isolate, receiver, ReadOnlyRoots.constructor_string, current,
                     LookupIterator.Configuration.OWN_SKIP_INTERCEPTOR);
                 JSValue maybeConstructor = GetDataProperty(ref itConstructor, allowAllocation: false);
-                if (maybeConstructor.HeapObjectOrNull is JSFunction constructor)
+                if (maybeConstructor.HeapObjectOrNull.AsJSFunction() is { } constructor)
                 {
                     JSString name = SharedFunctionInfo.DebugName(isolate, constructor.Shared);
                     if (name.Length != 0 && !JSString.Equals(name, ReadOnlyRoots.Object_string))
@@ -575,18 +575,18 @@ public abstract partial class JSReceiver
     {
         while (receiver is JSBoundFunction or JSProxy)
         {
-            if (receiver is JSBoundFunction bound)
+            if (receiver.AsJSBoundFunction() is { } bound)
             {
                 receiver = bound.BoundTargetFunction;
             }
             else
             {
-                JSReceiver? target = ((JSProxy)receiver).Target.HeapObjectOrNull as JSReceiver;
+                JSReceiver? target = ((JSProxy)receiver).Target.HeapObjectOrNull.AsJSReceiver();
                 if (target is null) return null;
                 receiver = target;
             }
         }
-        return receiver is JSFunction f ? f.NativeContext : null;
+        return receiver.AsJSFunction() is { } f ? f.NativeContext : null;
     }
 
     /// <summary>JSReceiver::GetPropertyAttributes; ABSENT when the property does not exist.</summary>
@@ -646,7 +646,7 @@ public abstract partial class JSReceiver
     /// <summary>JSReceiver::DeleteNormalizedProperty.</summary>
     public static void DeleteNormalizedProperty(Isolate isolate, JSReceiver obj, InternalIndex entry)
     {
-        if (obj is JSGlobalObject global)
+        if (obj.AsJSGlobalObject() is { } global)
         {
             // If we have a global object, invalidate the cell and remove it from the
             // global object's dictionary.
@@ -680,7 +680,7 @@ public abstract partial class JSReceiver
             return JSProxy.DeletePropertyOrElement(isolate, it.GetHolder<JSProxy>(), it.GetName(), languageMode);
         }
 
-        if (it.GetReceiver().HeapObjectOrNull is JSProxy)
+        if (it.GetReceiver().HeapObjectOrNull.AsJSProxy() is not null)
         {
             if (it.State != LookupIterator.StateKind.NOT_FOUND) it.Delete();
             return true;
@@ -707,7 +707,7 @@ public abstract partial class JSReceiver
                 case LookupIterator.StateKind.ACCESSOR:
                 {
                     JSObject holder = it.GetHolder<JSObject>();
-                    if (!it.IsConfigurable || (holder is JSTypedArray && it.IsElement(holder)))
+                    if (!it.IsConfigurable || (holder.AsJSTypedArray() is not null && it.IsElement(holder)))
                     {
                         // Fail if the property is not configurable or if the property is a
                         // TypedArray element.
@@ -751,7 +751,7 @@ public abstract partial class JSReceiver
     public static JSValue DefineProperty(Isolate isolate, JSValue obj, JSValue key, JSValue attributes)
     {
         // 1. If Type(O) is not Object, throw a TypeError exception.
-        if (obj.HeapObjectOrNull is not JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject,
                 isolate.Factory.InternalizeString("Object.defineProperty"));
@@ -771,7 +771,7 @@ public abstract partial class JSReceiver
     public static JSValue DefineProperties(Isolate isolate, JSValue obj, JSValue properties)
     {
         // 1. If Type(O) is not Object, throw a TypeError exception.
-        if (obj.HeapObjectOrNull is not JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject,
                 isolate.Factory.InternalizeString("Object.defineProperties"));
@@ -1092,7 +1092,7 @@ public abstract partial class JSReceiver
     /// <summary>JSReceiver::CreateDataProperty(JSAny, key): fails for primitives.</summary>
     public static bool CreateDataProperty(Isolate isolate, JSValue obj, in PropertyKey key, JSValue value, ShouldThrow? shouldThrow)
     {
-        if (obj.HeapObjectOrNull is not JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return ObjectOps.CannotCreateProperty(isolate, obj, key.GetName(isolate), shouldThrow);
         }
@@ -1102,7 +1102,7 @@ public abstract partial class JSReceiver
     /// <summary>JSReceiver::CreateDataProperty(key).</summary>
     public static bool CreateDataProperty(Isolate isolate, JSReceiver obj, in PropertyKey key, JSValue value, ShouldThrow? shouldThrow)
     {
-        if (obj is JSObject jsObject)
+        if (obj.AsJSObject() is { } jsObject)
         {
             return JSObject.CreateDataProperty(isolate, jsObject, key, value, shouldThrow);  // Shortcut.
         }
@@ -1164,7 +1164,7 @@ public abstract partial class JSReceiver
     {
         Isolate isolate = it.Isolate;
         // "Virtual" dispatch.
-        if (it.IsFound && it.GetHolder<JSReceiver>() is JSProxy proxy)
+        if (it.IsFound && it.GetHolder<JSReceiver>().AsJSProxy() is { } proxy)
         {
             return JSProxy.GetOwnPropertyDescriptor(isolate, proxy, it.GetName(), ref desc);
         }
@@ -1181,7 +1181,7 @@ public abstract partial class JSReceiver
         if (attrs == PropertyAttributes.ABSENT) return false;
 
         // 5. If X is a data property, then
-        bool isAccessorPair = it.State == LookupIterator.StateKind.ACCESSOR && it.GetAccessors() is AccessorPair;
+        bool isAccessorPair = it.State == LookupIterator.StateKind.ACCESSOR && it.GetAccessors().AsAccessorPair() is not null;
         if (!isAccessorPair)
         {
             // 5a. Set D.[[Value]] to the value of X's [[Value]] attribute.

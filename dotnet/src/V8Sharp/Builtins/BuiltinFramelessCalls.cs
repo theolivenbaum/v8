@@ -99,7 +99,7 @@ public static partial class BuiltinRegistry
                 break;
             case FramelessCondition.PackedArrayReceiverAnySearch:
             case FramelessCondition.PackedArrayReceiver:
-                if (receiver._obj is not JSArray array || !array.Map.HasFastPackedElements) return false;
+                if (receiver._obj.AsJSArray() is not { } array || !array.Map.HasFastPackedElements) return false;
                 if (condition == FramelessCondition.PackedArrayReceiverAnySearch) first = 1;
                 break;
             case FramelessCondition.NumberReceiverRadix:
@@ -149,6 +149,6 @@ public static partial class BuiltinRegistry
     static bool IsPrimitiveWithoutSideEffects(JSValue value)
     {
         HeapObject? o = value._obj;
-        return o is null || ReferenceEquals(o, NumberTag.Instance) || o.IsString || o is Oddball;
+        return o is null || ReferenceEquals(o, NumberTag.Instance) || o.IsString || o.AsOddball() is not null;
     }
 }

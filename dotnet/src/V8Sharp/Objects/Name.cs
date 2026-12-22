@@ -110,26 +110,26 @@ public abstract partial class Name : HeapObject
     public bool Equals(Name other)
     {
         if (ReferenceEquals(other, this)) return true;
-        if (this is not JSString a || other is not JSString b) return false;
+        if (this.AsJSString() is not { } a || other.AsJSString() is not { } b) return false;
         if (a.IsInternalized && b.IsInternalized) return false;
         return a.SlowEquals(b);
     }
 
     /// <summary>True for internalized strings and symbols (V8's IsUniqueName).</summary>
-    public bool IsUniqueName => this is Symbol || Unsafe.As<JSString>(this).IsInternalized;
+    public bool IsUniqueName => this.AsSymbol() is not null || Unsafe.As<JSString>(this).IsInternalized;
 
-    public bool IsArrayIndex() => this is JSString s && s.AsArrayIndex(out _);
+    public bool IsArrayIndex() => this.AsJSString() is { } s && s.AsArrayIndex(out _);
 
     public bool AsArrayIndex(out uint index)
     {
-        if (this is JSString s) return s.AsArrayIndex(out index);
+        if (this.AsJSString() is { } s) return s.AsArrayIndex(out index);
         index = 0;
         return false;
     }
 
     public bool AsIntegerIndex(out ulong index)
     {
-        if (this is JSString s) return s.AsIntegerIndex(out index);
+        if (this.AsJSString() is { } s) return s.AsIntegerIndex(out index);
         index = 0;
         return false;
     }
@@ -140,16 +140,16 @@ public abstract partial class Name : HeapObject
     /// </summary>
     public bool IsInteresting()
     {
-        if (this is Symbol sym) return sym.IsInterestingSymbol;
+        if (this.AsSymbol() is { } sym) return sym.IsInterestingSymbol;
         return ReferenceEquals(this, Roots.ReadOnlyRoots.toJSON_string) ||
                ReferenceEquals(this, Roots.ReadOnlyRoots.get_string) ||
                ReferenceEquals(this, Roots.ReadOnlyRoots.then_string);
     }
 
-    public bool IsAnyPrivate => this is Symbol s && s.IsAnyPrivate;
-    public bool IsPrivateInternal => this is Symbol s && s.IsPrivateInternal;
-    public bool IsAnyPrivateName => this is Symbol s && s.IsAnyPrivateName;
-    public bool IsPrivateBrand => this is Symbol s && s.IsPrivateBrand;
+    public bool IsAnyPrivate => this.AsSymbol() is { } s && s.IsAnyPrivate;
+    public bool IsPrivateInternal => this.AsSymbol() is { } s && s.IsPrivateInternal;
+    public bool IsAnyPrivateName => this.AsSymbol() is { } s && s.IsAnyPrivateName;
+    public bool IsPrivateBrand => this.AsSymbol() is { } s && s.IsPrivateBrand;
 }
 
 /// <summary>A JavaScript string (UTF-16 code units). Operations are in String.cs.</summary>
@@ -239,13 +239,13 @@ public sealed class ConsString : JSString
         if (_flat is not null) return _flat;
         // String::SlowFlatten: cons strings with an empty first part and a
         // sequential second part are canonicalized without copying.
-        if (_first.Length == 0 && _second is SeqString seq)
+        if (_first.Length == 0 && _second.AsSeqString() is { } seq)
         {
             _first = seq;
             _second = null;
             return _flat = seq.Value;
         }
-        if ((_second is null || _second.Length == 0) && _first is SeqString firstSeq)
+        if ((_second is null || _second.Length == 0) && _first.AsSeqString() is { } firstSeq)
         {
             _second = null;
             return _flat = firstSeq.Value;
@@ -267,7 +267,7 @@ public sealed class ConsString : JSString
     {
         while (true)
         {
-            if (source is ConsString cons)
+            if (source.AsConsString() is { } cons)
             {
                 if (cons._flat is not null)
                 {
@@ -297,7 +297,7 @@ public sealed class ConsString : JSString
                 }
                 continue;
             }
-            if (source is SeqString seq)
+            if (source.AsSeqString() is { } seq)
             {
                 seq.Value.AsSpan().CopyTo(sink);
                 return;
@@ -323,7 +323,7 @@ public sealed class SlicedString : JSString
 
     public SlicedString(JSString parent, int offset, int length) : base(InstanceType.SlicedStringType)
     {
-        Debug.Assert(parent is SeqString);
+        Debug.Assert(parent.AsSeqString() is not null);
         _parent = parent;
         _offset = offset;
         _length = length;

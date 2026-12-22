@@ -149,7 +149,7 @@ public sealed partial class Factory(Isolate isolate)
     }
 
     /// <summary>Factory::InternalizeName: internalizes strings, returns symbols unchanged.</summary>
-    public Name InternalizeName(Name name) => name is JSString s ? InternalizeString(s) : name;
+    public Name InternalizeName(Name name) => name.AsJSString() is { } s ? InternalizeString(s) : name;
 
     /// <summary>
     /// Factory::NewConsString: short results are flattened; results longer
@@ -225,7 +225,7 @@ public sealed partial class Factory(Isolate isolate)
         // Slices of slices point at the parent's parent.
         JSString parent = str;
         int offset = begin;
-        if (str is SlicedString sliced)
+        if (str.AsSlicedString() is { } sliced)
         {
             parent = sliced.Parent;
             offset += sliced.Offset;
@@ -395,7 +395,7 @@ public sealed partial class Factory(Isolate isolate)
         var cache = (FixedArray)context.MapCache.Object;
 
         // Check to see whether there is a matching element in the cache.
-        if (cache[numberOfProperties].HeapObjectOrNull is Map cached)
+        if (cache[numberOfProperties].HeapObjectOrNull.AsMap() is { } cached)
         {
             Debug.Assert(!cached.IsDictionaryMap);
             return cached;
@@ -416,7 +416,7 @@ public sealed partial class Factory(Isolate isolate)
     public JSObject CopyJSObject(JSObject source, AllocationSite? site = null)
     {
         JSObject clone = source.CloneShallow();
-        if (clone is JSArray cloneArray)
+        if (clone.AsJSArray() is { } cloneArray)
         {
             // CopyJSObjectWithAllocationSite: the memento goes behind the copy
             // only when a site is passed (never copied from the source).
@@ -431,17 +431,17 @@ public sealed partial class Factory(Isolate isolate)
             {
                 clone.Elements = elements;
             }
-            else if (elements is FixedDoubleArray doubles)
+            else if (elements.AsFixedDoubleArray() is { } doubles)
             {
                 var copy = new FixedDoubleArray(doubles.Length);
                 doubles.Data.AsSpan().CopyTo(copy.Data);
                 clone.Elements = copy;
             }
-            else if (elements is FixedArray fixedArray)
+            else if (elements.AsFixedArray() is { } fixedArray)
             {
                 clone.Elements = fixedArray.CopyAndResize(fixedArray.Length, false);
             }
-            else if (elements is NumberDictionary numberDictionary)
+            else if (elements.AsNumberDictionary() is { } numberDictionary)
             {
                 clone.Elements = numberDictionary.ShallowCopy();
             }
@@ -649,7 +649,7 @@ public sealed partial class Factory(Isolate isolate)
 
     public JSArray NewJSArrayWithUnverifiedElements(Map map, FixedArrayBase elements, int length)
     {
-        var array = (JSArray)NewJSObjectFromMap(map);
+        var array = NewJSObjectFromMap(map).AsJSArray()!;
         array.Elements = elements;
         array.Length = JSValue.FromInt(length);
         return array;
