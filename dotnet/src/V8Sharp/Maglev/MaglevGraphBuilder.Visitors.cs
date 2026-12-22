@@ -240,6 +240,7 @@ public sealed partial class MaglevGraphBuilder
                 VisitSetKeyedProperty();
                 break;
             case Bytecode.StaInArrayLiteral:
+                if (TryBuildStoreInArrayLiteral(LoadRegister(0), LoadRegister(1), GetAccumulator(), FeedbackSlot(2))) break;
                 CallBaseline("StaInArrayLiteral", [LoadRegister(0), LoadRegister(1), GetAccumulator()],
                     [BuiltinArg.Isolate, Fv, BuiltinArg.I(FeedbackSlot(2)), BuiltinArg.In(0), BuiltinArg.In(1), BuiltinArg.In(2)]);
                 break;
@@ -567,6 +568,11 @@ public sealed partial class MaglevGraphBuilder
                     SetAccumulator(clone);
                     break;
                 }
+                if (bytecode == Bytecode.CreateArrayLiteral && TryBuildFastCreateArrayLiteral() is { } arrayLiteral)
+                {
+                    SetAccumulator(arrayLiteral);
+                    break;
+                }
                 ValueNode result = CallBaseline(bytecode == Bytecode.CreateArrayLiteral ? "CreateArrayLiteral" : "CreateObjectLiteral", [],
                     [BuiltinArg.Isolate, Fv, BuiltinArg.I(FeedbackSlot(1)), BuiltinArg.C(Constant(ConstantPoolIndex(0))),
                      BuiltinArg.I(Flag8(2))])!;
@@ -579,6 +585,16 @@ public sealed partial class MaglevGraphBuilder
                 break;
             case Bytecode.CreateEmptyArrayLiteral:
             {
+                if (_unit.Feedback.Slots[FeedbackSlot(0)].HeapObjectOrNull is not AllocationSite emptySite)
+                {
+                    EmitUnconditionalDeopt(DeoptimizeReason.kInsufficientTypeFeedbackForArrayLiteral);
+                    break;
+                }
+                if (TryBuildCreateEmptyArrayLiteral(emptySite) is { } emptyArray)
+                {
+                    SetAccumulator(emptyArray);
+                    break;
+                }
                 ValueNode result = CallBaseline("CreateEmptyArrayLiteral", [],
                     [BuiltinArg.Isolate, Fv, BuiltinArg.I(FeedbackSlot(0))], properties: OpProperties.kCanAllocate | OpProperties.kNotIdempotent)!;
                 result.Type = NodeType.kJSArray;
@@ -1604,8 +1620,10 @@ public sealed partial class MaglevGraphBuilder
             {
                 BuildCheckString(left);
                 BuildCheckString(right);
-                ValueNode result = CallMaglev("StringCompare", [left, right],
-                    [BuiltinArg.In(0), BuiltinArg.In(1), BuiltinArg.I((int)op)], OpProperties.kNone, type: NodeType.kBoolean)!;
+                ValueNode result = op is CompareOperation.kEqual or CompareOperation.kStrictEqual
+                    ? CallMaglev("StringEqual", [left, right], [BuiltinArg.In(0), BuiltinArg.In(1)], OpProperties.kNone, type: NodeType.kBoolean)!
+                    : CallMaglev("StringCompare", [left, right],
+                        [BuiltinArg.In(0), BuiltinArg.In(1), BuiltinArg.I((int)op)], OpProperties.kNone, type: NodeType.kBoolean)!;
                 SetAccumulator(result);
                 return;
             }

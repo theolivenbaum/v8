@@ -428,6 +428,7 @@ public sealed class AllocationSite() : HeapObject(InstanceType.AllocationSiteTyp
             if (checkOnly) return true;
             JSObject.TransitionElementsKind(isolate, boilerplate, toKind);
             site.ElementsKind = boilerplate.GetElementsKind();
+            DependentCode.DeoptimizeDependencyGroups(isolate, site, DependentCode.DependencyGroups.AllocationSiteTransitionChanged);
             return true;
         }
         {
@@ -438,6 +439,7 @@ public sealed class AllocationSite() : HeapObject(InstanceType.AllocationSiteTyp
             if (!ElementsKinds.IsMoreGeneralElementsKindTransition(kind, toKind)) return false;
             if (checkOnly) return true;
             site.ElementsKind = toKind;
+            DependentCode.DeoptimizeDependencyGroups(isolate, site, DependentCode.DependencyGroups.AllocationSiteTransitionChanged);
             return true;
         }
     }

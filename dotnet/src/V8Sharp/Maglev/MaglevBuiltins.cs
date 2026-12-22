@@ -13,6 +13,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using V8Sharp.Base.Numbers;
 using V8Sharp.Builtins;
+using V8Sharp.IC;
 using V8Sharp.Interpreter;
 
 namespace V8Sharp.Maglev;
@@ -792,7 +793,14 @@ public static class MaglevBuiltins
     public static JSValue StringAdd(Isolate isolate, JSValue left, JSValue right) =>
         InterpreterOps.StringAdd(isolate, Unsafe.As<JSString>(left._obj!), Unsafe.As<JSString>(right._obj!));
 
-    /// <summary>A comparison of two strings (StringEqual / StringLessThan ...).</summary>
+    /// <summary>
+    /// StringEqual: the same string, two internalized ones, or a different
+    /// length decide without looking at the contents.
+    /// </summary>
+    public static JSValue StringEqual(JSValue left, JSValue right) =>
+        JSString.Equals(Unsafe.As<JSString>(left._obj!), Unsafe.As<JSString>(right._obj!)) ? JSValue.True : JSValue.False;
+
+    /// <summary>A comparison of two strings (StringLessThan ...).</summary>
     public static JSValue StringCompare(JSValue left, JSValue right, int op)
     {
         JSString l = Unsafe.As<JSString>(left._obj!), r = Unsafe.As<JSString>(right._obj!);
@@ -974,6 +982,90 @@ public static class MaglevBuiltins
         for (int i = 0; i < fields.Length; i++) obj.InObjectSlot(i) = fields[i];
         return obj;
     }
+
+    /// <summary>
+    /// LoadIC_Megamorphic: the stub cache first (an own field, a constant or a
+    /// field of the prototype chain); everything else as the generic load.
+    /// </summary>
+    [MethodImpl(Outline)]
+    public static JSValue LoadICMegamorphic(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, StubCache cache, Name name)
+    {
+        if (ICMaps.AsJSObject(receiver._obj) is { } obj && cache.Get(name, obj.Map).AsLoadHandler() is { } handler)
+        {
+            if (handler.OwnFieldIndex >= 0) return obj.FieldAt(handler.OwnFieldIndex);
+            if (handler.IsPrototypeConstant && handler.IsValid) return handler.Data;
+        }
+        return LoadICGeneric(isolate, fv, slot, receiver, name);
+    }
+
+    [MethodImpl(Outline)]
+    static JSValue LoadICGeneric(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, Name name) =>
+        LoadIC.LoadNamed(isolate, fv, slot, receiver, name);
+
+    /// <summary>StoreIC_Megamorphic: the stub cache's field store or field-adding transition first.</summary>
+    [MethodImpl(Outline)]
+    public static void StoreICMegamorphic(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, StubCache cache, Name name, JSValue value)
+    {
+        if (ICMaps.AsJSObject(receiver._obj) is { } obj && cache.Get(name, obj.Map).AsStoreHandler() is { } handler &&
+            Baseline.BaselineBuiltins.TryStoreOwnField(obj, handler, value))
+        {
+            return;
+        }
+        StoreICGeneric(isolate, fv, slot, receiver, name, value);
+    }
+
+    [MethodImpl(Outline)]
+    static void StoreICGeneric(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, Name name, JSValue value) =>
+        StoreIC.StoreNamed(isolate, fv, slot, receiver, name, value);
+
+    /// <summary>
+    /// An array literal (CreateJSArray with the boilerplate's elements): the
+    /// code depends on the site's elements kind, so <paramref name="map"/> is
+    /// the boilerplate's. Copy-on-write elements are shared. The copy keeps
+    /// the site as the runtime's does (V8's inline allocation has no memento).
+    /// </summary>
+    public static JSValue CloneArrayLiteral(Map map, JSArray boilerplate, AllocationSite? site)
+    {
+        FixedArrayBase source = boilerplate.Elements;
+        FixedArrayBase elements = source;
+        if (source.AsFixedArray() is { } values)
+        {
+            if (!source.IsCowArray && values._data.Length != 0) elements = new FixedArray(CopyValues(values._data));
+        }
+        else
+        {
+            var doubles = Unsafe.As<FixedDoubleArray>(source);
+            var copy = new FixedDoubleArray(doubles.Length);
+            doubles.Data.AsSpan().CopyTo(copy.Data);
+            elements = copy;
+        }
+        return JSValue.FromObject(new JSArray(map, elements, boilerplate._length, site));
+    }
+
+    static JSValue[] CopyValues(JSValue[] source)
+    {
+        var copy = new JSValue[source.Length];
+        if (source.Length <= 8)
+        {
+            for (int i = 0; i < copy.Length && i < source.Length; i++) copy[i] = source[i];
+        }
+        else
+        {
+            source.AsSpan().CopyTo(copy);
+        }
+        return copy;
+    }
+
+    /// <summary>A literal of a shape with nested literals (its nested arrays and objects are copied too).</summary>
+    public static JSValue CloneNestedArrayLiteral(Isolate isolate, FeedbackVector fv, int slot, JSValue description, int flags, LiteralShape shape)
+    {
+        if (shape.IsValid()) return shape.Clone(isolate);
+        return Baseline.BaselineBuiltins.CreateArrayLiteral(isolate, fv, slot, description, flags);
+    }
+
+    /// <summary>VisitCreateEmptyArrayLiteral's CreateJSArray: an empty array of the site's elements kind.</summary>
+    public static JSValue NewEmptyArrayLiteral(Map map, AllocationSite? site) =>
+        JSValue.FromObject(new JSArray(map, FixedArray.Empty, 0, site));
 
     /// <summary>
     /// CreateMappedArguments / CreateUnmappedArguments in an inlined function:
@@ -1222,8 +1314,9 @@ internal static class BaselineBuiltinsBridge
 
 /// <summary>
 /// The shape of a literal boilerplate Maglev code copies (CloneObjectLiteral):
-/// a fast-mode object without elements whose object-valued fields are such
-/// boilerplates or arrays of primitives (their copy-on-write elements shared).
+/// a fast-mode object without elements, or an array of fast elements, whose
+/// object-valued fields or elements are such boilerplates in turn (copy-on-write
+/// elements shared).
 /// </summary>
 /// <remarks>
 /// Deviation: the runtime's copy (StructureWalk) gives the nested arrays
@@ -1232,8 +1325,12 @@ internal static class BaselineBuiltinsBridge
 /// </remarks>
 public sealed class LiteralShape
 {
+    const int kMaxFastLiteralProperties = 32;
+
     public JSObject Boilerplate = null!;
     public (FieldIndex Index, LiteralShape Shape)[] Nested = [];
+    /// <summary>The object-valued elements of an array.</summary>
+    public (int Index, LiteralShape Shape)[] NestedElements = [];
 
     public static LiteralShape? TryCreate(JSObject boilerplate, int depth)
     {
@@ -1241,11 +1338,18 @@ public sealed class LiteralShape
         if (boilerplate.AsJSArray() is { } array)
         {
             if (!ElementsKinds.IsFastElementsKind(array.Map.ElementsKind)) return null;
+            List<(int, LiteralShape)>? nestedElements = null;
             if (array.Elements.AsFixedArray() is { } elements)
             {
-                for (int i = 0; i < elements.Length; i++) if (elements._data[i].HeapObjectOrNull.AsJSObject() is not null) return null;
+                for (int i = 0; i < elements.Length; i++)
+                {
+                    if (elements._data[i].HeapObjectOrNull.AsJSObject() is not { } element) continue;
+                    if (elements.IsCowArray || TryCreate(element, depth + 1) is not { } child) return null;
+                    (nestedElements ??= []).Add((i, child));
+                    if (nestedElements.Count > kMaxFastLiteralProperties) return null;
+                }
             }
-            return new LiteralShape { Boilerplate = boilerplate };
+            return new LiteralShape { Boilerplate = boilerplate, NestedElements = nestedElements?.ToArray() ?? [] };
         }
         if (boilerplate.Map.InstanceType != InstanceType.JSObjectType || boilerplate.Elements.Length != 0) return null;
         Map map = boilerplate.Map;
@@ -1271,6 +1375,7 @@ public sealed class LiteralShape
     {
         if (Boilerplate.Map.IsDeprecated) return false;
         foreach ((FieldIndex _, LiteralShape child) in Nested) if (!child.IsValid()) return false;
+        foreach ((int _, LiteralShape child) in NestedElements) if (!child.IsValid()) return false;
         return true;
     }
 
@@ -1278,6 +1383,11 @@ public sealed class LiteralShape
     {
         JSObject copy = isolate.Factory.CopyJSObject(Boilerplate);
         foreach ((FieldIndex index, LiteralShape child) in Nested) copy.FastPropertyAtPut(index, child.Clone(isolate));
+        if (NestedElements.Length != 0)
+        {
+            JSValue[] elements = Unsafe.As<FixedArray>(copy.Elements)._data;
+            foreach ((int index, LiteralShape child) in NestedElements) elements[index] = child.Clone(isolate);
+        }
         return copy;
     }
 }

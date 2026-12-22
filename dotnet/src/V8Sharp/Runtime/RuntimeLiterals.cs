@@ -18,7 +18,7 @@ public static class RuntimeLiterals
 {
     // AggregateLiteral::Flags and ObjectLiteral::Flags (src/ast/ast.h).
     const int kIsShallow = 1;
-    const int kDisableMementos = 1 << 1;
+    internal const int kDisableMementos = 1 << 1;
     const int kNeedsInitialAllocationSite = 1 << 2;
     const int kFastElements = 1 << 3;
     const int kHasNullPrototype = 1 << 4;

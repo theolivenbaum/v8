@@ -210,7 +210,7 @@ public partial class JSObject : JSReceiver
     /// and no in-object area outside slots, so the header is the map and the
     /// empty elements (V8 writes the same words with no checks).
     /// </summary>
-    private protected JSObject(Map map, FixedArray emptyElements) : base(map, fastMap: true)
+    private protected JSObject(Map map, FixedArrayBase emptyElements) : base(map, fastMap: true)
     {
         Debug.Assert(map.HasFastElements && (map.HasInObjectSlots || map.GetInObjectProperties() == 0));
         Elements = emptyElements;

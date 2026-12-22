@@ -628,7 +628,10 @@ public sealed partial class MaglevGraphBuilder
                 case Builtin.RegExpPrototypeTest:
                     return CallWithFastPath("RegExpPrototypeTest", target, receiver, args, NodeType.kUnknown);
                 case Builtin.ArrayPrototypePush:
-                    return TryReduceArrayPrototypePush(receiver, args);
+                    return TryReduceArrayPrototypePush(receiver, args) ?? CallWithFastPath("ArrayPush", target, receiver, args, NodeType.kUnknown);
+                case Builtin.ArrayPrototypeShift:
+                    if (receiver.Representation != ValueRepresentation.kTagged) return null;
+                    return CallReduced("ArrayShift", [GetConstant(target), receiver], NodeType.kUnknown, OpProperties.kGenericCall);
                 case Builtin.ArrayPrototypePop:
                     return TryReduceArrayPrototypePop(receiver);
                 case Builtin.MathPow:

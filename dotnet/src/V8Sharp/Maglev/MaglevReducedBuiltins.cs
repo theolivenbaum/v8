@@ -68,6 +68,23 @@ public static class MaglevReducedBuiltins
             ? JSValue.FromBoolean(found)
             : MaglevCalls.CallWithValues1(isolate, target, receiver, search, (int)ConvertReceiverMode.Any);
 
+    /// <summary>
+    /// Array.prototype.push(value) of a receiver whose maps are not known at
+    /// the call (evaluating the argument could have changed them): the
+    /// builtin's fast path. V8's TurboFan checks the maps of the load of
+    /// "push" again (MapInference::RelyOnMapsPreferStability).
+    /// </summary>
+    public static JSValue ArrayPush(Isolate isolate, JSValue target, JSValue receiver, JSValue value) =>
+        BuiltinsArray.TryFastPush(isolate, Unsafe.As<JSFunction>(target._obj!), receiver, value, out JSValue length)
+            ? length
+            : MaglevCalls.CallWithValues1(isolate, target, receiver, value, (int)ConvertReceiverMode.Any);
+
+    /// <summary>Array.prototype.shift: the builtin's fast path (TryFastArrayShift).</summary>
+    public static JSValue ArrayShift(Isolate isolate, JSValue target, JSValue receiver) =>
+        BuiltinsArray.TryFastShift(isolate, receiver, out JSValue first)
+            ? first
+            : MaglevCalls.CallWithValues0(isolate, target, receiver, (int)ConvertReceiverMode.Any);
+
     public static JSValue RegExpPrototypeTest(Isolate isolate, JSValue target, JSValue receiver, JSValue str)
     {
         if (str._obj is { IsString: true } && BuiltinsRegExp.HasInitialRegExpMap(isolate, receiver._obj) &&

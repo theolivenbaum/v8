@@ -18,6 +18,13 @@ public sealed class JSArray : JSObject
     {
     }
 
+    /// <summary>An array of a fast map allocated by optimized code (CreateJSArray), with its elements and memento site.</summary>
+    internal JSArray(Map map, FixedArrayBase elements, double length, AllocationSite? site) : base(map, elements)
+    {
+        _length = length;
+        AllocationMementoSite = site;
+    }
+
     /// <summary>A field-for-field copy (JSObject.CloneShallow).</summary>
     internal JSArray(JSArray source) : base(source)
     {

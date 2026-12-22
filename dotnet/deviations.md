@@ -678,11 +678,20 @@ for now, to be revisited when the reason goes away.
   iteration; V8Sharp assumes a loop without calls changes nothing it loaded
   before, checks that at the back edge, and builds the graph again with the
   effects seen (`MaglevRestartException`, at most four attempts).
-- Object literals: copies of boilerplates whose fields hold primitives,
-  nested such boilerplates or arrays of primitives (`LiteralShape`); the
-  copies of nested arrays carry no allocation mementos (the runtime's
-  StructureWalk gives them their sites'), so elements kind changes of
-  arrays made by optimized code do not reach the site.
+- Object and array literals: copies of boilerplates whose fields and elements
+  hold primitives or such boilerplates in turn (`LiteralShape`); the copies of
+  nested arrays carry no allocation mementos (the runtime's StructureWalk gives
+  them their sites'), so their elements kind changes do not reach the site.
+  An array literal without nested literals, and an empty one, keeps its
+  memento (V8's inline allocations have none). The array and its elements are
+  allocated by a helper, not as nodes, so they are not escape analyzed.
+- `Array.prototype.push(value)` without known receiver maps, and `shift`: the
+  builtin's fast path called directly (`MaglevReducedBuiltins.ArrayPush`,
+  `ArrayShift`). V8's Maglev calls the builtin; its TurboFan checks the maps
+  again and inlines.
+- LoadIC_Megamorphic / StoreIC_Megamorphic: the stub cache hits for own
+  fields, field-adding transitions and prototype constants; other handlers go
+  through the generic IC, which probes again.
 - instanceof of the TestInstanceOf feedback's constructor: CheckValue and
   `ObjectOps.FastInstanceOf` (the prototype chain walk) as one call, where
   V8 builds the walk as nodes.

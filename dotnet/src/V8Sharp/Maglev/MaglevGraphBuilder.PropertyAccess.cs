@@ -132,6 +132,10 @@ public sealed partial class MaglevGraphBuilder
 
     bool IsUninitializedIC(int slot) => new FeedbackNexus(Isolate, _unit.Feedback, slot).IcState() == InlineCacheState.UNINITIALIZED;
 
+    /// <summary>The isolate's stub caches when the slot is megamorphic (they exist then), else null.</summary>
+    ICIsolateState? MegamorphicStubCache(int slot) =>
+        new FeedbackNexus(Isolate, _unit.Feedback, slot).IcState() == InlineCacheState.MEGAMORPHIC ? Isolate.ICState : null;
+
     // ---- Named loads -----------------------------------------------------------------------------------
 
     void VisitGetNamedProperty()
@@ -162,6 +166,14 @@ public sealed partial class MaglevGraphBuilder
         if (TryBuildLoadNamedFromVirtualObject(receiver, (Name)name.Object) is { } known)
         {
             SetAccumulator(known);
+            return;
+        }
+        if (MegamorphicStubCache(slot) is { } caches)
+        {
+            // BuildCallBuiltin<Builtin::kLoadIC_Megamorphic>.
+            SetAccumulator(LabelGenericSite(CallMaglev("LoadICMegamorphic", [receiver],
+                [BuiltinArg.Isolate, Fv, BuiltinArg.I(slot), BuiltinArg.In(0), BuiltinArg.C(caches.LoadStubCache), BuiltinArg.C(name.Object)],
+                OpProperties.kGenericCall), slot, (Name)name.Object)!);
             return;
         }
         SetAccumulator(LabelGenericSite(CallBaseline("GetNamedProperty", [receiver],
@@ -1054,6 +1066,14 @@ public sealed partial class MaglevGraphBuilder
             return;
         }
         if (MapsAndHandlers(slot) is { } feedback && TryBuildNamedStore(receiver, value, feedback, (Name)name.Object)) return;
+        if (!defineOwn && MegamorphicStubCache(slot) is { } caches)
+        {
+            // BuildCallBuiltin<Builtin::kStoreIC_Megamorphic>.
+            LabelGenericSite(CallMaglev("StoreICMegamorphic", [receiver, value],
+                [BuiltinArg.Isolate, Fv, BuiltinArg.I(slot), BuiltinArg.In(0), BuiltinArg.C(caches.StoreStubCache), BuiltinArg.C(name.Object), BuiltinArg.In(1)],
+                OpProperties.kGenericCall), slot, (Name)name.Object);
+            return;
+        }
         LabelGenericSite(CallBaseline(defineOwn ? "DefineNamedOwnProperty" : "SetNamedProperty", [receiver, value],
             [BuiltinArg.Isolate, Fv, BuiltinArg.I(slot), BuiltinArg.In(0), BuiltinArg.C(name), BuiltinArg.In(1)]), slot, (Name)name.Object);
     }

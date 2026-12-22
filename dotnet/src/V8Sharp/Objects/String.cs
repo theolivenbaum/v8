@@ -186,6 +186,8 @@ public abstract partial class JSString
     {
         if (ReferenceEquals(one, two)) return true;
         if (one.IsInternalized && two.IsInternalized) return false;
+        // Two flat strings, without the virtual Length and Get of the general case.
+        if (one.AsSeqString() is { } a && two.AsSeqString() is { } b) return string.Equals(a.Value, b.Value);
         return one.SlowEquals(two);
     }
 
