@@ -2025,7 +2025,9 @@ public sealed class PrototypeInfo() : HeapObject(InstanceType.PrototypeInfoType)
     public JSValue ModuleNamespace;
 
     /// <summary>The maps that use this prototype (V8's prototype_users WeakArrayList).</summary>
-    internal List<Map?>? PrototypeUsers;
+    internal PrototypeUsers? PrototypeUsers;
+    /// <summary>The weak reference to this info's own map in its prototype's PrototypeUsers.</summary>
+    internal WeakReference<Map>? UserReference;
 
     public FixedArray? PrototypeChainEnumCache;
     public int RegistrySlot = UNREGISTERED;

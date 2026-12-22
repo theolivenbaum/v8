@@ -2144,10 +2144,7 @@ public partial class JSObject
         OptimizeAsPrototype(isolate, obj);
     }
 
-    /// <summary>
-    /// JSObject::LazyRegisterPrototypeUser. Deviation: the registry holds the
-    /// user maps strongly (V8's WeakArrayList holds them weakly).
-    /// </summary>
+    /// <summary>JSObject::LazyRegisterPrototypeUser.</summary>
     public static void LazyRegisterPrototypeUser(Map user, Isolate isolate)
     {
         // Contract: In line with InvalidatePrototypeChains()'s requirements,
@@ -2166,18 +2163,14 @@ public partial class JSObject
             if (!IsAnyObjectThatCanBeTrackedAsPrototype(maybeProto)) continue;
             JSReceiver proto = maybeProto!;
             PrototypeInfo protoInfo = Map.GetOrCreatePrototypeInfo(proto, isolate);
-            List<Map?> registry = protoInfo.PrototypeUsers ??= [];
-            int slot = registry.IndexOf(null);
-            if (slot < 0)
+            PrototypeUsers registry = protoInfo.PrototypeUsers ??= new PrototypeUsers();
+            // (An info can move to another map of its object.)
+            if (currentUserInfo.UserReference is not { } reference || !reference.TryGetTarget(out Map? referenced) ||
+                !ReferenceEquals(referenced, currentUser))
             {
-                slot = registry.Count;
-                registry.Add(currentUser);
+                currentUserInfo.UserReference = reference = new WeakReference<Map>(currentUser);
             }
-            else
-            {
-                registry[slot] = currentUser;
-            }
-            currentUserInfo.RegistrySlot = slot;
+            currentUserInfo.RegistrySlot = registry.Add(reference);
 
             currentUser = proto.Map;
             currentUserInfo = protoInfo;
@@ -2206,8 +2199,7 @@ public partial class JSObject
         if (slot == PrototypeInfo.UNREGISTERED) return false;
         // User knows its registry slot, prototype info and user registry must exist.
         PrototypeInfo protoInfo = prototype.Map.PrototypeInfo!;
-        List<Map?> prototypeUsers = protoInfo.PrototypeUsers!;
-        prototypeUsers[slot] = null;  // PrototypeUsers::MarkSlotEmpty
+        protoInfo.PrototypeUsers!.MarkSlotEmpty(slot);
         return true;
     }
 
@@ -2254,12 +2246,12 @@ public partial class JSObject
             InvalidateOnePrototypeValidityCellInternal(map);
 
             if (!map.TryGetPrototypeInfo(out PrototypeInfo protoInfo)) return;
-            List<Map?>? prototypeUsers = protoInfo.PrototypeUsers;
+            PrototypeUsers? prototypeUsers = protoInfo.PrototypeUsers;
             if (prototypeUsers is null) return;
             // For now, only maps register themselves as users.
-            for (int i = 0; i < prototypeUsers.Count; ++i)
+            for (int i = PrototypeUsers.kFirstIndex; i < prototypeUsers.Length; ++i)
             {
-                Map? user = prototypeUsers[i];
+                Map? user = prototypeUsers.Get(i);
                 if (user is null) continue;
                 // Walk the prototype chain (backwards, towards leaf objects) if
                 // necessary.
