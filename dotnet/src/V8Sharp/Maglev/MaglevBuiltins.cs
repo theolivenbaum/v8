@@ -1007,6 +1007,8 @@ public static class MaglevBuiltins
         }
         finally
         {
+            // The window's values stay above the top, in the dirty range.
+            if (start + argc > isolate.RegisterStackDirtyEnd) isolate.RegisterStackDirtyEnd = start + argc;
             isolate.RegisterStackTop = start;
         }
     }

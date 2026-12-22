@@ -972,6 +972,9 @@ for now, to be revisited when the reason goes away.
   fills it with undefined). The stale values stay reachable until they are
   overwritten, the frame entered from C# below them returns
   (`ReleaseRegistersAndDirty`), or an explicit collection clears them.
+  Whoever writes above the top must raise the mark, also when it then backs
+  out (an apply's argument window); Debug builds check every new frame
+  (`Isolate.VerifyRegistersUndefined`).
 - `InterpreterState` is a `ref struct`: RyuJIT emits no GC write barrier for
   stores through a byref to a byref-like type (it cannot be on the heap).
 - Calls: a call or `new` from bytecode to an ordinary compiled bytecode

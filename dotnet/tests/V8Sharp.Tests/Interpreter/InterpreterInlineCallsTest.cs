@@ -75,4 +75,30 @@ public class InterpreterInlineCallsTest : TestWithContext
             run();
             """));
     }
+
+    /// <summary>
+    /// `f.apply(receiver, array)` of a builtin leaves its argument window
+    /// above the stack top; the frames entered there next must still start
+    /// with undefined registers (`var a;` emits no store).
+    /// </summary>
+    [Fact]
+    public void ApplyOfABuiltinLeavesNoStaleRegisters()
+    {
+        i_isolate.Flags.lazy_feedback_allocation = false;
+        Assert.Equal("ok", RunString("""
+            function decode(codes) { return String.fromCharCode.apply(String, codes); }
+            function probe(n) {
+              var a, b, c, d, e, f, g, h;
+              return n === 0 ? [a, b, c, d, e, f, g, h] : probe(n - 1);
+            }
+            var codes = [], result = "ok";
+            for (var i = 0; i < 300; i++) codes.push(65);
+            for (var i = 0; i < 20; i++) {
+              decode(codes);
+              var r = probe(6);
+              for (var j = 0; j < r.length; j++) if (r[j] !== undefined) result = "register " + j + " is " + r[j];
+            }
+            result;
+            """));
+    }
 }

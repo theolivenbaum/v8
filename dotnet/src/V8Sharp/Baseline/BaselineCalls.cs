@@ -843,6 +843,7 @@ public static class BaselineCalls
         // returned frames left their values.
         int dirtyEnd = isolate.RegisterStackDirtyEnd;
         if (fp < dirtyEnd) ClearSlots(ref fpRef, (end < dirtyEnd ? end : dirtyEnd) - fp);
+        isolate.VerifyRegistersUndefined(fp, end);
 
         // Push the arguments in V8's order (the last argument deepest); missing
         // arguments are undefined (V8's argument adaption).

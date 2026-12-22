@@ -158,6 +158,7 @@ internal static class InterpreterInlineCalls
         // below RegisterStackDirtyEnd, where returned frames left their values.
         int dirtyEnd = isolate.RegisterStackDirtyEnd;
         if (fp < dirtyEnd) ClearSlots(ref fpRef, (end < dirtyEnd ? end : dirtyEnd) - fp);
+        isolate.VerifyRegistersUndefined(fp, end);
 
         StoreSlot(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kReceiverOffset), receiver);
         args.Store(ref stack0, ref Unsafe.Add(ref fpRef, InterpreterRuntime.kFirstArgumentOffset));
@@ -308,6 +309,7 @@ internal static class InterpreterInlineCalls
             int n = (end < dirtyEnd ? end : dirtyEnd) - fp;
             for (int i = 0; i < n; i++) Unsafe.Add(ref fpRef, i) = default;
         }
+        isolate.VerifyRegistersUndefined(fp, end);
         // Missing arguments are undefined (V8's argument adaption).
         for (int i = argc; i < formal; i++) Unsafe.Add(ref fpRef, InterpreterRuntime.kFirstArgumentOffset - i) = default;
         ref JSValue firstArgument = ref Unsafe.Add(ref fpRef, InterpreterRuntime.kFirstArgumentOffset);
@@ -467,6 +469,9 @@ internal static class InterpreterInlineCalls
         int windowStart = isolate.RegisterStackTop;
         if (windowStart + length + 64 > isolate.RegisterStackLimit) return false;
         CopyToWindow(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(isolate.RegisterStack), windowStart), elements, length);
+        // When the target is not entered here (a builtin, say), the window's
+        // values stay above the top: the next frame there must clear them.
+        if (windowStart + length > isolate.RegisterStackDirtyEnd) isolate.RegisterStackDirtyEnd = windowStart + length;
         int pc = (int)Unsafe.ByteOffset(ref MemoryMarshal.GetArrayDataReference(InterpreterRuntime.FrameBytecode(ref callerFp).Bytecodes), ref ip);
         return TryEnterFast(isolate, ref st, ref callerFp, pc, pc + kCallProperty2Size, ref slots[slot + 1], function, thisArg,
             new Baseline.BaselineCalls.RegisterArguments(windowStart, length), reservedBelow: length);

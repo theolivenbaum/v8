@@ -6,6 +6,7 @@
 //
 // Types of src/execution live in the root namespace V8Sharp, because a class
 // named Execution cannot live in a namespace V8Sharp.Execution.
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using V8Sharp.Common;
@@ -272,6 +273,23 @@ public sealed partial class Isolate
     /// in that range clears it (V8's trampoline fills it with undefined).
     /// </summary>
     public int RegisterStackDirtyEnd;
+
+    /// <summary>
+    /// Debug builds: a new frame's register file must be all undefined
+    /// (`var x;` emits no store). A slot that is not was written above the
+    /// stack top without raising <see cref="RegisterStackDirtyEnd"/>.
+    /// </summary>
+    [Conditional("DEBUG"), Conditional("VERIFY_REGISTERS")]
+    public void VerifyRegistersUndefined(int fp, int end)
+    {
+        for (int i = fp; i < end; i++)
+        {
+            if (!RegisterStack[i].IsUndefined)
+            {
+                Environment.FailFast($"V8Sharp: stale register r{i - fp} in a new frame (fp {fp}, dirty end {RegisterStackDirtyEnd})");
+            }
+        }
+    }
 
     /// <summary>
     /// Releases register slots down to <paramref name="start"/> and clears the
