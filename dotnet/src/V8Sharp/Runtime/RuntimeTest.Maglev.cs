@@ -62,13 +62,7 @@ public static partial class RuntimeTest
         }
         else
         {
-            InterpreterFrameRecord[] frames = isolate.InterpreterFrames;
-            for (int i = isolate.InterpreterFrameDepth - 1; i >= 0; i--)
-            {
-                if (frames[i].Kind != InterpreterFrameKind.Interpreted) continue;
-                function = frames[i].GetFunction(isolate);
-                break;
-            }
+            function = Interpreter.InterpreterFrames.TopInterpretedFunction(isolate, out _);
         }
         if (function is null || MaglevCompiler.CompilationDisabled(function.Shared)) return JSValue.Undefined;
         FeedbackVector vector = JSFunctionFeedback.EnsureFeedbackVector(isolate, function);
@@ -108,7 +102,7 @@ public static partial class RuntimeTest
             if (frames[i].Kind != InterpreterFrameKind.Interpreted) continue;
             // The optimized frame (the outermost of an inlined chain) owns the code.
             int j = i;
-            while (j > 0 && frames[j].IsMaglev && frames[j - 1].IsMaglev && frames[j - 1].Kind == InterpreterFrameKind.Interpreted) j--;
+            while (frames[i].InlinedDepth(isolate) == 0 && j > 0 && frames[j].IsMaglev && frames[j - 1].IsMaglev && frames[j - 1].Kind == InterpreterFrameKind.Interpreted) j--;
             DeoptimizeAll(isolate, frames[j].GetFunction(isolate));
             break;
         }

@@ -558,13 +558,10 @@ namespace V8Sharp.Codegen
                 // walking the stack. Do not translate the code offset into source
                 // position, but store it as negative value for lazy translation.
                 evalPosition = 0;
-                InterpreterFrameRecord[] frames = isolate.InterpreterFrames;
-                for (int i = isolate.InterpreterFrameDepth - 1; i >= 0; i--)
+                if (Interpreter.InterpreterFrames.TopInterpretedFunction(isolate, out int pc) is { } caller)
                 {
-                    if (frames[i].Kind != InterpreterFrameKind.Interpreted) continue;
-                    script.EvalFromShared = frames[i].GetFunction(isolate).Shared;
-                    evalPosition = -frames[i].GetPc(isolate);
-                    break;
+                    script.EvalFromShared = caller.Shared;
+                    evalPosition = -pc;
                 }
             }
             script.EvalFromPosition = evalPosition;

@@ -37,6 +37,8 @@ namespace V8Sharp
         internal Maglev.NativeActivation?[] MaglevNativeActivations = new Maglev.NativeActivation?[8];
         /// <summary>The depth of the next native activation.</summary>
         internal int MaglevNativeDepth;
+        /// <summary>The call sites in functions inlined without frames.</summary>
+        internal readonly Maglev.MaglevInlinedSites MaglevInlinedSites = new();
         nint _registerStackAddress;
 
         // The static fields that hold the constants of this isolate's IL code. The code's

@@ -938,6 +938,11 @@ internal sealed partial class MaglevCodeGenerator
     void StoreBytecodeOffset(NodeBase node)
     {
         if (node.BytecodeOffset < 0) return;
+        if (node.Unit is { IsInline: true } inlinedUnit && _virtualUnits.Contains(inlinedUnit))
+        {
+            EmitStoreInlinedSite(inlinedUnit, node.BytecodeOffset);
+            return;
+        }
         if (_lazyFrame && (node.Unit is null || !node.Unit.IsInline || _lazyUnits.Contains(node.Unit)))
         {
             // A lazy frame's offset is its activation's.
@@ -1099,6 +1104,7 @@ internal sealed partial class MaglevCodeGenerator
     void EmitBlockBody(BasicBlock block)
     {
         _il.MarkLabel(BlockLabel(block));
+        if (_filledAtEntry is not null) _filledAtEntry[block].AsSpan().CopyTo(_filled);
         List<Node> nodes = block.Nodes;
         for (int i = 0; i < nodes.Count; i++)
         {
@@ -1120,7 +1126,19 @@ internal sealed partial class MaglevCodeGenerator
         // (The loop interrupt check pushes the frames on its slow path.)
         if (node.Unit is { IsInline: true } unit && NeedsFrame(node) && node.Opcode != Opcode.HandleNoHeapWritesInterrupt)
         {
-            EmitEnsureInlinedFrames(unit);
+            if (_virtualUnits.Contains(unit))
+            {
+                EmitFillInlinedActivations(unit, _filled);
+                // (These store it themselves, after their register stores.)
+                if (!(node.Opcode == Opcode.CallKnownJSFunction || node.Opcode == Opcode.CallBuiltin && (node.IsCall || node.CanThrow)))
+                {
+                    StoreBytecodeOffset(node);
+                }
+            }
+            else
+            {
+                EmitEnsureInlinedFrames(unit);
+            }
         }
         int ilBefore = _il.ILOffset, blocksBefore = _il.BlockBoundaries;
         _currentNode = node;
@@ -2894,7 +2912,12 @@ internal sealed partial class MaglevCodeGenerator
                 _il.Emit(OpCodes.Ldarg_1);
                 Call(nameof(MaglevBuiltins.HasPendingInterrupts));
                 _il.Emit(OpCodes.Brfalse, noInterrupt);
-                if (node.Unit is { IsInline: true } inlined) EmitEnsureInlinedFrames(inlined);
+                if (node.Unit is { IsInline: true } inlined)
+                {
+                    // (Only this path fills the activations: _filled stays.)
+                    if (_virtualUnits.Contains(inlined)) EmitFillInlinedActivations(inlined, (MaglevCompilationUnit?[])_filled.Clone());
+                    else EmitEnsureInlinedFrames(inlined);
+                }
                 StoreBytecodeOffset(node);
                 _il.Emit(OpCodes.Ldarg_1);
                 Call(nameof(MaglevBuiltins.HandleInterruptsSlow));
@@ -2923,6 +2946,23 @@ internal sealed partial class MaglevCodeGenerator
             case Opcode.LeaveInlinedFrame:
             {
                 var unit = (MaglevCompilationUnit)node.Obj0!;
+                if (_virtualUnits.Contains(unit))
+                {
+                    // No record to pop. The caller is at the call again, for
+                    // its nodes that do not store their offset.
+                    if (UnitsWithFrames().Contains(unit)) StoreBytecodeOffset(unit.EntryNode!);
+                    if (_unitsWithContexts.Contains(unit))
+                    {
+                        _lazyContextScratch ??= _il.DeclareLocal(typeof(JSValue));
+                        _il.Emit(OpCodes.Ldarg_1);
+                        _il.Emit(OpCodes.Ldloca, _lazyContextScratch);
+                        Load(node.Inputs[0], ValueRepresentation.kTagged);
+                        Call(nameof(MaglevBuiltins.SetCurrentContext));
+                    }
+                    return;
+                }
+                // (No node of the inlined code pushes its frame.)
+                if (!unit.EagerFrame && !UnitsWithFrames().Contains(unit)) return;
                 Label notPushed = _il.DefineLabel();
                 if (!unit.EagerFrame)
                 {
@@ -3290,6 +3330,11 @@ internal sealed partial class MaglevCodeGenerator
     void EmitEnterInlinedFrame(Node node)
     {
         var unit = (MaglevCompilationUnit)node.Obj0!;
+        if (_virtualUnits.Contains(unit))
+        {
+            _filled[unit.InliningDepth] = null;
+            return;
+        }
         unit.FpLocal ??= _il.DeclareLocal(typeof(int));
         unit.FpRefLocal ??= _il.DeclareLocal(typeof(JSValue).MakeByRefType());
         unit.FrameRecordLocal ??= _il.DeclareLocal(typeof(InterpreterFrameRecord).MakeByRefType());
@@ -3614,6 +3659,7 @@ internal sealed partial class MaglevCodeGenerator
     void GenerateLazy()
     {
         ChooseLazyInlinedFrames();
+        ChooseVirtualInlinedFrames();
         AllocateLocals();
         _result = _il.DeclareLocal(typeof(JSValue));
         _end = _il.DefineLabel();
@@ -3813,11 +3859,8 @@ internal sealed partial class MaglevCodeGenerator
         }
     }
 
-    /// <summary>
-    /// Pushes the lazy frame record of an inlined unit: its activation (the
-    /// closure, receiver, arguments, argc) and MaglevCalls.EnterLazyInlinedFrame.
-    /// </summary>
-    void EmitPushLazyInlinedFrame(MaglevCompilationUnit unit)
+    /// <summary>Stores an inlined unit's closure, receiver, arguments and argc in its activation.</summary>
+    void EmitFillInlinedActivation(MaglevCompilationUnit unit)
     {
         Node node = unit.EntryNode!;
         int argc = node.Int0;
@@ -3843,6 +3886,196 @@ internal sealed partial class MaglevCodeGenerator
         _il.Emit(OpCodes.Ldloca, activation);
         _il.Emit(OpCodes.Ldc_I4_0);
         _il.Emit(OpCodes.Stfld, AF(activation, "Pc"));
+    }
+
+    // ---- Virtual inlined frames ------------------------------------------------------------------------------
+    //
+    // V8's inlined functions have no frames: its stack walker reads them from
+    // the deoptimization data of the call's return address. The records pushed
+    // for lazy inlined units cost more than the calls they are pushed for, so
+    // units whose code only calls, throws or deoptimizes push none: the code
+    // fills their activations (once on every path) and stores the call's site
+    // (MaglevInlinedSites: the offsets of the whole inlining chain) as the
+    // offset of the optimized function's activation, one constant. The stack
+    // walker expands the site (InterpreterFrames.TryLocate); the Deoptimizer
+    // pushes the frames as it does those of eager deopts.
+    //
+    // isolate.Context stays the optimized function's: callees set their own,
+    // and what else reads it wants the native context or the language mode
+    // (GetShouldThrow), which must not be stricter than the inlined function's.
+    // V8SHARP_MAGLEV_NO_VIRTUAL_FRAMES=1 pushes records (for A/B).
+
+    static readonly bool Flags_NoVirtualFrames = Environment.GetEnvironmentVariable("V8SHARP_MAGLEV_NO_VIRTUAL_FRAMES") == "1";
+
+    readonly HashSet<MaglevCompilationUnit> _virtualUnits = new(ReferenceEqualityComparer.Instance);
+    // The virtual units that change the context.
+    readonly HashSet<MaglevCompilationUnit> _unitsWithContexts = new(ReferenceEqualityComparer.Instance);
+    readonly Dictionary<(MaglevCompilationUnit, int), int> _sites = new();
+    // The unit whose activation is filled at each inlining depth, at the current node and at each block's start.
+    MaglevCompilationUnit?[] _filled = [];
+    Dictionary<BasicBlock, MaglevCompilationUnit?[]>? _filledAtEntry;
+
+    HashSet<MaglevCompilationUnit>? _unitsWithFrames;
+
+    /// <summary>The inlined units with a node that needs their frame, and those they are inlined in.</summary>
+    HashSet<MaglevCompilationUnit> UnitsWithFrames()
+    {
+        if (_unitsWithFrames is not null) return _unitsWithFrames;
+        _unitsWithFrames = new(ReferenceEqualityComparer.Instance);
+        foreach (BasicBlock block in _graph.Blocks)
+        {
+            if (block.IsDead) continue;
+            foreach (Node node in block.Nodes)
+            {
+                if (node.Unit is not { IsInline: true } unit || !NeedsFrame(node)) continue;
+                for (MaglevCompilationUnit? c = unit; c is { IsInline: true } && _unitsWithFrames.Add(c); c = c.Caller) { }
+            }
+        }
+        return _unitsWithFrames;
+    }
+
+    static MaglevCompilationUnit OutermostInlined(MaglevCompilationUnit unit)
+    {
+        while (unit.Caller is { IsInline: true } caller) unit = caller;
+        return unit;
+    }
+
+    /// <summary>
+    /// The virtual units: whole trees of inlined functions, as the records of
+    /// an inlined function's callees are found by their inlining depth.
+    /// </summary>
+    void ChooseVirtualInlinedFrames()
+    {
+        if (Flags_NoVirtualFrames || _lazyUnits.Count == 0) return;
+        var units = new List<MaglevCompilationUnit>();
+        var excluded = new HashSet<MaglevCompilationUnit>(ReferenceEqualityComparer.Instance);
+        NativeContext native = _info.Function.Context.NativeContext;
+        bool strict = _info.Function.Shared.LanguageMode == LanguageMode.Strict;
+        foreach (BasicBlock block in _graph.Blocks)
+        {
+            if (block.IsDead) continue;
+            foreach (Node node in block.Nodes)
+            {
+                if (node.Opcode == Opcode.EnterInlinedFrame && node.Obj0 is MaglevCompilationUnit u)
+                {
+                    units.Add(u);
+                    if (!_lazyUnits.Contains(u) || u.Function is { } f && !ReferenceEquals(f.Context.NativeContext, native) ||
+                        strict && u.SharedFunctionInfo.LanguageMode != LanguageMode.Strict)
+                    {
+                        excluded.Add(OutermostInlined(u));
+                    }
+                }
+                if (node.Unit is not { IsInline: true } unit) continue;
+                if (node.Opcode == Opcode.SetCurrentContext) _unitsWithContexts.Add(unit);
+                // (A second fill of the activation would undo a parameter store;
+                // the lookup slot builtins read the context as the scope.)
+                if (node.Opcode == Opcode.StoreRegister ||
+                    node.Opcode == Opcode.CallBuiltin && ((CallBuiltinInfo)node.Obj0!).Name.Contains("LookupSlot", StringComparison.Ordinal))
+                {
+                    excluded.Add(OutermostInlined(unit));
+                }
+            }
+        }
+        int depth = 0;
+        foreach (MaglevCompilationUnit u in units)
+        {
+            if (excluded.Contains(OutermostInlined(u))) continue;
+            _virtualUnits.Add(u);
+            depth = Math.Max(depth, u.InliningDepth);
+        }
+        if (_virtualUnits.Count != 0) ComputeFilledActivations(depth + 1);
+    }
+
+    /// <summary>Forward must-analysis: the activations every path to a block has filled.</summary>
+    void ComputeFilledActivations(int size)
+    {
+        _filled = new MaglevCompilationUnit?[size];
+        var exits = new Dictionary<BasicBlock, MaglevCompilationUnit?[]>(ReferenceEqualityComparer.Instance);
+        var entries = new Dictionary<BasicBlock, MaglevCompilationUnit?[]>(ReferenceEqualityComparer.Instance);
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach (BasicBlock block in _graph.Blocks)
+            {
+                if (block.IsDead) continue;
+                MaglevCompilationUnit?[]? state = null;
+                foreach (BasicBlock predecessor in block.Predecessors)
+                {
+                    // (A predecessor not visited yet, a back edge's, does not
+                    // constrain the state: the greatest fixed point.)
+                    if (predecessor.IsDead || !exits.TryGetValue(predecessor, out MaglevCompilationUnit?[]? exit)) continue;
+                    if (state is null) state = (MaglevCompilationUnit?[])exit.Clone();
+                    else for (int d = 0; d < size; d++) if (!ReferenceEquals(state[d], exit[d])) state[d] = null;
+                }
+                state ??= new MaglevCompilationUnit?[size];
+                entries[block] = (MaglevCompilationUnit?[])state.Clone();
+                foreach (Node node in block.Nodes)
+                {
+                    if (node.Opcode == Opcode.EnterInlinedFrame)
+                    {
+                        var unit = (MaglevCompilationUnit)node.Obj0!;
+                        if (_virtualUnits.Contains(unit)) state[unit.InliningDepth] = null;
+                    }
+                    else if (node.Unit is { IsInline: true } unit && node.Opcode != Opcode.HandleNoHeapWritesInterrupt &&
+                             _virtualUnits.Contains(unit) && NeedsFrame(node) && !IsDeadNode(node) && !IsElidedArguments(node))
+                    {
+                        for (MaglevCompilationUnit? c = unit; c is { IsInline: true }; c = c.Caller) state[c.InliningDepth] = c;
+                    }
+                }
+                if (exits.TryGetValue(block, out MaglevCompilationUnit?[]? old) && old.AsSpan().SequenceEqual(state)) continue;
+                exits[block] = state;
+                changed = true;
+            }
+        }
+        _filledAtEntry = entries;
+    }
+
+    /// <summary>Fills the activations of <paramref name="unit"/> and its inlined callers not in <paramref name="filled"/>, and links them.</summary>
+    void EmitFillInlinedActivations(MaglevCompilationUnit unit, MaglevCompilationUnit?[] filled)
+    {
+        if (ReferenceEquals(filled[unit.InliningDepth], unit)) return;
+        if (unit.Caller is { IsInline: true } caller) EmitFillInlinedActivations(caller, filled);
+        EmitFillInlinedActivation(unit);
+        LocalBuilder outer = unit.Caller is { IsInline: true } c ? InlinedActivation(c) : _activation!;
+        _il.Emit(OpCodes.Ldloca, outer);
+        _il.Emit(OpCodes.Ldloca, InlinedActivation(unit));
+        _il.Emit(OpCodes.Conv_U);
+        _il.Emit(OpCodes.Stfld, AF(outer, "Inner"));
+        filled[unit.InliningDepth] = unit;
+    }
+
+    /// <summary>The optimized function's activation is at bytecode <paramref name="offset"/> of an inlined unit.</summary>
+    void EmitStoreInlinedSite(MaglevCompilationUnit unit, int offset)
+    {
+        if (!_sites.TryGetValue((unit, offset), out int id))
+        {
+            var pcs = new int[unit.InliningDepth + 1];
+            var isConstruct = new bool[pcs.Length];
+            pcs[^1] = offset;
+            for (MaglevCompilationUnit u = unit; u.IsInline; u = u.Caller!)
+            {
+                pcs[u.InliningDepth - 1] = u.EntryNode!.BytecodeOffset;
+                isConstruct[u.InliningDepth] = u.EntryNode.Int1 != 0;
+            }
+            id = _info.Isolate.MaglevInlinedSites.Add(new MaglevInlinedSites.Site(pcs, isConstruct));
+            _sites.Add((unit, offset), id);
+        }
+        _il.Emit(OpCodes.Ldloca, _activation!);
+        _il.Emit(OpCodes.Ldc_I4, ~id);
+        _il.Emit(OpCodes.Stfld, AF(_activation!, "Pc"));
+    }
+
+    /// <summary>
+    /// Pushes the lazy frame record of an inlined unit: its activation (the
+    /// closure, receiver, arguments, argc) and MaglevCalls.EnterLazyInlinedFrame.
+    /// </summary>
+    void EmitPushLazyInlinedFrame(MaglevCompilationUnit unit)
+    {
+        Node node = unit.EntryNode!;
+        int formal = unit.ParameterCount - 1;
+        LocalBuilder activation = InlinedActivation(unit);
+        EmitFillInlinedActivation(unit);
         // EnterLazyInlinedFrame(isolate, formal, registers, &activation, isConstruct)
         _il.Emit(OpCodes.Ldarg_1);
         _il.Emit(OpCodes.Ldc_I4, formal);

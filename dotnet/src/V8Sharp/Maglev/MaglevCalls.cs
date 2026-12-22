@@ -656,7 +656,7 @@ public static class MaglevCalls
         Unsafe.Add(ref fpRef, InterpreterRuntime.kClosureOffset) = function;
         Unsafe.Add(ref fpRef, InterpreterRuntime.kFeedbackVectorOffset) = vector is null ? JSValue.Undefined : vector;
         InterpreterRuntime.InitializeFrameSlots(ref fpRef, bytecode, a.Argc);
-        InterpreterRuntime.SetFramePc(ref fpRef, a.Pc);
+        InterpreterRuntime.SetFramePc(ref fpRef, isolate.MaglevInlinedSites.OuterPc(a.Pc));
         // The registers are undefined, as the frameful entry leaves them; a
         // frame that uses its window (EnterLazyWindow) keeps what its code
         // wrote there, as a frameful frame does.
@@ -943,17 +943,22 @@ public static class MaglevCalls
 public struct MaglevActivation
 {
     [FieldOffset(0)] public JSFunction Function;
-    /// <summary>The bytecode offset of the current call or throwing node.</summary>
+    /// <summary>
+    /// The bytecode offset of the current call or throwing node, or, when that
+    /// is inlined code's, ~ the id of its site (MaglevInlinedSites).
+    /// </summary>
     [FieldOffset(8)] public int Pc;
     /// <summary>The actual argument count.</summary>
     [FieldOffset(12)] public int Argc;
     [FieldOffset(16)] public JSValue Receiver;
-    [FieldOffset(32)] public JSValue A0;
-    [FieldOffset(48)] public JSValue A1;
-    [FieldOffset(64)] public JSValue A2;
-    [FieldOffset(80)] public JSValue A3;
-    [FieldOffset(96)] public JSValue A4;
-    [FieldOffset(112)] public JSValue A5;
+    /// <summary>The activation of the function inlined at <see cref="Pc"/> when that is an inlined site (MaglevInlinedSites).</summary>
+    [FieldOffset(32)] public nint Inner;
+    [FieldOffset(40)] public JSValue A0;
+    [FieldOffset(56)] public JSValue A1;
+    [FieldOffset(72)] public JSValue A2;
+    [FieldOffset(88)] public JSValue A3;
+    [FieldOffset(104)] public JSValue A4;
+    [FieldOffset(120)] public JSValue A5;
 
     /// <summary>
     /// The activation local of a code with <paramref name="arity"/> formal
@@ -1013,6 +1018,7 @@ public struct MaglevActivation0
     [FieldOffset(8)] public int Pc;
     [FieldOffset(12)] public int Argc;
     [FieldOffset(16)] public JSValue Receiver;
+    [FieldOffset(32)] public nint Inner;
 }
 
 [StructLayout(LayoutKind.Explicit)]
@@ -1022,7 +1028,8 @@ public struct MaglevActivation1
     [FieldOffset(8)] public int Pc;
     [FieldOffset(12)] public int Argc;
     [FieldOffset(16)] public JSValue Receiver;
-    [FieldOffset(32)] public JSValue A0;
+    [FieldOffset(32)] public nint Inner;
+    [FieldOffset(40)] public JSValue A0;
 }
 
 [StructLayout(LayoutKind.Explicit)]
@@ -1032,8 +1039,9 @@ public struct MaglevActivation2
     [FieldOffset(8)] public int Pc;
     [FieldOffset(12)] public int Argc;
     [FieldOffset(16)] public JSValue Receiver;
-    [FieldOffset(32)] public JSValue A0;
-    [FieldOffset(48)] public JSValue A1;
+    [FieldOffset(32)] public nint Inner;
+    [FieldOffset(40)] public JSValue A0;
+    [FieldOffset(56)] public JSValue A1;
 }
 
 [StructLayout(LayoutKind.Explicit)]
@@ -1043,9 +1051,10 @@ public struct MaglevActivation3
     [FieldOffset(8)] public int Pc;
     [FieldOffset(12)] public int Argc;
     [FieldOffset(16)] public JSValue Receiver;
-    [FieldOffset(32)] public JSValue A0;
-    [FieldOffset(48)] public JSValue A1;
-    [FieldOffset(64)] public JSValue A2;
+    [FieldOffset(32)] public nint Inner;
+    [FieldOffset(40)] public JSValue A0;
+    [FieldOffset(56)] public JSValue A1;
+    [FieldOffset(72)] public JSValue A2;
 }
 
 [StructLayout(LayoutKind.Explicit)]
@@ -1055,10 +1064,11 @@ public struct MaglevActivation4
     [FieldOffset(8)] public int Pc;
     [FieldOffset(12)] public int Argc;
     [FieldOffset(16)] public JSValue Receiver;
-    [FieldOffset(32)] public JSValue A0;
-    [FieldOffset(48)] public JSValue A1;
-    [FieldOffset(64)] public JSValue A2;
-    [FieldOffset(80)] public JSValue A3;
+    [FieldOffset(32)] public nint Inner;
+    [FieldOffset(40)] public JSValue A0;
+    [FieldOffset(56)] public JSValue A1;
+    [FieldOffset(72)] public JSValue A2;
+    [FieldOffset(88)] public JSValue A3;
 }
 
 [StructLayout(LayoutKind.Explicit)]
@@ -1068,9 +1078,47 @@ public struct MaglevActivation5
     [FieldOffset(8)] public int Pc;
     [FieldOffset(12)] public int Argc;
     [FieldOffset(16)] public JSValue Receiver;
-    [FieldOffset(32)] public JSValue A0;
-    [FieldOffset(48)] public JSValue A1;
-    [FieldOffset(64)] public JSValue A2;
-    [FieldOffset(80)] public JSValue A3;
-    [FieldOffset(96)] public JSValue A4;
+    [FieldOffset(32)] public nint Inner;
+    [FieldOffset(40)] public JSValue A0;
+    [FieldOffset(56)] public JSValue A1;
+    [FieldOffset(72)] public JSValue A2;
+    [FieldOffset(88)] public JSValue A3;
+    [FieldOffset(104)] public JSValue A4;
+}
+
+/// <summary>
+/// The call sites in inlined functions whose frames exist only for stack walks
+/// (MaglevCodeGenerator, "Virtual inlined frames"). V8's stack walker finds an
+/// optimized frame's inlined functions in the deoptimization data of the
+/// return address; V8Sharp's code stores the site's id in its activation.
+/// </summary>
+public sealed class MaglevInlinedSites
+{
+    /// <summary>The bytecode offsets of the optimized function and the functions inlined in it, outermost first.</summary>
+    public readonly record struct Site(int[] Pcs, bool[] IsConstruct);
+
+    readonly Lock _lock = new();
+    Site[] _sites = new Site[64];
+    int _count;
+
+    /// <summary>Adds a site (from any compiler thread) and returns its id.</summary>
+    public int Add(Site site)
+    {
+        lock (_lock)
+        {
+            Site[] sites = _sites;
+            if (_count == sites.Length)
+            {
+                Array.Resize(ref sites, _count * 2);
+                Volatile.Write(ref _sites, sites);
+            }
+            sites[_count] = site;
+            return _count++;
+        }
+    }
+
+    public Site At(int pc) => Volatile.Read(ref _sites)[~pc];
+
+    /// <summary>The optimized function's own bytecode offset.</summary>
+    public int OuterPc(int pc) => pc >= 0 ? pc : At(pc).Pcs[0];
 }

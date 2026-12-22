@@ -158,7 +158,21 @@ namespace V8Sharp
         public readonly int GetPc(Isolate isolate) =>
             (Flags & (InterpreterFrameFlags.Builtin | InterpreterFrameFlags.Lazy)) == 0 ? InterpreterRuntime.FramePc(isolate, Fp)
             : (Flags & InterpreterFrameFlags.Builtin) != 0 ? 0
-            : Maglev.MaglevActivation.At(Activation).Pc;
+            : isolate.MaglevInlinedSites.OuterPc(Maglev.MaglevActivation.At(Activation).Pc);
+
+        /// <summary>The number of functions inlined at the current offset that have no frame record (MaglevInlinedSites).</summary>
+        public readonly int InlinedDepth(Isolate isolate) =>
+            (Flags & InterpreterFrameFlags.Lazy) != 0 && Maglev.MaglevActivation.At(Activation).Pc is < 0 and int site
+                ? isolate.MaglevInlinedSites.At(site).Pcs.Length - 1
+                : 0;
+
+        /// <summary>The activation of the function inlined at <paramref name="level"/> (1 is inlined into this frame's function).</summary>
+        public readonly nint InlinedActivation(int level)
+        {
+            nint activation = Activation;
+            for (; level > 0; level--) activation = Maglev.MaglevActivation.At(activation).Inner;
+            return activation;
+        }
 
         /// <summary>The actual argument count of an interpreted frame (its argument count slot).</summary>
         public readonly int GetArgc(Isolate isolate) =>
@@ -259,26 +273,68 @@ namespace V8Sharp.Interpreter
     /// </summary>
     public sealed class InterpreterFrames(Isolate isolate) : IJavaScriptFrames
     {
+        // The last frame found, for walks (index, index + 1, ...).
+        int _lastDepth = -1, _lastIndex, _lastRecord, _lastLevel;
+
+        /// <summary>
+        /// The frame <paramref name="index"/> counted from the top (0 is the
+        /// innermost): its record, and the inlining level in it of a function
+        /// inlined without a record (0 for the record's own frame).
+        /// </summary>
+        bool TryLocate(int index, out int record, out int level)
+        {
+            InterpreterFrameRecord[] frames = isolate.InterpreterFrames;
+            int depth = isolate.InterpreterFrameDepth;
+            record = depth - 1;
+            level = 0;
+            if (index < 0) return false;
+            int remaining = index;
+            if (index > 0 && _lastDepth == depth && index == _lastIndex + 1 && _lastRecord < depth)
+            {
+                if (_lastLevel > 0)
+                {
+                    record = _lastRecord;
+                    level = _lastLevel - 1;
+                    return Found(record, level);
+                }
+                record = _lastRecord - 1;
+                remaining = 0;
+            }
+            for (; record >= 0; record--)
+            {
+                int inlined = frames[record].InlinedDepth(isolate);
+                if (remaining <= inlined)
+                {
+                    level = inlined - remaining;
+                    return Found(record, level);
+                }
+                remaining -= inlined + 1;
+            }
+            return false;
+
+            bool Found(int r, int l)
+            {
+                (_lastDepth, _lastIndex, _lastRecord, _lastLevel) = (depth, index, r, l);
+                return true;
+            }
+        }
+
         /// <summary>Frame index <paramref name="index"/> counted from the top (0 is the innermost frame).</summary>
         public bool TryGetFrame(int index, out JavaScriptFrameSummary summary)
         {
-            int depth = isolate.InterpreterFrameDepth;
-            int i = depth - 1 - index;
-            if (i < 0 || index < 0)
+            if (!TryLocate(index, out int i, out int level))
             {
                 summary = default;
                 return false;
             }
             ref InterpreterFrameRecord frame = ref isolate.InterpreterFrames[i];
-            summary = Summarize(isolate, ref frame);
+            summary = level == 0 ? Summarize(isolate, ref frame) : SummarizeInlined(isolate, ref frame, level);
             return true;
         }
 
         public bool TryGetArguments(int index, out JSValue[] arguments)
         {
-            int depth = isolate.InterpreterFrameDepth;
-            int i = depth - 1 - index;
-            if (i < 0 || index < 0)
+            if (!TryLocate(index, out int i, out int level))
             {
                 arguments = [];
                 return false;
@@ -290,9 +346,40 @@ namespace V8Sharp.Interpreter
                 return false;
             }
             arguments = frame.IsLazy
-                ? Maglev.MaglevActivation.GetArguments(frame.Activation)
+                ? Maglev.MaglevActivation.GetArguments(frame.InlinedActivation(level))
                 : InterpreterRuntime.GetFrameArguments(isolate, frame.Fp, frame.GetArgc(isolate));
             return true;
+        }
+
+        /// <summary>The topmost frame that is not a builtin's: its function and bytecode offset.</summary>
+        internal static JSFunction? TopInterpretedFunction(Isolate isolate, out int pc)
+        {
+            for (int i = isolate.InterpreterFrameDepth - 1; i >= 0; i--)
+            {
+                ref InterpreterFrameRecord frame = ref isolate.InterpreterFrames[i];
+                if (frame.Kind != InterpreterFrameKind.Interpreted) continue;
+                int level = frame.InlinedDepth(isolate);
+                if (level > 0)
+                {
+                    JavaScriptFrameSummary inlined = SummarizeInlined(isolate, ref frame, level);
+                    pc = inlined.CodeOffset;
+                    return inlined.Function;
+                }
+                pc = frame.GetPc(isolate);
+                return frame.GetFunction(isolate);
+            }
+            pc = 0;
+            return null;
+        }
+
+        static JavaScriptFrameSummary SummarizeInlined(Isolate isolate, ref InterpreterFrameRecord frame, int level)
+        {
+            Maglev.MaglevInlinedSites.Site site = isolate.MaglevInlinedSites.At(Maglev.MaglevActivation.At(frame.Activation).Pc);
+            ref Maglev.MaglevActivation a = ref Maglev.MaglevActivation.At(frame.InlinedActivation(level));
+            JSFunction function = a.Function;
+            int pc = site.Pcs[level];
+            int position = InterpreterRuntime.SourcePositionAt(isolate, function.Shared, (BytecodeArray)function.Shared.FunctionData!, pc);
+            return new JavaScriptFrameSummary(a.Receiver, function, pc, position, site.IsConstruct[level]);
         }
 
         internal static JavaScriptFrameSummary Summarize(Isolate isolate, ref InterpreterFrameRecord frame)

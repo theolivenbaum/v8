@@ -58,6 +58,11 @@ public static partial class RuntimeTest
         InterpreterFrameRecord[] frames = isolate.InterpreterFrames;
         for (int i = isolate.InterpreterFrameDepth - 1; i >= 0; i--)
         {
+            for (int level = frames[i].InlinedDepth(isolate); level > 0; level--)
+            {
+                if (!ReferenceEquals(Maglev.MaglevActivation.At(frames[i].InlinedActivation(level)).Function, function)) continue;
+                return JSValue.FromInt(status | kIsExecuting | kTopmostFrameIsMaglev);
+            }
             if (ReferenceEquals(frames[i].GetFunction(isolate), function) && frames[i].Kind == InterpreterFrameKind.Interpreted)
             {
                 status |= kIsExecuting | (frames[i].IsMaglev ? kTopmostFrameIsMaglev
@@ -98,13 +103,7 @@ public static partial class RuntimeTest
     public static JSValue BaselineOsr(Isolate isolate)
     {
         if (!isolate.Flags.sparkplug || !isolate.Flags.use_osr) return JSValue.Undefined;
-        InterpreterFrameRecord[] frames = isolate.InterpreterFrames;
-        for (int i = isolate.InterpreterFrameDepth - 1; i >= 0; i--)
-        {
-            if (frames[i].Kind != InterpreterFrameKind.Interpreted) continue;
-            Codegen.Compiler.CompileBaseline(isolate, frames[i].GetFunction(isolate));
-            break;
-        }
+        if (Interpreter.InterpreterFrames.TopInterpretedFunction(isolate, out _) is { } function) Codegen.Compiler.CompileBaseline(isolate, function);
         return JSValue.Undefined;
     }
 
@@ -299,12 +298,7 @@ public static partial class RuntimeTest
     /// <summary>%GetFunctionForCurrentFrame.</summary>
     public static JSValue GetFunctionForCurrentFrame(Isolate isolate)
     {
-        InterpreterFrameRecord[] frames = isolate.InterpreterFrames;
-        for (int i = isolate.InterpreterFrameDepth - 1; i >= 0; i--)
-        {
-            if (frames[i].Kind == InterpreterFrameKind.Interpreted) return frames[i].GetFunction(isolate)!;
-        }
-        return JSValue.Undefined;
+        return Interpreter.InterpreterFrames.TopInterpretedFunction(isolate, out _) is { } function ? function : JSValue.Undefined;
     }
 
     /// <summary>%CreatePrivateSymbol.</summary>
