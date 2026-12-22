@@ -40,6 +40,8 @@ git init -q "$tmp/wtb" && cd "$tmp/wtb"
 git fetch -q --depth 1 https://github.com/v8/web-tooling-benchmark 4a12828c6a1eed02a70c011bd080445dd319a05f
 git checkout -q FETCH_HEAD
 sed -i 's/ONLY: JSON.stringify(getTarget(env))/ONLY: "globalThis.__wtbOnly"/' webpack.config.js
+# web-tooling-warm drives the target's function itself.
+sed -i 's/^suite.run();/if (globalThis.__wtbWarm) globalThis.__wtbWarm(suite[0].fn);\nelse suite.run();/' src/cli.js
 # webpack 3 hashes with MD4, which OpenSSL 3 only has in its legacy provider.
 NODE_OPTIONS=--openssl-legacy-provider npm install --no-audit --no-fund --loglevel=error > npm.log 2>&1 || { tail -30 npm.log; exit 1; }
 mkdir -p "$dest/web-tooling" && cp dist/cli.js "$dest/web-tooling/cli.js"

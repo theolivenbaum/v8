@@ -23,6 +23,7 @@ tools/V8Sharp.Bench/bench-session.sh --suites lumen-warm,v8-v7 --engines v8:jit,
 | `v8-v7-fork:<name>` | the ahaoboy/js-engine-benchmark copy that `bench-js-engine.mjs` uses (crypto, earley-boyer and regexp differ) |
 | `ares6:<name>`, `ares6-warm:<name>` | ARES-6 (`run-ares6.sh`): first iteration, worst four, steady state; warm is the mean of 100 iterations after compiles finish |
 | `web-tooling:<target>` | V8's Web Tooling Benchmark (`run-web-tooling.sh`), one target per process |
+| `web-tooling-warm:<target>` | the target's function called in a loop: the median run after compiles finish (benchmark.js scores 20 single runs from a cold start, so `web-tooling` includes tiering) |
 | `octane*` | `run-octane.sh`; V8Sharp.Bench already had it |
 
 `lumen-all` is all of them except Octane. Without `:<name>` a suite runs all

@@ -53,3 +53,33 @@ function webToolingRun(bundle, target) {
   if (!m) lumenPrint(target + "(Error): " + lumenOut.join(" | ").slice(0, 600));
   else lumenPrint("web-tooling/" + m[1] + "(Score): " + m[2]);
 }
+
+// The same function called in a loop: benchmark.js takes 20 samples of one run
+// each from a cold start, so its score mixes start-up, tiering and steady
+// state. Here the runs before the compiles finished are warm-up (their times
+// are printed as an @runs line) and the score is the median of the rest.
+function webToolingWarmRun(bundle, target) {
+  globalThis.__wtbOnly = target;
+  globalThis.__wtbWarm = function (fn) {
+    function pass(n) {
+      var times = [];
+      for (var i = 0; i < n; i++) { var before = nowMs(); fn(); times.push(nowMs() - before); }
+      return times;
+    }
+    var warm = pass(10);
+    waitForCompilations();
+    warm = warm.concat(pass(8));
+    waitForCompilations();
+    settle();
+    if (typeof gcMark === "function") gcMark();
+    if (typeof tierProfile === "function") tierProfile(true);
+    lumenPrint("@measuring");
+    var times = pass(7);
+    lumenPrint("@measured");
+    if (typeof tierProfile === "function") tierProfile(false);
+    if (typeof gcReport === "function") gcReport();
+    lumenPrint("@runs " + warm.concat(times).map(function (t) { return t.toFixed(0); }).join(" "));
+    lumenPrint("web-tooling-warm/" + target + "(Score): " + 1000 / lumenMedian(times));
+  };
+  load(bundle);
+}

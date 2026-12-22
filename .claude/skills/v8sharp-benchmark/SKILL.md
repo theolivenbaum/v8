@@ -109,7 +109,8 @@ Warm numbers taken before this rule (2026-10-04) are not comparable.
    repeat it. Report the fingerprint lines with the results.
 5. **Use the parity build for claims against V8.** V8 ships its builtins
    precompiled; the fair V8Sharp build is the ReadyToRun composite,
-   self-contained publish (TieredPGO off, CallCountingDelayMs=0), passed as
+   self-contained publish (.NET's default tiering, background server GC, no
+   `DOTNET_*` knobs: the port has to be fast without tuning the runtime), passed as
    `v8sharp@<publish dir>`. See `tools/V8Sharp.Bench/README.md`. A `bin/`
    build is fine for A/B of two V8Sharp revisions, as long as both are
    `bin/` builds.

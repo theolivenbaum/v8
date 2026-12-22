@@ -108,9 +108,9 @@ public static partial class Program
         "lumen-engine" => LumenEngineGroups.Select(g => "lumen-engine:" + g),
         "v8-v7" or "v8-v7-warm" or "v8-v7-fork" => V7Benchmarks.Select(b => suite + ":" + b),
         "ares6" or "ares6-warm" => Ares6.Keys.Select(b => suite + ":" + b),
-        "web-tooling" => WebToolingTargets.Select(b => suite + ":" + b),
+        "web-tooling" or "web-tooling-warm" => WebToolingTargets.Select(b => suite + ":" + b),
         // Everything lumen's overnight report and scripts run, Octane aside.
-        "lumen-all" => new[] { "lumen", "lumen-warm", "lumen-engine", "v8-v7", "v8-v7-warm", "v8-v7-fork", "ares6", "ares6-warm", "web-tooling" }
+        "lumen-all" => new[] { "lumen", "lumen-warm", "lumen-engine", "v8-v7", "v8-v7-warm", "v8-v7-fork", "ares6", "ares6-warm", "web-tooling", "web-tooling-warm" }
             .SelectMany(s => LumenExpand(s)!),
         _ => null,
     };
@@ -160,9 +160,9 @@ public static partial class Program
                 return (Path.Combine(inputs, "ares6"), [harness, suites],
                     $"aresRun({JsonSerializer.Serialize(Path.Combine(inputs, "ares6"))}, \"{label}\", \"{constructor}\", {JsonSerializer.Serialize(sources)}, {(kind == "ares6-warm" ? "true" : "false")});");
             }
-            case "web-tooling":
+            case "web-tooling" or "web-tooling-warm":
                 return (dir, [harness, suites],
-                    $"webToolingRun({JsonSerializer.Serialize(Input("web-tooling/cli.js"))}, {JsonSerializer.Serialize(name)});");
+                    $"webTooling{(kind == "web-tooling-warm" ? "Warm" : "")}Run({JsonSerializer.Serialize(Input("web-tooling/cli.js"))}, {JsonSerializer.Serialize(name)});");
             default:
                 return null;
         }
