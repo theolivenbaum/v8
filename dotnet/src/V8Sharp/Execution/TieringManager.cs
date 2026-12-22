@@ -453,7 +453,10 @@ public sealed class TieringManager(Isolate isolate)
         }
         if (!flags.profile_guided_optimization || ShouldResetInterruptBudgetByICChange(shared.CachedTieringDecision))
         {
-            if (newBudget > currentBudget)
+            // V8Sharp: a used-up budget is also the signal for JumpLoop to look
+            // for OSR code at the next back edge (V8: the osr_state), which an
+            // IC change does not take back.
+            if (newBudget > currentBudget && currentBudget > 0)
             {
                 if (flags.trace_opt_verbose) Console.WriteLine($"[delaying optimization of {Maglev.MaglevCompiler.DebugName(shared)}, IC changed]");
                 vector.InterruptBudgetResetByICChange = true;

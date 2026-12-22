@@ -514,15 +514,17 @@ for now, to be revisited when the reason goes away.
 - Bytecode liveness is computed by an iterative fixed point over all
   bytecodes (V8 does one backward pass plus a loop fix-up pass); the result
   is the same.
-- Prototype chain checks of property accesses: the code depends on the IC
-  handler's validity cell (a compilation dependency in the PrototypeCheck
-  group; `JSObject.InvalidateOnePrototypeValidityCellInternal` deoptimizes
-  the dependent code, through `Isolate.Current`) where V8 depends on the
-  stable maps of the prototype chain (DependOnStablePrototypeChains); the
-  cell is invalidated whenever a map on the chain changes, so the two
-  invalidate in the same places. No check runs in the optimized code
+- Prototype chain checks of property accesses: as V8, the code depends on
+  the stable maps of the prototypes up to the holder
+  (TryDependOnPrototypesUpToHolder). Transition stores, primitive receivers and chains with a dictionary-mode or
+  exotic prototype depend on the IC handler's validity cell instead
+  (`JSObject.InvalidateOnePrototypeValidityCellInternal` deoptimizes the
+  dependent code, through `Isolate.Current`). The cell covers the whole chain,
+  so there a change behind the holder also deoptimizes, unlike in V8.
   (`V8SHARP_MAGLEV_VALIDITY_CELL_CHECKS=1` restores the run-time
   CheckValidityCell of V8Sharp before 2026-10-09).
+- NotifyICChanged does not raise an interrupt budget that is used up: 0 is
+  also the signal for JumpLoop to look for OSR code (V8: the osr_state).
 - CheckType: V8's kCheckHeapObject is a Smi check before a map load. Only
   JSReceivers have a map in V8Sharp (undefined and numbers are not heap
   objects in JSValue, strings and oddballs have no map field), so the check

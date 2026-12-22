@@ -27,7 +27,8 @@ sealed class OracleHost : IBenchHost
         Directory.SetCurrentDirectory(workDir);
         // --allow-natives-syntax for waitForCompilations (%WaitForBackgroundOptimization);
         // it only lets the parser accept %-calls.
-        ReferenceV8.EnsureFlags((flags + " --allow-natives-syntax").Trim());
+        // V8SHARP_BENCH_V8_FLAGS: more flags for the real V8 (e.g. --trace-deopt), the counterpart of V8SHARP_BENCH_FLAGS.
+        ReferenceV8.EnsureFlags((flags + " --allow-natives-syntax " + Environment.GetEnvironmentVariable("V8SHARP_BENCH_V8_FLAGS")).Trim());
         _engine = new V8ScriptEngine(V8ScriptEngineFlags.DisableGlobalMembers);
         // ClearScript only binds public types; delegates avoid exposing one.
         _engine.AddHostObject("__print", new Action<string>(Console.WriteLine));

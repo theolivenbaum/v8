@@ -185,8 +185,12 @@ public abstract class IC
         OnFeedbackChanged();
     }
 
-    /// <summary>IC::OnFeedbackChanged (TieringManager::NotifyICChanged).</summary>
-    protected void OnFeedbackChanged() => _vectorSet = true;
+    /// <summary>IC::OnFeedbackChanged: an IC change delays the function's tier-up.</summary>
+    protected void OnFeedbackChanged()
+    {
+        _vectorSet = true;
+        if (_nexus.Vector is { } vector) _isolate.TieringManager.NotifyICChanged(vector);
+    }
 
     // ---- Cache update -----------------------------------------------------------------------
 

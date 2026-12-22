@@ -3157,11 +3157,13 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
       quadratic (jshint's token queue: 165 million element moves and about 14%
       of its steady state). Needs an offset the elements accesses honour;
       `JSObject.Elements` is a plain field read everywhere, also by generated code.
-- [ ] Repeated Maglev compiles: 40-57% of the background compile time of
-      acorn and jshint is functions compiled again after a deopt. V8 deopts as
-      often there, but its compiles cost a thousandth. Measured without a gain
-      beyond the noise: a higher --invocation-count-for-maglev, no OSR, and a compile
-      queue ordered by hotness over cost.
+      Not planned: over 300 accesses plus generated code, for one program.
+- [ ] Repeated Maglev compiles: V8Sharp now optimizes and invalidates as
+      often as V8 on acorn and prepack (IC changes delay the tier-up,
+      prototype dependencies end at the holder: prepack 1150 -> 816 compiles,
+      V8 824), but each compile costs far more (RyuJIT). Measured without a gain
+      beyond the noise: a higher --invocation-count-for-maglev, no OSR, and a
+      compile queue ordered by hotness over cost.
 - [ ] Benchmarks: test/js-perf-test, JetStream-like, against the oracle
 
 ## Merge cleanups
