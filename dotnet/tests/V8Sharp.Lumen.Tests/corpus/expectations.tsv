@@ -1,0 +1,59 @@
+# Sessions of corpus.jsonl on which V8Sharp and the oracle are known to differ:
+# pattern (a trailing * matches any end), category, reason. A session that agrees
+# again makes the test fail, so that its line is removed.
+# oracle-version: the port is of V8 15.6, the oracle is 14.7. host: ClearScript's
+# embedding, not V8. no-intl: Intl is not ported, by design. gap: missing in V8Sharp.
+# nondeterministic: not compared. not-run: endless, or needs more memory than a test should.
+lumen/src/tests.rs::date_to_temporal_instant#0	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::date_to_temporal_instant#1	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::date_to_temporal_instant#2	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::temporal_basics#*	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::temporal_duration_round_relative#*	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::temporal_named_timezones#*	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::temporal_round_string#*	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::temporal_tostring_options#*	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::temporal_until_since#*	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::temporal_zoned#*	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::to_string_tag#7	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::temporal_duration_arithmetic_and_parsing#*	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::listformat_to_parts_and_temporal_removed_methods#1	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/tests/temporal_feature.rs::*	oracle-version	Temporal is in the ported V8 15.6 and not in the V8 14.7 of the oracle
+lumen/src/tests.rs::iterator_zip_basics#*	oracle-version	Iterator.zip and zipKeyed are in the ported V8 15.6 and not in 14.7
+lumen/src/tests.rs::iterator_zip_modes#*	oracle-version	Iterator.zip and zipKeyed are in the ported V8 15.6 and not in 14.7
+lumen/src/tests.rs::new_import_nested#1	oracle-version	V8 15.6 rejects new import(...).x in the parser, 14.7 accepts it
+lumen/src/tests.rs::new_import_nested#2	oracle-version	V8 15.6 rejects new import(...).x in the parser, 14.7 accepts it
+lumen/src/tests.rs::new_import_nested#3	oracle-version	V8 15.6 rejects new import(...).x in the parser, 14.7 accepts it
+lumen/src/tests.rs::regexp_v_case_folding_precedes_set_operations_and_tracks_modifiers#0	oracle-version	V8 14.7 loses the modifiers in a class set operation under /v; the port follows the 15.6 source
+lumen/src/tests.rs::typed_and_deferred_modules#0	host	ClearScript has no source phase, deferred, text or bytes imports
+lumen/src/tests.rs::typed_and_deferred_modules#1	host	ClearScript has no source phase, deferred, text or bytes imports
+lumen/src/tests.rs::import_text_modules#0	host	ClearScript has no source phase, deferred, text or bytes imports
+lumen/src/tests.rs::import_text_attribute_reaches_loader#0	host	ClearScript has no source phase, deferred, text or bytes imports
+lumen/src/tests.rs::import_bytes_modules#0	host	ClearScript has no source phase, deferred, text or bytes imports
+lumen/src/tests.rs::import_json_modules#0	host	ClearScript builds JSON modules itself: other error, other cache key
+lumen/src/tests.rs::import_json_attr_distinct_from_plain_import#*	host	ClearScript builds JSON modules itself: other error, other cache key
+lumen/src/tests.rs::tla_fulfillment_resolves_leaf_before_ancestors#0	host	ClearScript loads the modules of an import() in another order
+lumen/src/tests.rs::dynamic_import_does_not_preempt_dfs_order#0	host	ClearScript loads the modules of an import() in another order
+lumen/src/tests.rs::dynamic_import_top_level_await#0	host	The error for a missing module comes from the host
+lumen/src/jit/iterator_entry/mod.rs::generated_poststore_guards_leave_state_unchanged#3	host	The completion value is a proxy that throws; ClearScript reads it while converting
+lumen/src/tests.rs::listformat_to_parts_and_temporal_removed_methods#0	no-intl	V8Sharp has no Intl by design (deviations.md)
+lumen/src/tests.rs::locale_canonicalization_and_likely_subtags#*	no-intl	V8Sharp has no Intl by design (deviations.md)
+lumen/src/tests.rs::collator_three_level_compare#*	no-intl	V8Sharp has no Intl by design (deviations.md)
+lumen/src/tests.rs::cldr_unit_patterns_correct_ids#*	no-intl	V8Sharp has no Intl by design (deviations.md)
+lumen/src/tests.rs::numberformat_exact_decimal_inputs#*	no-intl	V8Sharp has no Intl by design (deviations.md)
+lumen/src/tests.rs::dtf_chinese_calendar_year_parts#*	no-intl	V8Sharp has no Intl by design (deviations.md)
+lumen/src/tests.rs::sub_ten_area_fixes#12	no-intl	V8Sharp has no Intl by design (deviations.md)
+lumen/tests/havana_time_zone.rs::*	no-intl	V8Sharp has no Intl by design (deviations.md)
+lumen/src/tests.rs::string_normalize_forms#0	no-intl	normalize() needs the Unicode data of ICU (deviations.md)
+lumen/src/tests.rs::string_normalize_forms#1	no-intl	normalize() needs the Unicode data of ICU (deviations.md)
+lumen/src/tests.rs::string_normalize_forms#2	no-intl	normalize() needs the Unicode data of ICU (deviations.md)
+lumen/src/tests.rs::string_normalize_forms#3	no-intl	normalize() needs the Unicode data of ICU (deviations.md)
+lumen/src/tests.rs::string_normalize_forms#4	no-intl	normalize() needs the Unicode data of ICU (deviations.md)
+lumen/src/tests.rs::date_called_as_function_returns_string#2	no-intl	The name of a time zone comes from ICU
+lumen/src/bytecode/region/tests.rs::application_regions_reach_native_code#0	nondeterministic	Prints elapsed milliseconds
+lumen/src/bytecode/region/tests.rs::receiver_workloads_execute_natively#0	nondeterministic	Prints elapsed milliseconds
+lumen/src/execution.rs::native_interrupt_deadline_and_external_cancel#0	not-run	An endless loop: lumen tests its deadline
+lumen/tests/json_stringify_deep.rs::stringify_deeply_nested_acyclic_arrays#0	gap	FastJsonStringifier is not ported, so nesting is limited by the stack (todo.md)
+lumen/tests/json_stringify_deep.rs::stringify_deeply_nested_acyclic_objects#0	gap	FastJsonStringifier is not ported, so nesting is limited by the stack (todo.md)
+lumen/src/interpreter.rs::realm_module_failures_do_not_poison_other_realms#0	gap	ModuleLoader fails with KeyNotFoundException when a module graph that failed to parse is imported again (todo.md)
+lumen/src/tests.rs::memory_caps_convert_blowups_to_rangeerror#4	not-run	Spreads an array of 100 million elements: over 4 GB (V8 needs 35 s)
+lumen/src/snapshot.rs::roundtrip_diverse_constructs#8	host	The error for a missing module comes from the host

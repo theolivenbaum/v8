@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>V8Sharp.Lumen.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The session runner, the comparison with the oracle and the program generator. -->
+    <ProjectReference Include="../../tools/V8Sharp.Diff/V8Sharp.Diff.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="corpus/**" Exclude="corpus/coverage.tsv" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="regressions/*.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+  </ItemGroup>
+
+</Project>

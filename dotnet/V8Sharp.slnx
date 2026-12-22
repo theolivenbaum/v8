@@ -17,10 +17,12 @@
     <Project Path="tests/V8Sharp.Wasm.Tests/V8Sharp.Wasm.Tests.csproj" />
     <Project Path="tests/V8Sharp.Parity.Tests/V8Sharp.Parity.Tests.csproj" />
     <Project Path="tests/V8Sharp.AsmJs.Tests/V8Sharp.AsmJs.Tests.csproj" />
+    <Project Path="tests/V8Sharp.Lumen.Tests/V8Sharp.Lumen.Tests.csproj" />
     <Project Path="tests/V8Sharp.Conformance.Tests/V8Sharp.Conformance.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/V8Sharp.TestRunner/V8Sharp.TestRunner.csproj" />
+    <Project Path="tools/V8Sharp.Diff/V8Sharp.Diff.csproj" />
     <Project Path="tools/V8Sharp.Bench/V8Sharp.Bench.csproj" />
     <Project Path="tools/V8Sharp.RegExp.Bench/V8Sharp.RegExp.Bench.csproj" />
   </Folder>

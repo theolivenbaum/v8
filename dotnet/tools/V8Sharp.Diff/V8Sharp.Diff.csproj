@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>V8Sharp.Diff</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- For the engines behind one interface: V8Sharp in any flag configuration and the oracle. -->
+    <ProjectReference Include="../V8Sharp.TestRunner/V8Sharp.TestRunner.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="prelude.js" LogicalName="V8Sharp.Diff.prelude.js" />
+  </ItemGroup>
+
+</Project>
