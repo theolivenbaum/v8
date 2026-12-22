@@ -928,7 +928,7 @@ public sealed class JSFunction : JSFunctionOrBoundFunctionOrWrappedFunction
 
     public bool HasNonInstancePrototype => TryGetPrototypeOrInitialMap(out PrototypeOrInitialMapData pomd) && pomd.HasNonInstancePrototype;
 
-    public bool HasPrototype => TryGetPrototypeOrInitialMap(out _);
+    public bool HasPrototype => PrototypeOrInitialMap is not null;
 
     public bool HasPrototypeProperty =>
         (HasPrototypeSlot && Map.IsConstructor) || Globals.IsGeneratorFunction(Shared.Kind);

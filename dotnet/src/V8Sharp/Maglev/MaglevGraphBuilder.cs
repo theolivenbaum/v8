@@ -1936,7 +1936,7 @@ public sealed partial class MaglevGraphBuilder
 
     // ---- Builtin calls (the generic nodes) --------------------------------------------------------------
 
-    static readonly Dictionary<string, MethodInfo> s_baselineBuiltins = LoadBuiltins(typeof(BaselineBuiltins));
+    static readonly Dictionary<string, MethodInfo> s_baselineBuiltins = LoadBaselineBuiltins();
     static readonly Dictionary<string, MethodInfo> s_maglevBuiltins = LoadBuiltins(typeof(MaglevBuiltins));
     static readonly Dictionary<string, MethodInfo> s_baselineCalls = LoadBuiltins(typeof(BaselineCalls));
 
@@ -1947,6 +1947,23 @@ public sealed partial class MaglevGraphBuilder
             : throw new MaglevBailoutException("no baseline call path " + name);
         for (int i = 0; i < inputs.Length; i++) inputs[i] = GetTaggedValue(inputs[i]);
         return BuildCallBuiltin(method, name, inputs, args, null, OpProperties.kGenericCall)!;
+    }
+
+    /// <summary>
+    /// BaselineBuiltins, with the property and global accesses out of line:
+    /// their entry points of the same name are the interpreter's, which inline
+    /// the IC's dispatch. V8's generic nodes call the LoadIC, KeyedLoadIC ...
+    /// builtins; a copy of the dispatch per site costs compile time and frame size.
+    /// </summary>
+    static Dictionary<string, MethodInfo> LoadBaselineBuiltins()
+    {
+        Dictionary<string, MethodInfo> result = LoadBuiltins(typeof(BaselineBuiltins));
+        foreach (string name in (ReadOnlySpan<string>)["GetNamedProperty", "SetNamedProperty", "GetKeyedProperty", "SetKeyedProperty",
+                     "LdaGlobal", "LdaGlobalInsideTypeof"])
+        {
+            result[name] = result[name + "Slow"];
+        }
+        return result;
     }
 
     static Dictionary<string, MethodInfo> LoadBuiltins(Type type)

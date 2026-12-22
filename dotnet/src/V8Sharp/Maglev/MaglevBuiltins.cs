@@ -188,13 +188,18 @@ public static class MaglevBuiltins
     [MethodImpl(Inline)]
     public static bool ToBoolean(JSValue v)
     {
-        // Receivers first (`if (node)`), by instance type: ObjectOps.BooleanValue
-        // is not inlined.
+        // Receivers first (`if (node)`), by instance type, then the booleans.
+        // The rest is a call with the value in registers: one that takes it by
+        // reference would keep it, and every copy of it, on the stack.
         HeapObject? o = v._obj;
         if (o is null) return false;
         if (o.InstanceType >= InstanceTypeChecks.FirstJSReceiver) return !Unsafe.As<JSReceiver>(o).Map.IsUndetectable;
-        return InterpreterOps.ToBoolean(v);
+        if (ReferenceEquals(o, Oddball.True)) return true;
+        return !ReferenceEquals(o, Oddball.False) && ToBooleanSlow(v);
     }
+
+    [MethodImpl(Outline)]
+    static bool ToBooleanSlow(JSValue v) => InterpreterOps.ToBoolean(v);
 
     [MethodImpl(Inline)]
     public static bool Float64ToBoolean(double d) => d != 0 && !double.IsNaN(d);

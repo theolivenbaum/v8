@@ -324,7 +324,9 @@ public static partial class BaselineBuiltins
     /// (AccessorAssembler::HandlePolymorphicCase, then the field load of the
     /// Smi handler): the field index is in the payload of the handler half of
     /// the matching pair (FeedbackNexus.EncodeHandler), so the hit reads the
-    /// feedback and the receiver only, not the handler object.
+    /// feedback and the receiver only, not the handler object. A constant on the
+    /// prototype chain (a method) is next; everything else is LoadNamedIC's, so
+    /// that the hits run in a small frame.
     /// </summary>
     [MethodImpl(Outline)]
     public static JSValue GetNamedPropertySlow(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, JSValue name)
@@ -338,6 +340,7 @@ public static partial class BaselineBuiltins
             {
                 int field = FeedbackNexus.DecodeOwnField(in slots[slot + 1]);
                 if (field >= 0) return obj.FieldAt(field);
+                if (slots[slot + 1]._obj.AsLoadHandler() is { IsPrototypeConstant: true, IsValid: true } handler) return handler.Data;
             }
             else if (feedback.AsFixedArray() is { } polymorphic)
             {
@@ -347,12 +350,17 @@ public static partial class BaselineBuiltins
                     if (!ReferenceEquals(data[i]._obj, map)) continue;
                     int field = FeedbackNexus.DecodeOwnField(in data[i + 1]);
                     if (field >= 0) return obj.FieldAt(field);
+                    if (data[i + 1]._obj.AsLoadHandler() is { IsPrototypeConstant: true, IsValid: true } handler) return handler.Data;
                     break;
                 }
             }
         }
-        return LoadIC.LoadNamed(isolate, fv, slot, receiver, Unsafe.As<Name>(name._obj!));
+        return LoadNamedIC(isolate, fv, slot, receiver, name);
     }
+
+    [MethodImpl(Outline)]
+    static JSValue LoadNamedIC(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, JSValue name) =>
+        LoadIC.LoadNamed(isolate, fv, slot, receiver, Unsafe.As<Name>(name._obj!));
 
     [MethodImpl(Outline)]
     public static void SetNamedPropertySlow(Isolate isolate, FeedbackVector fv, int slot, JSValue obj, JSValue name, JSValue value) =>
