@@ -3160,6 +3160,15 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   5% creating a type per function). Faster compiles would help little: two
   compile threads instead of one make babel's warm runs 13% faster, four
   instead of two nothing (4 cores).
+- [ ] Object size: about 500 of the 1,400 MB esprima and espree allocate in 7
+  measured passes survive a collection (the token arrays and the AST), so GC
+  pauses are 20 to 27% of their time (acorn: 3%). One token with range and loc
+  is about 500 bytes: 48 bytes of header per object, 16 per slot, and three
+  .NET objects per array (JSArray, FixedArray, its JSValue[]). Merging the
+  backing store into FixedArray and dropping header words are the levers.
+- [ ] The JavaScript parsers of Web Tooling (40 passes, 3 runs, median ms per
+  pass, before / after array literals and megamorphic ICs, V8): espree
+  394 / 349, 55; esprima 315 / 288, 59; acorn 274 / 247, 60.
 - [ ] `Array.prototype.shift` on a large array moves the whole backing store;
       V8 left-trims it in constant time. A queue drained with shift() is
       quadratic (jshint's token queue: 165 million element moves and about 14%
