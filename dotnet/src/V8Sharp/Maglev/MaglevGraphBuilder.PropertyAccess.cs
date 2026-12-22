@@ -9,10 +9,10 @@
 // Deviation: V8 computes PropertyAccessInfos from the feedback maps through
 // the heap broker (AccessInfoFactory); V8Sharp reads them from the IC
 // handlers the feedback holds (the same information: field index,
-// representation, holder, constant, transition map). Prototype-chain
-// validity is checked at run time through the handler's validity cell
-// (CheckValidityCell) instead of a compile-time dependency on stable
-// prototype maps.
+// representation, holder, constant, transition map). The prototype chain is
+// a compile-time dependency on stable prototype maps, as in V8, or on the
+// handler's validity cell where the chain cannot be confirmed
+// (BuildCheckPrototypeChain).
 using V8Sharp.Deoptimizer;
 using V8Sharp.IC;
 using V8Sharp.Interpreter;
@@ -32,6 +32,8 @@ public sealed partial class MaglevGraphBuilder
         public JSReceiver? Holder;
         public JSValue Constant;
         public Cell? ValidityCell;
+        /// <summary>The property, when known: the prototype dependency then ends at its holder.</summary>
+        public Name? Name;
         public Representation Representation = Representation.Tagged;
         public Map? FieldTypeClass;
         public Map? TransitionMap;
@@ -231,7 +233,7 @@ public sealed partial class MaglevGraphBuilder
     {
         if (handlerValue.HeapObjectOrNull is not LoadHandler h) return null;
         if (h.LookupOnLookupStartObject) return null;
-        var info = new PropertyAccessInfo { Map = map, ValidityCell = h.ValidityCell };
+        var info = new PropertyAccessInfo { Map = map, ValidityCell = h.ValidityCell, Name = name };
         switch (h.HandlerKind)
         {
             case LoadHandler.Kind.kField:
@@ -244,6 +246,7 @@ public sealed partial class MaglevGraphBuilder
             case LoadHandler.Kind.kConstantFromPrototype:
                 info.AccessKind = PropertyAccessInfo.Kind.DataConstant;
                 info.Constant = h.Data;
+                info.Holder = h.Holder;
                 return info;
             case LoadHandler.Kind.kNonExistent:
                 info.AccessKind = PropertyAccessInfo.Kind.NotFound;
@@ -721,7 +724,7 @@ public sealed partial class MaglevGraphBuilder
     /// <summary>The load for one access info, after the map check.</summary>
     ValueNode BuildPropertyLoad(ValueNode receiver, PropertyAccessInfo info)
     {
-        if (info.ValidityCell is { } cell) BuildCheckValidityCell(cell);
+        if (info.ValidityCell is { } cell) BuildCheckPrototypeChain(info, cell);
         switch (info.AccessKind)
         {
             case PropertyAccessInfo.Kind.DataField:
@@ -798,6 +801,86 @@ public sealed partial class MaglevGraphBuilder
             TryReduceBuiltin(setter, receiver, args) ??
             TryBuildDirectCall(setter, receiver, args, Register.InvalidValue(), mode) ??
             BuildCallKnownJSFunction(setter, receiver, args, Register.InvalidValue(), mode));
+    }
+
+    /// <summary>
+    /// The prototype chain of an access is unchanged: a dependency on the
+    /// stable maps of the prototypes up to the holder, as V8's, so a change of
+    /// a prototype behind the holder keeps the code. Accesses this cannot
+    /// verify depend on the handler's validity cell, which covers the whole chain.
+    /// </summary>
+    void BuildCheckPrototypeChain(PropertyAccessInfo info, Cell cell, bool isStore = false)
+    {
+        if (!s_validityCellChecks && TryDependOnPrototypesUpToHolder(info, isStore)) return;
+        BuildCheckValidityCell(cell);
+    }
+
+    /// <summary>
+    /// AccessInfoFactory::ComputePropertyAccessInfo's walk of the prototype
+    /// chain, confirming what the handler says, with
+    /// CompilationDependencies::DependOnStablePrototypeChain up to the holder
+    /// (the whole chain for a property that does not exist).
+    /// </summary>
+    bool TryDependOnPrototypesUpToHolder(PropertyAccessInfo info, bool isStore)
+    {
+        if (info.Name is not { } name || info.Map.IsDictionaryMap || ICMaps.IsPrimitiveMap(info.Map)) return false;
+        bool notFound = info.AccessKind == PropertyAccessInfo.Kind.NotFound;
+        // A field's constness, representation and type have dependencies of their own.
+        if (!notFound && info.AccessKind is not (PropertyAccessInfo.Kind.AccessorConstant or PropertyAccessInfo.Kind.DataConstant) &&
+            !(info.AccessKind == PropertyAccessInfo.Kind.DataField && info.Holder is not null && info.FieldOwner is not null))
+        {
+            return false;
+        }
+        var maps = new List<Map>();
+        for (JSReceiver? prototype = info.Map.Prototype; prototype is not null;)
+        {
+            Map map = prototype.Map;
+            if (!map.IsStable || map.IsDictionaryMap || Map.IsSpecialReceiverMap(map) || !InstanceTypeChecks.IsJSObject(map.InstanceType) ||
+                map.InstanceType == InstanceType.JSTypedArrayType)
+            {
+                return false;
+            }
+            maps.Add(map);
+            DescriptorArray descriptors = map.InstanceDescriptors;
+            InternalIndex index = descriptors.Search(name, map);
+            if (index.IsFound)
+            {
+                if (notFound || info.Holder is not null && !ReferenceEquals(prototype, info.Holder)) return false;
+                if (info.AccessKind == PropertyAccessInfo.Kind.DataField)
+                {
+                    // (ComputeDataFieldInfo found the handler's field in this map.)
+                    if (!ReferenceEquals(map, info.DescriptorMap)) return false;
+                }
+                else if (info.AccessKind == PropertyAccessInfo.Kind.DataConstant)
+                {
+                    // TryFoldLoadConstantDataField: the holder's const field still has the handler's value.
+                    PropertyDetails details = descriptors.GetDetails(index);
+                    if (details.Kind != PropertyKind.Data || details.Location != PropertyLocation.Field ||
+                        details.Constness != PropertyConstness.Const || prototype is not JSObject holder ||
+                        !holder.FieldAt(FieldIndex.ForDescriptor(map, index).StorageIndex).IsIdenticalTo(info.Constant))
+                    {
+                        return false;
+                    }
+                    _info.AddDependency(map.FindFieldOwner(index), Objects.DependentCode.DependencyGroups.FieldConst);
+                }
+                else if (descriptors.GetStrongValue(index).HeapObjectOrNull is not AccessorPair pair ||
+                         !(isStore ? pair.Setter : pair.Getter).IsIdenticalTo(info.Constant))
+                {
+                    return false;
+                }
+                AddPrototypeDependencies(maps);
+                return true;
+            }
+            prototype = map.Prototype;
+        }
+        if (!notFound) return false;
+        AddPrototypeDependencies(maps);
+        return true;
+    }
+
+    void AddPrototypeDependencies(List<Map> maps)
+    {
+        foreach (Map m in maps) _info.AddDependency(m, Objects.DependentCode.DependencyGroups.PrototypeCheck);
     }
 
     /// <summary>
@@ -970,16 +1053,16 @@ public sealed partial class MaglevGraphBuilder
             EmitUnconditionalDeopt(DeoptimizeReason.kInsufficientTypeFeedbackForGenericNamedAccess);
             return;
         }
-        if (MapsAndHandlers(slot) is { } feedback && TryBuildNamedStore(receiver, value, feedback)) return;
+        if (MapsAndHandlers(slot) is { } feedback && TryBuildNamedStore(receiver, value, feedback, (Name)name.Object)) return;
         LabelGenericSite(CallBaseline(defineOwn ? "DefineNamedOwnProperty" : "SetNamedProperty", [receiver, value],
             [BuiltinArg.Isolate, Fv, BuiltinArg.I(slot), BuiltinArg.In(0), BuiltinArg.C(name), BuiltinArg.In(1)]), slot, (Name)name.Object);
     }
 
-    static PropertyAccessInfo? StoreAccessInfo(Map map, JSValue handlerValue)
+    static PropertyAccessInfo? StoreAccessInfo(Map map, JSValue handlerValue, Name? name)
     {
         if (ICMaps.IsPrimitiveMap(map)) return null;
         if (handlerValue.HeapObjectOrNull is not StoreHandler h) return null;
-        var info = new PropertyAccessInfo { Map = map, ValidityCell = h.ValidityCell };
+        var info = new PropertyAccessInfo { Map = map, ValidityCell = h.ValidityCell, Name = name };
         switch (h.HandlerKind)
         {
             case StoreHandler.Kind.kField:
@@ -1017,13 +1100,13 @@ public sealed partial class MaglevGraphBuilder
         return info;
     }
 
-    bool TryBuildNamedStore(ValueNode receiver, ValueNode value, List<(Map Map, JSValue Handler)> feedback)
+    bool TryBuildNamedStore(ValueNode receiver, ValueNode value, List<(Map Map, JSValue Handler)> feedback, Name? name)
     {
         if (receiver.Representation != ValueRepresentation.kTagged) return false;
         var infos = new List<PropertyAccessInfo>(feedback.Count);
         foreach ((Map map, JSValue handler) in feedback)
         {
-            PropertyAccessInfo? info = StoreAccessInfo(map, handler);
+            PropertyAccessInfo? info = StoreAccessInfo(map, handler, name);
             if (info is null) return false;
             infos.Add(info);
         }
@@ -1097,7 +1180,7 @@ public sealed partial class MaglevGraphBuilder
     {
         if (info.AccessKind == PropertyAccessInfo.Kind.AccessorConstant)
         {
-            if (info.ValidityCell is { } accessorCell) BuildCheckValidityCell(accessorCell);
+            if (info.ValidityCell is { } accessorCell) BuildCheckPrototypeChain(info, accessorCell, isStore: true);
             BuildPropertySetterCall(receiver, value, (JSFunction)info.Constant.HeapObjectOrNull!);
             return;
         }
