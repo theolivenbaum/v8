@@ -492,12 +492,23 @@ public sealed partial class JSRegExp
         return data;
     }
 
+    /// <summary>
+    /// The executions a regexp is interpreted for before it is compiled, when
+    /// --regexp-tier-up-ticks is not given. V8: 0 (compile on first use).
+    /// Deviation: native code is IL here, and RyuJIT takes about 2 ms per
+    /// regexp on the main thread, while most regexps of a program run once
+    /// (Web Tooling's bundle: 32 of 242 a second time while it loads and
+    /// runs prepack).
+    /// </summary>
+    const int kDefaultTierUpTicks = 1;
+
     /// <summary>The tiering flags of the isolate (V8 reads the global v8_flags at each exec).</summary>
     static RegExpTierPolicy TierPolicy(Isolate isolate)
     {
         FlagList f = isolate.Flags;
         bool interpretAll = f.regexp_interpret_all || f.jitless;
-        return new RegExpTierPolicy(interpretAll, f.regexp_tier_up && !interpretAll, f.regexp_tier_up_ticks);
+        int ticks = f.regexp_jit_all || f.IsExplicitlySet("regexp_tier_up_ticks") ? f.regexp_tier_up_ticks : kDefaultTierUpTicks;
+        return new RegExpTierPolicy(interpretAll, f.regexp_tier_up && !interpretAll, ticks);
     }
 
     /// <summary>

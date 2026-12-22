@@ -198,6 +198,11 @@ for now, to be revisited when the reason goes away.
   `CompiledRegExp.Exec` fills a multi-match register span only for global
   regexps (V8 never passes one otherwise; native code would stop after one
   match where the interpreter keeps going).
+- A regexp is compiled to native code (IL) on its second execution; V8's
+  --regexp-tier-up-ticks is 0, compile on first use. RyuJIT takes about 2 ms
+  per regexp on the main thread, and most run once: loading the Web Tooling
+  bundle takes 2.83 s instead of 3.17 s. An explicit --regexp-tier-up-ticks or
+  --regexp-jit-all applies as in V8 (`JSRegExp.kDefaultTierUpTicks`).
 - RegExp: `AddNonBmpSurrogatePairs` emits its grouped alternatives in
   insertion order where V8 iterates a ZoneUnorderedMap; the alternatives match
   disjoint code points, so only code order differs.
