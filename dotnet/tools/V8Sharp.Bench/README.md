@@ -26,6 +26,10 @@ adds V8 flags to the v8sharp runs. Suites: `octane` (all), `octane:<name>`,
 access, calls, closures, construction, arrays, arithmetic, string
 concatenation; calls per second). Raw results go to `dotnet/artifacts/bench/`.
 
+`lumen`, `lumen-warm`, `lumen-engine`, `v8-v7`, `ares6` and `web-tooling` are
+the benchmark programs of the lumen engine, with their results checked against
+V8's: see `lumen/README.md`.
+
 ## Comparing builds, publishes and the shell
 
 - `<engine>@<dir>` runs a measurement with the V8Sharp.Bench build in `<dir>`

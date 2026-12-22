@@ -112,6 +112,9 @@ public static partial class Program
     /// </summary>
     public static void Settle() => Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("V8SHARP_BENCH_SETTLE_MS") ?? "250", CultureInfo.InvariantCulture));
 
+    /// <summary>Milliseconds with a fraction, for scripts whose timings are a few ms (lumen/harness.js).</summary>
+    public static double NowMs() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+
     static int Usage()
     {
         Console.Error.WriteLine("""
@@ -128,7 +131,10 @@ public static partial class Program
                      octane-steady (all) | octane-steady:<name> (octane-cpu after one unmeasured pass),
                      octane-quick (all) | octane-quick:<name> (octane-steady with fixed small iteration counts, ~2-4 s,
                      for A/B iterations; comparable only within one session),
-                     perf:<js-perf-test dir>, micro:<name> | micro:all
+                     perf:<js-perf-test dir>, micro:<name> | micro:all,
+                     lumen, lumen-warm, lumen-engine, v8-v7, v8-v7-warm, v8-v7-fork, ares6, ares6-warm, web-tooling
+                     (each also as <suite>:<name>; lumen-all: every one of them): the benchmarks of the lumen
+                     engine, whose results are compared with V8's (lumen/README.md)
             Octane is fetched by tools/V8Sharp.Bench/fetch-octane.sh into dotnet/artifacts/octane.
             """);
         return 1;
@@ -137,6 +143,7 @@ public static partial class Program
     static int List()
     {
         foreach (var b in OctaneBenchmarks) Console.WriteLine("octane:" + b);
+        foreach (var s in LumenExpand("lumen-all")!) Console.WriteLine(s);
         foreach (var d in Directory.GetDirectories(Paths.JsPerfTest).Order(StringComparer.Ordinal))
             if (File.Exists(Path.Combine(d, "run.js"))) Console.WriteLine("perf:" + Path.GetFileName(d));
         return 0;
@@ -366,7 +373,7 @@ public static partial class Program
             string dir = Path.Combine(Paths.JsPerfTest, suite[5..]);
             return (dir, [Path.Combine(dir, "run.js")], null);
         }
-        throw new ArgumentException("unknown suite " + suite);
+        return LumenWorkload(suite) ?? throw new ArgumentException("unknown suite " + suite);
     }
 
     // ---- Comparison (parent process) ---------------------------------------
@@ -374,7 +381,7 @@ public static partial class Program
     static int Compare(string[] args)
     {
         var suites = (Arg(args, "--suites") ?? "octane").Split(',', StringSplitOptions.RemoveEmptyEntries)
-            .SelectMany(s => s is "octane" or "octane-cpu" or "octane-steady" or "octane-quick" ? OctaneBenchmarks.Select(b => s + ":" + b) : [s]).ToList();
+            .SelectMany(s => s is "octane" or "octane-cpu" or "octane-steady" or "octane-quick" ? OctaneBenchmarks.Select(b => s + ":" + b) : LumenExpand(s) ?? [s]).ToList();
         var engines = (Arg(args, "--engines") ?? "v8:jit,v8:jitless,v8sharp").Split(',', StringSplitOptions.RemoveEmptyEntries);
         int runs = int.Parse(Arg(args, "--runs") ?? "1", CultureInfo.InvariantCulture);
         int timeout = int.Parse(Arg(args, "--timeout") ?? "600", CultureInfo.InvariantCulture);
@@ -392,15 +399,17 @@ public static partial class Program
                 }
 
         PrintTable(results, suites, engines);
+        int wrong = PrintCheckMismatches(results, engines);
         string outDir = Path.Combine(Paths.DotnetRoot, "artifacts", "bench");
         Directory.CreateDirectory(outDir);
         string outFile = Path.Combine(outDir, $"bench-{DateTime.UtcNow:yyyyMMdd-HHmmss}.json");
         File.WriteAllText(outFile, JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"\nresults: {outFile}");
-        return 0;
+        return wrong == 0 ? 0 : 3;
     }
 
-    public sealed record Measurement(string Suite, string Engine, Dictionary<string, double> Scores, double WallMs, string? Error)
+    public sealed record Measurement(string Suite, string Engine, Dictionary<string, double> Scores, double WallMs, string? Error,
+        Dictionary<string, string>? Checks = null)
     {
         public string Summary => Error is not null ? "ERROR " + Error
             : string.Join(" ", Scores.Select(kv => $"{kv.Key}={kv.Value.ToString("G6", CultureInfo.InvariantCulture)}")) + $" wall={WallMs:F0}ms";
@@ -533,6 +542,7 @@ public static partial class Program
         var scores = new Dictionary<string, double>();
         double wall = 0;
         string? error = null;
+        var checks = new Dictionary<string, string>();
         foreach (var line in stdout.ToString().Split('\n'))
         {
             var l = line.TrimEnd('\r');
@@ -541,6 +551,8 @@ public static partial class Program
                 scores[m.Groups["name"].Value] = s;
             var e = ErrorLine().Match(l);
             if (e.Success) error ??= e.Groups["name"].Value + ": " + e.Groups["err"].Value;
+            if (l.StartsWith("@check ", StringComparison.Ordinal) && l.IndexOf('\t') is > 0 and var tab)
+                checks[l[7..tab]] = l[(tab + 1)..];
             if (l.StartsWith("@wall-ms ", StringComparison.Ordinal))
                 wall = double.Parse(l[9..], CultureInfo.InvariantCulture);
         }
@@ -556,7 +568,7 @@ public static partial class Program
             string err = stderr.ToString().Trim();
             error ??= $"exit {p.ExitCode}: " + (err.Length > 300 ? err[..300] : err);
         }
-        return new(suite, engine, scores, wall, error);
+        return new(suite, engine, scores, wall, error, checks.Count > 0 ? checks : null);
     }
 
     static void PrintTable(List<Measurement> results, List<string> suites, string[] engines)

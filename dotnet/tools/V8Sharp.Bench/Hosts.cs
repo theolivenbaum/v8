@@ -34,6 +34,7 @@ sealed class OracleHost : IBenchHost
         _engine.AddHostObject("__load", new Action<string>(f => LoadFile(Path.Combine(_workDir, f))));
         _engine.AddHostObject("__read", new Func<string, string>(f => File.ReadAllText(Path.Combine(_workDir, f))));
         _engine.AddHostObject("cpuTimeMs", new Func<double>(Program.ThreadCpuTimeMs));
+        _engine.AddHostObject("nowMs", new Func<double>(Program.NowMs));
         _engine.AddHostObject("settle", new Action(Program.Settle));
         _engine.Execute("""
             (function () {
@@ -89,6 +90,8 @@ sealed class V8SharpHost : IBenchHost
             // V8SHARP_TIER_PROFILE=1: sample the tiers in the measured runs of
             // octane-steady (tierProfile(on), called by the driver; TierProfiler).
             if (Environment.GetEnvironmentVariable("V8SHARP_TIER_PROFILE") == "1") _profiler = TierProfiler.Attach(_isolate);
+            Install(context, global, "nowMs",
+                static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(Program.NowMs()));
             Install(context, global, "settle",
                 static (Isolate i, in BuiltinArguments a) => { Program.Settle(); return JSValue.Undefined; });
             if (_profiler is not null)
