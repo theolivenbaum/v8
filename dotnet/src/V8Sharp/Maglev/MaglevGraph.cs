@@ -247,6 +247,14 @@ public sealed class MaglevCompilationInfo
         Isolate = isolate;
         Function = function;
         OsrOffset = osrOffset;
+        SpecializeToFunctionContext = osrOffset < 0 && isolate.Flags.maglev_function_context_specialization &&
+                                      function.RawFeedbackCell.HasOneClosure;
+        if (SpecializeToFunctionContext)
+        {
+            // A second closure may be created before the code is installed.
+            FeedbackCell cell = function.RawFeedbackCell;
+            Dependencies.Add(new CompilationDependency(null, 0, _ => cell.HasOneClosure));
+        }
         Toplevel = new MaglevCompilationUnit(this, function, function.Shared,
             (FeedbackVector)function.RawFeedbackCell.Value!, null, 0);
     }
@@ -256,6 +264,8 @@ public sealed class MaglevCompilationInfo
     /// <summary>The JumpLoop offset of an OSR compilation (BytecodeOffset), or -1.</summary>
     public int OsrOffset { get; }
     public bool IsOsr => OsrOffset >= 0;
+    /// <summary>MaglevCompilationInfo's SpecializeToFunctionContext: the function's cell has made one closure.</summary>
+    public bool SpecializeToFunctionContext { get; }
     public MaglevCompilationUnit Toplevel { get; }
     public Graph Graph { get; } = new();
 

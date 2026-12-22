@@ -605,7 +605,36 @@ public sealed class FeedbackCell : HeapObject
     /// <summary>The interrupt budget (TieringManager).</summary>
     public int InterruptBudget;
 
-    public static readonly FeedbackCell ManyClosuresCell = new();
+    public static readonly FeedbackCell ManyClosuresCell = new() { _closures = kManyClosures };
+
+    // The cell's map in V8: no_closures_cell, one_closure_cell, many_closures_cell.
+    const byte kManyClosures = 2;
+    byte _closures;
+
+    /// <summary>The cell's map is one_closure_cell_map: a single closure was created with it.</summary>
+    public bool HasOneClosure => Volatile.Read(ref _closures) == 1;
+
+    /// <summary>FeedbackCell::IncrementClosureCount.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void IncrementClosureCount()
+    {
+        if (_closures != kManyClosures) TransitionClosureCount();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void TransitionClosureCount()
+    {
+        Volatile.Write(ref _closures, (byte)(_closures + 1));
+        // Code specialized for the first closure's context is that closure's
+        // alone. V8 keeps it on the JSFunction and never on the feedback
+        // vector; V8Sharp's code is always on the vector, which the closures
+        // share, so it goes when the second one is created (running
+        // activations are the first closure's and finish in it).
+        if (_closures == kManyClosures && Value is FeedbackVector { MaglevCode.SpecializedToFunctionContext: true } vector)
+        {
+            vector.MaglevCode = null;
+        }
+    }
 }
 
 /// <summary>A (value1, value2) pair; V8's Tuple2, used for non-instance prototypes.</summary>
@@ -814,6 +843,7 @@ public sealed class JSFunction : JSFunctionOrBoundFunctionOrWrappedFunction
         Shared = shared;
         Context = context;
         RawFeedbackCell = feedbackCell;
+        feedbackCell.IncrementClosureCount();
     }
 
     /// <summary>

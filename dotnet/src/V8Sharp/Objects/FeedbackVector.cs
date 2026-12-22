@@ -1163,7 +1163,9 @@ public static class JSFunctionFeedback
         ClosureFeedbackCellArray feedbackCellArray = Objects.ClosureFeedbackCellArray.New(isolate, function.Shared);
         if (allocateNewFeedbackCell)
         {
+            // Factory::NewOneClosureCell.
             function.RawFeedbackCell = new FeedbackCell { Value = feedbackCellArray };
+            function.RawFeedbackCell.IncrementClosureCount();
         }
         else
         {

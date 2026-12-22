@@ -162,6 +162,7 @@ public sealed class MaglevCompilationJob
             {
                 OsrEntryPoint = IsOsr ? info.Toplevel.BytecodeAnalysis.OsrEntryPoint : -1,
                 NodeCount = info.Graph.NodeCount,
+                SpecializedToFunctionContext = info.SpecializeToFunctionContext,
             };
             if (MaglevNativeCodeGenerator.IsEnabled(Isolate) && TryGenerateNative(info, code))
             {

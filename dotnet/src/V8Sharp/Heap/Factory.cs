@@ -729,6 +729,7 @@ public sealed partial class Factory(Isolate isolate)
         {
             RawFeedbackCell = feedbackCell ?? FeedbackCell.ManyClosuresCell,
         };
+        feedbackCell?.IncrementClosureCount();
         return function;
     }
 
@@ -744,7 +745,11 @@ public sealed partial class Factory(Isolate isolate)
         Map map = Unsafe.As<Map>(context.NativeContext.Slots[shared.FunctionMapIndex]._obj!);
         // The class constructor maps have in-object fields (V8 keeps them in
         // the instance too): those take the general constructor.
-        if (map.GetInObjectProperties() != 0) return new JSFunction(map, shared, context) { RawFeedbackCell = feedbackCell };
+        if (map.GetInObjectProperties() != 0)
+        {
+            feedbackCell.IncrementClosureCount();
+            return new JSFunction(map, shared, context) { RawFeedbackCell = feedbackCell };
+        }
         return new JSFunction(map, shared, context, feedbackCell);
     }
 

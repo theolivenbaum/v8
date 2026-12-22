@@ -86,10 +86,6 @@ public sealed partial class MaglevGraphBuilder
                 break;
 
             // ---- Context slots ---------------------------------------------------------------------
-            // LoadAndCacheContextSlot caches a slot as a constant by its scope
-            // info's MaybeAssigned flag (never for var, which a generator's
-            // resumption can assign after an "immutable" load); without the
-            // context's scope info here every slot is cached as mutable.
             case Bytecode.LdaContextSlotNoCell:
             case Bytecode.LdaContextSlot:
             case Bytecode.LdaImmutableContextSlot:
@@ -982,15 +978,106 @@ public sealed partial class MaglevGraphBuilder
 
     // ---- Contexts --------------------------------------------------------------------------------
 
-    /// <summary>The context <paramref name="depth"/> levels up from <paramref name="context"/>, then slot <paramref name="index"/>.</summary>
+    /// <summary>The function's context: a constant when the code is specialized to it or the closure is known.</summary>
+    ValueNode? _entryContext;
+
+    /// <summary>
+    /// The heap context <paramref name="context"/> stands for: the constant
+    /// itself, or for the function's own context a closure's (every closure of
+    /// a function has the same chain of scopes, so its scope infos are what
+    /// V8's Graph::TryGetScopeInfo tracks). Null for contexts created by the code.
+    /// </summary>
+    Context? ExampleContext(ValueNode context) =>
+        context.IsConstant ? context.ConstantValue().HeapObjectOrNull as Context
+        : ReferenceEquals(context, _entryContext) ? _unit.Function?.Context
+        : null;
+
+    static Context ContextAtDepth(Context context, int depth)
+    {
+        while (depth-- > 0) context = context.Previous!;
+        return context;
+    }
+
+    /// <summary>MaglevReducer::GetContextMaybeAssigned.</summary>
+    static MaybeAssignedFlag GetContextMaybeAssigned(Context context, int index, out VariableMode mode)
+    {
+        mode = VariableMode.Const;
+        if (index < (int)Context.Field.MIN_CONTEXT_SLOTS) return MaybeAssignedFlag.kNotAssigned;
+        ScopeInfo scopeInfo = context.ScopeInfo;
+        int header = scopeInfo.ContextHeaderLength();
+        // V8Sharp: only the scope info's locals; its other slots (the
+        // extension, the function's name, a native or module context's own)
+        // are treated as assigned.
+        if (scopeInfo.ScopeType == ScopeType.REPL_MODE_SCOPE || index < header || index - header >= scopeInfo.ContextLocalCount)
+        {
+            mode = VariableMode.Var;
+            return MaybeAssignedFlag.kMaybeAssigned;
+        }
+        // Context allocated receivers in derived constructors could be
+        // initialized through super() calls in arrow functions or eval.
+        if (index == scopeInfo.ReceiverContextSlotIndex() && Common.Globals.IsDerivedConstructor(scopeInfo.FunctionKind))
+        {
+            return MaybeAssignedFlag.kMaybeAssigned;
+        }
+        mode = scopeInfo.ContextLocalMode(index - header);
+        return scopeInfo.ContextLocalMaybeAssignedFlag(index - header);
+    }
+
+    /// <summary>
+    /// TrySpecializeLoadContextSlotToFunctionContext: folds a slot that is
+    /// never assigned after its initialization.
+    /// </summary>
+    ValueNode? TrySpecializeLoadContextSlotToFunctionContext(Context context, int index, VariableMode mode)
+    {
+        JSValue value = context.Slots[index];
+        // Even though the context slot is immutable, the context might have
+        // escaped before the function to which it belongs has initialized the
+        // slot. We must be conservative and check if the value in the slot is
+        // currently the hole or undefined. Only if it is neither of these, can
+        // we be sure that it won't change anymore.
+        if (value.IsTheHole || value.IsUndefined) return null;
+        if (_info.IsConcurrent)
+        {
+            // The worker's read of the pair may have raced with the slot's
+            // initialization: compared again when the code is installed.
+            _info.Dependencies.Add(new CompilationDependency(null, 0, _ =>
+            {
+                JSValue now = context.Slots[index];
+                return ReferenceEquals(now._obj, value._obj) && BitConverter.DoubleToInt64Bits(now._num) == BitConverter.DoubleToInt64Bits(value._num);
+            }));
+        }
+        return GetConstant(value);
+    }
+
+    /// <summary>
+    /// BuildLoadContextSlot (GetContextAtDepth, LoadAndCacheContextSlot): the
+    /// context <paramref name="depth"/> levels up from <paramref name="context"/>, then slot <paramref name="index"/>.
+    /// </summary>
     /// <remarks>
     /// Load elimination (KnownNodeAspects::loaded_context_slots and, for
     /// immutable slots, loaded_context_constants): a slot loaded or stored
     /// since the last write that can reach it is not loaded again.
     /// </remarks>
-    ValueNode BuildLoadContextSlot(ValueNode context, int depth, int index, bool immutable = false)
+    ValueNode BuildLoadContextSlot(ValueNode context, int depth, int index)
     {
         context = GetTaggedValue(context);
+        bool immutable = false;
+        if (ExampleContext(context) is { } example)
+        {
+            example = ContextAtDepth(example, depth);
+            MaybeAssignedFlag assigned = GetContextMaybeAssigned(example, index, out VariableMode mode);
+            if (context.IsConstant)
+            {
+                if (assigned == MaybeAssignedFlag.kNotAssigned && TrySpecializeLoadContextSlotToFunctionContext(example, index, mode) is { } folded)
+                {
+                    return folded;
+                }
+                if (depth != 0) context = GetConstant(example);
+                depth = 0;
+            }
+            // (Not var: a generator's resumption can assign one after an "immutable" load.)
+            immutable = assigned == MaybeAssignedFlag.kNotAssigned && mode != VariableMode.Var;
+        }
         KnownNodeAspects known = _frame.Known;
         if (known.LoadedContextConstants.TryGetValue((context, depth, index), out ValueNode? constant)) return constant;
         if (known.LoadedContextSlots.TryGetValue((context, depth, index), out ValueNode? loaded)) return loaded;
@@ -1006,14 +1093,24 @@ public sealed partial class MaglevGraphBuilder
         return value;
     }
 
-    void BuildStoreContextSlot(ValueNode context, int depth, int index, ValueNode value) =>
+    void BuildStoreContextSlot(ValueNode context, int depth, int index, ValueNode value)
+    {
+        context = GetTaggedValue(context);
+        if (context.IsConstant && ExampleContext(context) is { } constant && depth != 0)
+        {
+            context = GetConstant(ContextAtDepth(constant, depth));
+            depth = 0;
+        }
+        // (The initialization of an immutable slot.)
+        _frame.Known.LoadedContextConstants.Remove((context, depth, index));
         AddNewNode(new Node(Opcode.StoreContextSlot)
         {
-            Inputs = [GetTaggedValue(context), GetTaggedValue(value)],
+            Inputs = [context, GetTaggedValue(value)],
             Int0 = index,
             Int1 = depth,
             Properties = OpProperties.kCanWrite | OpProperties.kNotIdempotent,
         });
+    }
 
     void SetCurrentContext(ValueNode context)
     {

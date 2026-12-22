@@ -206,6 +206,9 @@ public sealed class MaglevCode
     /// <summary>Code::marked_for_deoptimization: activations deoptimize lazily when control returns to them.</summary>
     public bool MarkedForDeoptimization;
 
+    /// <summary>The closure and its context are constants of the code (Code::is_context_specialized).</summary>
+    public bool SpecializedToFunctionContext { get; internal set; }
+
     public DeoptPoint[] DeoptPoints { get; internal set; } = [];
     /// <summary>The code was generated and jitted on the background compile thread.</summary>
     public bool CompiledConcurrently { get; internal set; }
