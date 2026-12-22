@@ -24,7 +24,8 @@ public enum ProgramShape
 
 /// <param name="FirstLine">The first line the minimizer may remove.</param>
 /// <param name="LastLine">The line after the last one it may remove.</param>
-public sealed record GeneratedProgram(string Source, int FirstLine, int LastLine);
+/// <param name="CallsItself">A function calls itself without end, so what the program does depends on the size of the stack.</param>
+public sealed record GeneratedProgram(string Source, int FirstLine, int LastLine, bool CallsItself);
 
 public sealed class ProgramGenerator
 {
@@ -89,9 +90,17 @@ public sealed class ProgramGenerator
     ulong _state;
     int _variables;
     int _functions;
+    /// <summary>The function whose body is being generated, or -1.</summary>
+    int _current = -1;
+    bool _callsItself;
+    readonly ProgramShape _shape;
     readonly StringBuilder _body = new();
 
-    ProgramGenerator(ulong seed) => _state = Math.Max(seed, 1);
+    ProgramGenerator(ulong seed, ProgramShape shape)
+    {
+        _state = Math.Max(seed, 1);
+        _shape = shape;
+    }
 
     ulong Next()
     {
@@ -109,7 +118,7 @@ public sealed class ProgramGenerator
 
     public static GeneratedProgram Generate(ulong seed, ProgramShape shape = ProgramShape.TopLevel)
     {
-        var g = new ProgramGenerator(seed);
+        var g = new ProgramGenerator(seed, shape);
         // Lumen counts v0 and f0 of the preamble out, so a first `let` redeclares v0 and
         // the whole program is a SyntaxError; not repeated in the shape that is ours.
         if (shape == ProgramShape.Function) g._variables = g._functions = 1;
@@ -139,7 +148,7 @@ public sealed class ProgramGenerator
         }
         string source = head + g._body + tail;
         int first = head.Count(c => c == '\n');
-        return new GeneratedProgram(source, first, first + g._body.ToString().Count(c => c == '\n'));
+        return new GeneratedProgram(source, first, first + g._body.ToString().Count(c => c == '\n'), g._callsItself);
     }
 
     string SmallNumber() => s_numbers[Below(s_numbers.Length)];
@@ -174,7 +183,11 @@ public sealed class ProgramGenerator
             }
             default:
             {
-                string f = _functions == 0 ? "f0" : "f" + Below(_functions);
+                // Lumen lets a function call itself; Function calls earlier ones only.
+                int callees = _shape == ProgramShape.Function && _current > 0 ? _current : _functions;
+                int callee = callees == 0 ? 0 : Below(callees);
+                if (callee == _current) _callsItself = true;
+                string f = "f" + callee;
                 string a = Expression(depth - 1), b = SmallNumber();
                 return $"{f}({a}, {b})";
             }
@@ -210,7 +223,9 @@ public sealed class ProgramGenerator
             case 5:
             {
                 int f = _functions++;
+                _current = f;
                 string e = Expression(2);
+                _current = -1;
                 // Sometimes the function contains a try.
                 Line(Chance(30)
                     ? $"function f{f}(a, b) {{ try {{ return ({e}) + a - b; }} catch (e) {{ return 'caught:' + e.constructor.name; }} }}"

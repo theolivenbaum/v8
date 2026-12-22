@@ -57,3 +57,26 @@ lumen/tests/json_stringify_deep.rs::stringify_deeply_nested_acyclic_objects#0	ga
 lumen/src/interpreter.rs::realm_module_failures_do_not_poison_other_realms#0	gap	ModuleLoader fails with KeyNotFoundException when a module graph that failed to parse is imported again (todo.md)
 lumen/src/tests.rs::memory_caps_convert_blowups_to_rangeerror#4	not-run	Spreads an array of 100 million elements: over 4 GB (V8 needs 35 s)
 lumen/src/snapshot.rs::roundtrip_diverse_constructs#8	host	The error for a missing module comes from the host
+lumen/src/tests.rs::shadow_realm_basic#10	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#11	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#12	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#2	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#3	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#4	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#5	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#6	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#7	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#8	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_basic#9	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_cross_calls#0	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_cross_calls#1	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_eval_scoping#0	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_eval_scoping#1	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_wrapped_fn#0	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_wrapped_fn#1	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_wrapped_fn#2	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_wrapped_fn#3	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_wrapped_fn#4	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_wrapped_fn#5	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_wrapped_function_copies_name_length#0	host	ClearScript has no callback for creating the context of a ShadowRealm
+lumen/src/tests.rs::shadow_realm_wrapped_function_copies_name_length#1	host	ClearScript has no callback for creating the context of a ShadowRealm

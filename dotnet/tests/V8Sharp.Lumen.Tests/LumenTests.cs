@@ -132,8 +132,8 @@ public class LumenTests
         {
             foreach (var shape in Enum.GetValues<ProgramShape>())
             {
-                string source = ProgramGenerator.Generate((ulong)(seed + k), shape).Source;
-                if (fuzzer.Check(source, out var d) != Verdict.Diverge) continue;
+                var program = ProgramGenerator.Generate((ulong)(seed + k), shape);
+                if (fuzzer.Check(program, out var d) != Verdict.Diverge) continue;
                 lock (failures) failures.Add(d!.Describe($"seed {seed + k} {shape}", 2000));
             }
         });

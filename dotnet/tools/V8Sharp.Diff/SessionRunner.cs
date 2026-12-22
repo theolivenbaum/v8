@@ -19,7 +19,7 @@ public sealed record StepResult(string Completion, string Output, string? Displa
 /// <summary>An engine in one flag configuration.</summary>
 public sealed class Configuration
 {
-    public const string BaseFlags = "--allow-natives-syntax --expose-gc";
+    public const string BaseFlags = "--allow-natives-syntax --expose-gc --harmony-shadow-realm --js-immutable-arraybuffer --js-nonextensible-applies-to-private";
 
     // Features the ported revision (15.6) ships and the oracle's 14.7 has behind a flag.
     const string OracleFlags = "--js-iterator-sequencing --js-iterator-join --js-esm-ns-reexport";

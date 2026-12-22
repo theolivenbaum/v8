@@ -65,7 +65,7 @@ int Fuzz()
         {
             ulong s = seed + (ulong)k;
             var program = ProgramGenerator.Generate(s, shape);
-            var verdict = fuzzer.Check(program.Source, out _);
+            var verdict = fuzzer.Check(program, out _);
             string? minimized = null;
             Difference? difference = null;
             if (verdict == Verdict.Diverge)
@@ -91,7 +91,7 @@ int Fuzz()
             }
         }
     });
-    Console.WriteLine($"{agreed} agree, {diverged} diverge, {skipped} over budget; seeds from {seed}, {clock.Elapsed.TotalMinutes:F1} minutes");
+    Console.WriteLine($"{agreed} agree, {diverged} diverge, {skipped} not comparable; seeds from {seed}, {clock.Elapsed.TotalMinutes:F1} minutes");
     return diverged == 0 ? 0 : 1;
 }
 

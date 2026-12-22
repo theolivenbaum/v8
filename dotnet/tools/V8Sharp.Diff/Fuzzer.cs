@@ -7,13 +7,22 @@ public enum Verdict
     Agree,
     Diverge,
 
-    /// <summary>An engine ran out of the time or memory budget: a generated program can run or grow without bound.</summary>
+    /// <summary>
+    /// Not comparable: a generated program can run, grow or recurse without bound, and
+    /// ran out of the time or memory budget or would overflow the stack.
+    /// </summary>
     Inconclusive,
 }
 
 public sealed class Fuzzer(IReadOnlyList<Configuration> configurations)
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(4);
+
+    public Verdict Check(GeneratedProgram program, out Difference? difference)
+    {
+        difference = null;
+        return program.CallsItself ? Verdict.Inconclusive : Check(program.Source, out difference);
+    }
 
     /// <summary>Compares V8 and every configuration on one program.</summary>
     public Verdict Check(string source, out Difference? difference)
