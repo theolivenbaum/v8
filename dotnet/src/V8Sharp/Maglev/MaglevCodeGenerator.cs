@@ -302,6 +302,8 @@ internal sealed partial class MaglevCodeGenerator
             _code.FastCall = frameless?.CreateFramelessDelegate() ??
                              type.GetMethod(fastCall.Name)!.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code);
             _code.FastCallArity = _fastCallArity;
+            _code.MaxFastArgc = MaglevFastCalls.IgnoresExtraArguments(_info.Toplevel.SharedFunctionInfo, _info.Toplevel.Bytecode)
+                ? int.MaxValue : _fastCallArity;
             _code.DirectEntryKind = frameless is null ? MaglevDirectEntryKind.Frameful
                 : frameless._lazyFrame ? MaglevDirectEntryKind.LazyFrame : MaglevDirectEntryKind.Frameless;
         }

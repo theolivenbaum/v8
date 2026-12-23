@@ -215,6 +215,8 @@ public sealed class ConsString : JSString
     }
 
     public override int Length => _length;
+    /// <summary>The contents once flattened, else null.</summary>
+    internal string? FlatOrNull => _flat;
     // ConsString::IsFlat: second()->length() == 0.
     public override bool IsFlat => _flat is not null || _second is null || _second.Length == 0;
     public JSString First => _first;

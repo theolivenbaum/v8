@@ -720,7 +720,7 @@ public static class BaselineCalls
         TArgs args) where TArgs : struct, ICallArguments
     {
         if (isolate.StackGuard.HasPendingInterrupts) isolate.StackGuard.HandleInterrupts();
-        if (args.Count <= code.FastCallArity)
+        if (args.Count <= code.MaxFastArgc)
         {
             // The code's direct entry (MaglevCalls, "Direct calls"): a lazy or
             // frameless entry builds no interpreter frame, as V8's Call builtin
@@ -766,7 +766,7 @@ public static class BaselineCalls
     {
         ref JSValue stack0 = ref MemoryMarshal.GetArrayDataReference(isolate.RegisterStack);
         Delegate fast = code.FastCall!;
-        int argc = args.Count;
+        int argc = code.PassedArgc(args.Count);
         return code.FastCallArity switch
         {
             0 => Unsafe.As<MaglevFastCall0>(fast)(isolate, function, argc, receiver),

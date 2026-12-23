@@ -83,6 +83,17 @@ public static class MaglevFastCalls
         new MaglevFastCall6(Generic),
     ];
 
+    /// <summary>
+    /// Whether a function can be called without the arguments beyond its
+    /// formal parameters: its code does not read them, and it is not a sloppy
+    /// normal function, whose f.arguments does
+    /// (Builtins.FunctionPrototypeLegacyArgumentsGetter). Deviation: V8 always
+    /// pushes every argument, which costs it one store each.
+    /// </summary>
+    public static bool IgnoresExtraArguments(SharedFunctionInfo shared, BytecodeArray bytecode) =>
+        !(shared.Kind == FunctionKind.NormalFunction && shared.LanguageMode == LanguageMode.Sloppy) &&
+        !MaglevCodeGenerator.ReadsActualArguments(bytecode);
+
     /// <summary>The generic entry with the arity of <paramref name="entry"/>.</summary>
     public static Delegate GenericEntryLike(Delegate entry) => GenericEntries[Array.IndexOf(DelegateTypes, entry.GetType())];
 
@@ -231,6 +242,18 @@ public sealed class MaglevCode
     public Delegate? FastCall;
     /// <summary>The formal parameter count of <see cref="FastCall"/> (-1 without one).</summary>
     public int FastCallArity = -1;
+    /// <summary>
+    /// The most arguments a call through <see cref="FastCall"/> may pass:
+    /// FastCallArity, or any number when nothing can observe the extra ones
+    /// (<see cref="MaglevFastCalls.IgnoresExtraArguments"/>). The entry gets
+    /// at most FastCallArity of them (<see cref="PassedArgc"/>).
+    /// </summary>
+    public int MaxFastArgc = -1;
+
+    /// <summary>The argument count (a construct's sign bit kept) the direct entry gets for a call with <paramref name="argc"/> arguments.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public int PassedArgc(int argc) =>
+        (argc & int.MaxValue) > FastCallArity ? FastCallArity | (argc & int.MinValue) : argc;
 
     /// <summary>How <see cref="FastCall"/> builds the callee's frame (MaglevCodeGenerator).</summary>
     public MaglevDirectEntryKind DirectEntryKind { get; internal set; }

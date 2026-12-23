@@ -3173,6 +3173,20 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
 - [ ] The JavaScript parsers of Web Tooling (40 passes, 3 runs, median ms per
   pass, before / after array literals and megamorphic ICs, V8): espree
   394 / 349, 55; esprima 315 / 288, 59; acorn 274 / 247, 60.
+  Per-function comparison with V8's machine code (perf on both, 2026-12-23):
+  no single function dominates; every small hot function (acorn's next,
+  readToken, readWord1, finishToken) costs 3 to 30 times V8's. V8 inlines most
+  of them into their callers, and one call here is about 100 instructions of
+  frame bookkeeping. Fixed: calls passing more arguments than the callee
+  declares built an interpreter frame (now the direct entry), and reads of a
+  flattened rope went through three virtual calls. Together 1 to 5% on acorn
+  and 4 to 8% on espree (median of each session's 3 runs, two sessions).
+  Measured without a gain: more inlining (depth 4 or 8, budget 920 or 2500):
+  RyuJIT's code for the larger methods is as slow or slower, acorn up to 25%.
+  Open: functions with more than 6 parameters have no direct entry
+  (espree's parsePropertyValue: 15 to 30% inclusive goes through it); GC write barriers are 7%
+  of espree, mostly arguments and frame data stored in the register stack;
+  the lazy frame's prologue (MaglevCodeGenerator.EmitLazyPrologue).
 - [ ] `Array.prototype.shift` on a large array moves the whole backing store;
       V8 left-trims it in constant time. A queue drained with shift() is
       quadratic (jshint's token queue: 165 million element moves and about 14%

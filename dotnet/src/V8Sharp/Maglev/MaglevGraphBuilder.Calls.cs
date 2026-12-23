@@ -479,7 +479,12 @@ public sealed partial class MaglevGraphBuilder
         if (formal > MaglevFastCalls.kMaxArity) return null;
         // The direct entry's arity (MaglevCodeGenerator.DefineFastCallEntry).
         if (MaglevCodeGenerator.ReadsActualArguments(bytecode)) formal = MaglevFastCalls.kMaxArity;
-        if (args.Length > formal) return null;
+        if (args.Length > formal)
+        {
+            // (The extra arguments are evaluated; nothing can observe them.)
+            if (!MaglevFastCalls.IgnoresExtraArguments(shared, bytecode)) return null;
+            args = args[..formal];
+        }
         var info = new KnownCallInfo
         {
             Target = target,

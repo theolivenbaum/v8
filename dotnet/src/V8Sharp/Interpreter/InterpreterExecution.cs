@@ -46,7 +46,7 @@ public static partial class InterpreterExecution
         // one builds no interpreter frame), as V8's Call builtin jumps to the
         // closure's optimized code.
         if (!isConstruct && function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } maglevCode } &&
-            arguments.Length <= maglevCode.FastCallArity)
+            arguments.Length <= maglevCode.MaxFastArgc)
         {
             return Maglev.MaglevCalls.InvokeFastCall(isolate, maglevCode, function, receiver, arguments);
         }
@@ -82,7 +82,7 @@ public static partial class InterpreterExecution
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) isolate.StackOverflow();
         // Maglev code: its direct entry (as Invoke).
         if (!isConstruct && function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } maglevCode } &&
-            argc <= maglevCode.FastCallArity)
+            argc <= maglevCode.MaxFastArgc)
         {
             return Maglev.MaglevCalls.InvokeFastCall(isolate, maglevCode, function, receiver, argsStart, argc, argc);
         }

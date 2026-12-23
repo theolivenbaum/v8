@@ -33,7 +33,7 @@ public static class MaglevCalls
                     {
                         receiver = InterpreterCalls.ConvertReceiver(isolate, function, receiver);
                     }
-                    if (argc <= code.FastCallArity) return InvokeFastCall(isolate, code, function, receiver, argsStart, argc, argc);
+                    if (argc <= code.MaxFastArgc) return InvokeFastCall(isolate, code, function, receiver, argsStart, argc, argc);
                     if (!code.IsFrameEntryReady(isolate))
                     {
                         return InterpreterExecution.InvokeFromRegisters(isolate, function, receiver, argsStart, argc, JSValue.Undefined, false);
@@ -304,7 +304,7 @@ public static class MaglevCalls
         JSValue a0, JSValue a1, JSValue a2, JSValue a3, JSValue a4, JSValue a5)
     {
         var function = Unsafe.As<JSFunction>(target._obj!);
-        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } code } && argc <= code.FastCallArity)
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } code } && argc <= code.MaxFastArgc)
         {
             int stubStart = isolate.AllocateRegisters(InterpreterCalls.kConstructStubFrameSlots);
             // The direct entry (argc's sign bit: a construct, new.target in the isolate).
@@ -334,7 +334,7 @@ public static class MaglevCalls
     static bool TryGetFastCallee(Isolate isolate, JSValue callee, ref JSValue receiver, int argc, out JSFunction function,
         out MaglevCode code)
     {
-        if (AsJSFunction(callee) is { } f && f.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } c } && argc <= c.FastCallArity)
+        if (AsJSFunction(callee) is { } f && f.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } c } && argc <= c.MaxFastArgc)
         {
             SharedFunctionInfo shared = f.Shared;
             if (!shared.IsClassConstructor)
@@ -370,6 +370,7 @@ public static class MaglevCalls
     static JSValue InvokeFastCallValues(Isolate isolate, MaglevCode code, JSFunction function, JSValue receiver, int argc, JSValue a0,
         JSValue a1, JSValue a2, JSValue a3, JSValue a4, JSValue a5)
     {
+        argc = code.PassedArgc(argc);
         Delegate fast = code.FastCall!;
         return code.FastCallArity switch
         {
@@ -387,6 +388,7 @@ public static class MaglevCalls
     static JSValue InvokeFastCallValues(Isolate isolate, MaglevCode code, JSFunction function, JSValue receiver, int argc, JSValue a0,
         JSValue a1, JSValue a2)
     {
+        argc = code.PassedArgc(argc);
         Delegate fast = code.FastCall!;
         return code.FastCallArity switch
         {
@@ -403,7 +405,7 @@ public static class MaglevCalls
     /// <summary>A call with the arguments in a span through the callee's direct entry (MaglevCode.FastCall).</summary>
     internal static JSValue InvokeFastCall(Isolate isolate, MaglevCode code, JSFunction function, JSValue receiver, ReadOnlySpan<JSValue> args)
     {
-        int argc = args.Length;
+        int argc = code.PassedArgc(args.Length);
         JSValue A(ReadOnlySpan<JSValue> a, int i) => i < a.Length ? a[i] : default;
         Delegate fast = code.FastCall!;
         return code.FastCallArity switch
@@ -424,6 +426,7 @@ public static class MaglevCalls
     internal static JSValue InvokeFastCall(Isolate isolate, MaglevCode code, JSFunction function, JSValue receiver, int argsStart, int argc,
         int passedArgc)
     {
+        passedArgc = code.PassedArgc(passedArgc);
         JSValue[] stack = isolate.RegisterStack;
         JSValue A(int i) => i < argc ? stack[argsStart + i] : default;
         Delegate fast = code.FastCall!;
@@ -464,7 +467,7 @@ public static class MaglevCalls
         JSValue result;
         if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } code } vector)
         {
-            if (argc <= code.FastCallArity)
+            if (argc <= code.MaxFastArgc)
             {
                 // The direct entry (argc's sign bit: a construct, new.target in the isolate).
                 isolate.MaglevNewTarget = newTarget;

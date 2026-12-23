@@ -773,14 +773,22 @@ public static class MaglevBuiltins
     [MethodImpl(Inline)]
     public static int StringLength(JSValue s) => 
         // (A flat string's length without a virtual call; ropes and slices are rarer.)
-        s._obj.AsSeqString() is { } seq ? seq.Value.Length : Unsafe.As<JSString>(s._obj!).Length;
+        s._obj.AsSeqString() is { } seq ? seq.Value.Length : NonSeqLength(Unsafe.As<JSString>(s._obj!));
+
+    [MethodImpl(Outline)]
+    static int NonSeqLength(JSString s) => s.AsConsString() is { } cons ? cons.Length : s.Length;
 
     [MethodImpl(Inline)]
     public static int StringCharCodeAt(JSValue s, int index)
     {
         JSString str = Unsafe.As<JSString>(s._obj!);
-        return str.AsSeqString() is { } seq ? seq.Value[index] : str.Get(index);
+        return str.AsSeqString() is { } seq ? seq.Value[index] : ConsCharCodeAt(str, index);
     }
+
+    /// <summary>A flattened rope's character without virtual calls (StringCharCodeAt's loop over cons strings with an empty second part).</summary>
+    [MethodImpl(Outline)]
+    static int ConsCharCodeAt(JSString str, int index) =>
+        str.AsConsString() is { FlatOrNull: { } flat } ? flat[index] : str.Get(index);
 
     /// <summary>StringAt: the one-character string at an index the code checked (as LoadIndexedString).</summary>
     public static JSValue StringAt(Isolate isolate, JSValue s, int index) =>

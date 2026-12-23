@@ -655,6 +655,13 @@ for now, to be revisited when the reason goes away.
   configuration uses 100 and 0.95 and leaves the rest to Turbofan.
   Measured (octane-steady, 2026-10-03): +3% geomean on Richards, DeltaBlue,
   RayTrace, EarleyBoyer, Crypto.
+- Extra arguments: a call with more arguments than the callee's formal
+  parameters drops the extra ones (after evaluating them) when nothing can
+  observe them (`MaglevFastCalls.IgnoresExtraArguments`: the code reads no
+  `arguments` or rest parameter, and the callee is not a sloppy normal
+  function, whose `f.arguments` exposes them). V8 always pushes every
+  argument. Here the direct entry takes a fixed number of parameters, and
+  such calls would otherwise build an interpreter frame.
 - Parameter assignments (of the function and of inlined functions) stay in
   IL locals and are written to the frame only before nodes that can observe
   the frame's parameters (calls, allocation of arguments objects):
