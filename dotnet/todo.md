@@ -3231,8 +3231,12 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
     checks. These now compare the exact class or instance type inline: 0.9 and
     2.1% left in two profiles. First pass 2% shorter in babel at the median of
     eight runs and unchanged in acorn, both within noise.
-  - Open: regexps compile to native code on first use, as in V8, but on the main
-    thread through RyuJIT: 2%.
+  - Tried without a gain: interpreting regexps longer before compiling them on
+    the main thread (2% of babel's first pass; the default is one
+    interpreted execution, JSRegExp.kDefaultTierUpTicks). 20 and 100
+    executions against 1, five or six paired rounds: first pass between 3%
+    shorter and 10% longer over babel, prettier, coffeescript and terser. A
+    first run of four rounds had shown 5 to 16% shorter for 100.
 - Keyed reads in babel's first pass (2026-12-23): 15% of main-thread samples were
   megamorphic `obj[key]`, 5.3 million of them in load and first pass, 59% on
   dictionary-mode objects. The path was right but ran through five methods, which
