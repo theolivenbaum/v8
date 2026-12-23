@@ -880,8 +880,17 @@ public sealed class KeyedLoadIC : IC
     /// elements in bounds; V8 also loads dictionary elements, holes and
     /// out-of-bounds keys inline (GenericElementLoad), here the runtime does.
     /// </summary>
-    static JSValue LoadGeneric(Isolate isolate, FeedbackVector vector, int slot, JSValue obj, JSValue key)
+    internal static JSValue LoadGeneric(Isolate isolate, FeedbackVector vector, int slot, JSValue obj, JSValue key)
     {
+        if (key._obj.AsJSString() is { } keyText && obj._obj.AsJSObject() is { } ordinary)
+        {
+            // TryInternalizeString: a key built at run time does not use the stub cache.
+            JSString? uniqueKey = keyText.IsInternalized ? keyText : isolate.StringTable.TryLookupExisting(keyText);
+            if (uniqueKey is not null && TryLoadGenericFast(ordinary, uniqueKey, useStubCache: ReferenceEquals(uniqueKey, keyText), out JSValue fastResult))
+            {
+                return fastResult;
+            }
+        }
         // Smis, null and undefined, and receivers requiring non-standard element
         // accesses (strings and string wrappers, proxies, interceptors, access
         // checks) are the runtime's.
@@ -911,6 +920,53 @@ public sealed class KeyedLoadIC : IC
         // TryToName: an array index string is an element key.
         if (name.AsJSString() is { } nameString && nameString.AsArrayIndex(out _)) return RuntimeLoad(isolate, obj, key);
         return GenericPropertyLoad(isolate, vector, slot, receiver, name, key, useStubCache);
+    }
+
+    /// <summary>
+    /// KeyedLoadICGeneric's common case in one method (V8's is one stub): an
+    /// internalized string that is no array index, read from an ordinary
+    /// object or its prototype chain. False for everything GenericPropertyLoad
+    /// treats specially: accessors, the stub cache (a name that is not an own
+    /// property of a fast receiver), typed arrays and special receivers.
+    /// </summary>
+    static bool TryLoadGenericFast(JSObject receiver, JSString name, bool useStubCache, out JSValue result)
+    {
+        uint field = name.RawHashField;
+        // TryToName: an array index string is an element key.
+        if (!Name.IsHashFieldComputed(field) || Name.IsIntegerIndex(field)) goto Slow;
+        uint hash = field >> Name.HashShift;
+        JSObject holder = receiver;
+        while (true)
+        {
+            Map map = holder.Map;
+            if (!Map.HasOrdinaryNamedLookup(map)) goto Slow;
+            if (map.IsDictionaryMap)
+            {
+                switch (holder.PropertyDictionary.TryGetData(name, hash, out result))
+                {
+                    case NameDictionary.LookupState.kData: return true;
+                    case NameDictionary.LookupState.kAccessor: goto Slow;
+                }
+            }
+            else
+            {
+                DescriptorArray descriptors = map.InstanceDescriptors;
+                InternalIndex descriptor = descriptors.Search(name, map.NumberOfOwnDescriptors);
+                if (descriptor.IsFound) return TryLoadFastOwnProperty(map, descriptors, descriptor, holder, out result);
+                if (useStubCache && ReferenceEquals(holder, receiver)) goto Slow;
+            }
+            JSReceiver? proto = map.Prototype;
+            if (proto is null)
+            {
+                result = JSValue.Undefined;
+                return true;
+            }
+            if (proto.AsJSObject() is not { } next) goto Slow;
+            holder = next;
+        }
+    Slow:
+        result = default;
+        return false;
     }
 
     /// <summary>AccessorAssembler::GenericPropertyLoad for a lookup start object that is not special.</summary>

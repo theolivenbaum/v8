@@ -3219,6 +3219,14 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   babylon 29.7, uglify-js 30.7, typescript 30.9, postcss 33.0, terser 35.9,
   buble 41.9. One program's median differs by up to 2x between rounds
   (babylon 198 to 412 ms).
+- Keyed reads in babel's first pass (2026-12-23): 15% of main-thread samples were
+  megamorphic `obj[key]`, 5.3 million of them in load and first pass, 59% on
+  dictionary-mode objects. The path was right but ran through five methods, which
+  first-pass (ReadyToRun) code calls through stubs. The common case is now one
+  method (KeyedLoadIC.TryLoadGenericFast), entered straight from
+  GetKeyedPropertySlow: first pass 2.90 s to 2.71 s (medians of six alternating
+  runs). Micro-benchmark, own properties 30 to 22 ns (V8: 18), dictionary 32 to
+  27 (V8: 9); absent names and names on a prototype are unchanged.
 - First pass of Web Tooling, where it goes (2026-12-23; acorn 1.4 s, babel 3.5 s,
   prettier 1.5 s, V8 0.2, 0.7, 0.2 s):
   - Compile time is not what limits it. With compiles that take no time (the

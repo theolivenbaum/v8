@@ -337,6 +337,32 @@ public sealed class NameDictionary : HashTableBase
         }
     }
 
+    public enum LookupState { kNotFound, kData, kAccessor }
+
+    /// <summary>
+    /// NameDictionaryLookup and LoadPropertyFromDictionary: the value of a data
+    /// property, by the name's computed hash.
+    /// </summary>
+    public LookupState TryGetData(Name key, uint hash, out JSValue value)
+    {
+        JSValue[] keys = _keys;
+        int count = 1;
+        int entry = FirstProbe(hash, keys.Length);
+        while (true)
+        {
+            HeapObject? element = keys[entry]._obj;
+            if (ReferenceEquals(element, key)) break;
+            if (element is null)
+            {
+                value = default;
+                return LookupState.kNotFound;
+            }
+            entry = NextProbe(entry, count++, keys.Length);
+        }
+        value = _values[entry];
+        return _details[entry].Kind == PropertyKind.Data ? LookupState.kData : LookupState.kAccessor;
+    }
+
     /// <summary>BaseNameDictionary::NextEnumerationIndex (renumbers when the index overflows).</summary>
     public static int NextEnumerationIndex(Isolate isolate, NameDictionary dictionary)
     {

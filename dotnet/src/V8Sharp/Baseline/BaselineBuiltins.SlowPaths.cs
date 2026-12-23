@@ -397,6 +397,8 @@ public static partial class BaselineBuiltins
                 break;
             }
         }
+        // KeyedLoadIC_Megamorphic, without the monomorphic and polymorphic checks.
+        if (ReferenceEquals(fv.Slots[slot]._obj, ReadOnlyRoots.megamorphic_symbol)) return KeyedLoadIC.LoadGeneric(isolate, fv, slot, obj, key);
         return KeyedLoadIC.Load(isolate, fv, slot, obj, key);
     }
 

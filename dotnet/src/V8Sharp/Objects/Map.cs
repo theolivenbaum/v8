@@ -876,6 +876,18 @@ public sealed class Map : HeapObject
         return result || map.HasNamedInterceptor || map.IsAccessCheckNeeded;
     }
 
+    /// <summary>
+    /// Receivers whose named properties are plain descriptors or dictionary
+    /// entries: no special or custom elements receiver and no typed array.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static bool HasOrdinaryNamedLookup(Map map)
+    {
+        InstanceType type = map.InstanceType;
+        return type is >= InstanceType.JSObjectType and < InstanceType.JSModuleNamespaceType && type != InstanceType.JSTypedArrayType &&
+               (map.BitField & (Bits1.HasNamedInterceptorBit | Bits1.HasIndexedInterceptorBit | Bits1.IsAccessCheckNeededBit)) == 0;
+    }
+
     /// <summary>IsCustomElementsReceiverMap: receivers with non-ordinary element access.</summary>
     public static bool IsCustomElementsReceiverMap(Map map) =>
         map.InstanceType <= InstanceType.JSPrimitiveWrapperType || IsSpecialReceiverMap(map) || map.HasIndexedInterceptor;
