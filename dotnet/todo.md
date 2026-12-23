@@ -1172,6 +1172,27 @@ Conformance at the end of the pass (98e54502): V8Sharp.Tests 1061/1061
 newly passing; test262 95123 run, 0 newly failing, 0 newly passing (both
 under the shared lock, 2 jobs each, run side by side); bytecode goldens
 pass (bytecode generation untouched by the pass).
+Parser pass: what runs while a program loads (2026-12-23). While loading, the
+engine still runs as precompiled (ReadyToRun) code, where a read of a `static
+readonly` array goes through a class initialization helper and a thread static
+through a slow lookup.
+
+- Scanner, token and character tables are constant data (`ParserTables`,
+  checked against their builders by `ParserTablesTest`); the preparser's list
+  pool is on the parser; the identifier loop is written out in the scanner;
+  `AstStringTable` keeps the hashes in its slots; a known one-byte string that
+  does not start with a digit skips the array-index parse; the script cache
+  samples sources over `kMaxHashCalcLength` instead of hashing all of them
+  (a hit still compares the whole source).
+- Pre-parsing the 32.7M character Web Tooling bundle in precompiled code:
+  763 -> 664 ms (mean of the faster half of 36 passes, call counting off). Loading the bundle
+  (12 loads each, alternating): median 2704 -> 2497 ms; V8 1288 ms. Default
+  pre-parse curve, ms: 927/1483/1675/1140/636/596/531 -> 940/1474/1659/1127/
+  681/570/522; V8 about 350 throughout. So with .NET's defaults the repeated
+  pre-parse did not get faster: its passes 2-4 run the instrumented tier.
+- Left: the parser's profile is flat (largest: identifiers 8%, single tokens
+  7%, write barriers 7%, string table 6%, call thunks 5.5%).
+
 Tenth interpreter performance pass: the main loop back under RyuJIT's
 inlining limit (2026-12-23).
 

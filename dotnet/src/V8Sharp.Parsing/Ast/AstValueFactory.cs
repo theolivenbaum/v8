@@ -36,7 +36,7 @@ public sealed class AstRawString
     // The internalized heap string, set by the engine (V8: string_ / set_string).
     public object? string_ { get; private set; }
 
-    internal AstRawString(string value, bool isOneByte) : this(value, isOneByte, AstStringTable.Hash(value, isOneByte)) { }
+    internal AstRawString(string value, bool isOneByte) : this(value, isOneByte, AstStringTable.Hash(value, HashSeed.Default, isOneByte)) { }
 
     internal AstRawString(string value, bool isOneByte, uint rawHashField)
     {
@@ -124,7 +124,7 @@ public sealed class AstRawString
     public bool IsPrivateName() => length() > 0 && FirstCharacter() == '#';
 
     // For storing AstRawStrings in a hash map.
-    public uint Hash() => _rawHashField >> NameHashField.HashBits.kShift;
+    public uint Hash() => _rawHashField >> NameHashField.kHashShift;
 
     public uint raw_hash_field() => _rawHashField;
 
@@ -334,6 +334,7 @@ public sealed class AstValueFactory
     // probed first, so a compile does not copy it.
     private readonly AstStringTable _constantsTable;
     private readonly AstStringTable _stringTable;
+    private readonly HashSeed _hashSeed = HashSeed.Default;
 
     // Strings created by this factory, in creation order (V8: strings_ list).
     private AstRawString? _strings;
@@ -368,7 +369,7 @@ public sealed class AstValueFactory
                 return _stringConstants.one_character_string(key);
             }
         }
-        uint hash = AstStringTable.Hash(literal, isOneByte);
+        uint hash = AstStringTable.Hash(literal, _hashSeed, isOneByte);
         AstRawString? existing = _constantsTable.Lookup(literal, hash) ?? _stringTable.Lookup(literal, hash);
         if (existing != null) return existing;
         var result = new AstRawString(literal.ToString(), isOneByte, hash);
@@ -492,57 +493,66 @@ public sealed class AstValueFactory
 
 // The AstValueFactory's string table (V8: a base::CustomMatcherHashMap keyed
 // by the string's hash and contents). Open addressing with linear probing over
-// a power-of-two array of the strings, which carry their hash.
+// a power-of-two array of the strings with their hashes (as V8's map entries),
+// so that a probe reads only the strings whose hash matches.
 internal sealed class AstStringTable
 {
-    private AstRawString?[] _slots;
+    private struct Slot
+    {
+        public AstRawString? String;
+        public uint Hash;
+    }
+
+    private Slot[] _slots;
     private int _count;
 
-    public AstStringTable(int capacity = 256) => _slots = new AstRawString?[capacity];
+    public AstStringTable(int capacity = 256) => _slots = new Slot[capacity];
 
     // The raw hash field V8's AstValueFactory computes (StringHasher::
     // HashSequentialString with the hash seed; one-byte literals are not
     // scanned for their width again).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static uint Hash(ReadOnlySpan<char> s, bool isOneByte) =>
-        StringHasher.HashSequentialString(s, HashSeed.Default, isOneByte);
+    public static uint Hash(ReadOnlySpan<char> s, HashSeed seed, bool isOneByte) =>
+        StringHasher.HashSequentialString(s, seed, isOneByte);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int FirstProbe(uint rawHashField, int mask) => (int)(rawHashField >> NameHashField.HashBits.kShift) & mask;
+    private static int FirstProbe(uint rawHashField, int mask) => (int)(rawHashField >> NameHashField.kHashShift) & mask;
 
     public AstRawString? Lookup(ReadOnlySpan<char> literal, uint hash)
     {
-        AstRawString?[] slots = _slots;
+        Slot[] slots = _slots;
         int mask = slots.Length - 1;
         for (int i = FirstProbe(hash, mask); ; i = (i + 1) & mask)
         {
-            AstRawString? s = slots[i];
+            ref Slot slot = ref slots[i];
+            AstRawString? s = slot.String;
             if (s == null) return null;
-            if (s.raw_hash_field() == hash && literal.SequenceEqual(s.Value)) return s;
+            if (slot.Hash == hash && literal.SequenceEqual(s.Value)) return s;
         }
     }
 
     public void Add(AstRawString s)
     {
         if ((_count + 1) * 2 > _slots.Length) Grow();
-        Insert(_slots, s);
+        Insert(_slots, s, s.raw_hash_field());
         _count++;
     }
 
-    private static void Insert(AstRawString?[] slots, AstRawString s)
+    private static void Insert(Slot[] slots, AstRawString s, uint hash)
     {
         int mask = slots.Length - 1;
-        int i = FirstProbe(s.raw_hash_field(), mask);
-        while (slots[i] != null) i = (i + 1) & mask;
-        slots[i] = s;
+        int i = FirstProbe(hash, mask);
+        while (slots[i].String != null) i = (i + 1) & mask;
+        slots[i].String = s;
+        slots[i].Hash = hash;
     }
 
     private void Grow()
     {
-        var slots = new AstRawString?[_slots.Length * 2];
-        foreach (AstRawString? s in _slots)
+        var slots = new Slot[_slots.Length * 2];
+        foreach (ref readonly Slot slot in _slots.AsSpan())
         {
-            if (s != null) Insert(slots, s);
+            if (slot.String != null) Insert(slots, slot.String, slot.Hash);
         }
         _slots = slots;
     }

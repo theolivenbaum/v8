@@ -213,7 +213,7 @@ public abstract partial class ParserBase<TImpl, TExpression, TIdentifier, TState
         default_eager_compile_hint_ = FunctionLiteral.EagerCompileHint.kShouldLazyCompile;
         compile_hints_magic_enabled_ = compile_hints_magic_enabled;
         compile_hints_per_function_magic_enabled_ = compile_hints_per_function_magic_enabled;
-        pointer_buffer_ = new List<object>(32);
+        pointer_buffer_ = new PointerBuffer(32);
         variable_buffer_ = new List<(VariableProxy, int)>(32);
         stack_limit_ = GetCurrentStackPosition() - (nint)Math.Min(
             (long)Math.Max(v8_flags.stack_size, 1) * 1024 * kManagedStackBytesPerV8Byte, int.MaxValue);

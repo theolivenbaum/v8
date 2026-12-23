@@ -189,4 +189,9 @@ public class CharPredicatesTest
       EXPECT_FALSE(IsIdentifierStart(0x1F4A9));  // Category So
       EXPECT_FALSE(IsIdentifierPart(0x1F4A9));
     }
+
+    // kOneByteCharFlags is constant data; BuildTable is what V8 computes it with.
+    [Fact]
+    public void OneByteCharFlagsMatchTheirBuilder() =>
+        Assert.Equal(BuildTable(), kOneByteCharFlags.ToArray());
 }

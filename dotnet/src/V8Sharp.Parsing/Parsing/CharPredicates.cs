@@ -23,8 +23,6 @@ public static class CharPredicates
     private const byte kIsWhiteSpaceOrLineTerminator = 1 << 3;
     private const byte kMaybeLineEnd = 1 << 4;
 
-    private static readonly byte[] s_oneByteCharFlags = BuildOneByteCharFlagsTable();
-
     private static bool IsOneByteIDStart(int c) =>
         c == 0x0024 || (c >= 0x0041 && c <= 0x005A) || c == 0x005F ||
         (c >= 0x0061 && c <= 0x007A) || c == 0x00AA || c == 0x00B5 ||
@@ -40,7 +38,7 @@ public static class CharPredicates
 
     private static bool IsOneByteWhitespace(int c) => c == '\t' || c == '\v' || c == '\f' || c == ' ' || c == 0xA0;
 
-    private static byte[] BuildOneByteCharFlagsTable()
+    internal static byte[] BuildOneByteCharFlagsTable()
     {
         var table = new byte[256];
         for (int c = 0; c < 256; c++)
@@ -100,35 +98,35 @@ public static class CharPredicates
     public static bool IsIdentifierStart(int c)
     {
         if ((uint)c > 255) return IsIdentifierStartSlow(c);
-        return (s_oneByteCharFlags[c] & kIsIdentifierStart) != 0;
+        return (ParserTables.OneByteCharFlags[c] & kIsIdentifierStart) != 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsIdentifierPart(int c)
     {
         if ((uint)c > 255) return IsIdentifierPartSlow(c);
-        return (s_oneByteCharFlags[c] & kIsIdentifierPart) != 0;
+        return (ParserTables.OneByteCharFlags[c] & kIsIdentifierPart) != 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsWhiteSpace(int c)
     {
         if ((uint)c > 255) return IsWhiteSpaceSlow(c);
-        return (s_oneByteCharFlags[c] & kIsWhiteSpace) != 0;
+        return (ParserTables.OneByteCharFlags[c] & kIsWhiteSpace) != 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsWhiteSpaceOrLineTerminator(int c)
     {
         if ((uint)c > 255) return IsWhiteSpaceOrLineTerminatorSlow(c);
-        return (s_oneByteCharFlags[c] & kIsWhiteSpaceOrLineTerminator) != 0;
+        return (ParserTables.OneByteCharFlags[c] & kIsWhiteSpaceOrLineTerminator) != 0;
     }
 
     public static bool IsWhiteSpaceOrLineTerminatorSlow(int c) => IsWhiteSpaceSlow(c) || IsLineTerminator(c);
 
     public static bool IsLineTerminatorSequence(int c, int next)
     {
-        if ((s_oneByteCharFlags[(byte)c] & kMaybeLineEnd) != 0)
+        if ((ParserTables.OneByteCharFlags[(byte)c] & kMaybeLineEnd) != 0)
         {
             if (c == '\n') return true;
             if (c == '\r') return next != '\n';

@@ -320,13 +320,8 @@ public static class TokenInfo
     private const byte IsKeywordBit = 1;
     private const byte IsPropertyNameBit = 2;
 
-    internal static readonly byte[] s_tokenFlags = BuildFlags();
-    // precedence_[0] for accept_IN == false, precedence_[1] for accept_IN = true.
-    internal static readonly sbyte[] s_precedenceNoIn = BuildPrecedence(false);
-    internal static readonly sbyte[] s_precedenceIn = BuildPrecedence(true);
-    internal static readonly byte[] s_stringLength = BuildStringLength();
-
-    private static byte[] BuildFlags()
+    // The builders of ParserTables' token tables.
+    internal static byte[] BuildFlags()
     {
         var flags = new byte[(int)Token.NumTokens];
         for (int i = 0; i < flags.Length; i++)
@@ -340,7 +335,7 @@ public static class TokenInfo
         return flags;
     }
 
-    private static sbyte[] BuildPrecedence(bool acceptIn)
+    internal static sbyte[] BuildPrecedence(bool acceptIn)
     {
         var p = new sbyte[(int)Token.NumTokens];
         for (int i = 0; i < p.Length; i++)
@@ -348,7 +343,7 @@ public static class TokenInfo
         return p;
     }
 
-    private static byte[] BuildStringLength()
+    internal static byte[] BuildStringLength()
     {
         var p = new byte[(int)Token.NumTokens];
         for (int i = 0; i < p.Length; i++)
@@ -365,9 +360,9 @@ public static class TokenInfo
         // (e.g. "kLessThan" for the token kLessThan).
         public static string Name(Token token) => s_table[(int)token].Name;
 
-        public static bool IsKeyword(Token token) => (s_tokenFlags[(int)token] & IsKeywordBit) != 0;
+        public static bool IsKeyword(Token token) => (ParserTables.TokenFlags[(int)token] & IsKeywordBit) != 0;
 
-        public static bool IsPropertyName(Token token) => (s_tokenFlags[(int)token] & IsPropertyNameBit) != 0;
+        public static bool IsPropertyName(Token token) => (ParserTables.TokenFlags[(int)token] & IsPropertyNameBit) != 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsValidIdentifier(Token token, LanguageMode language_mode, bool is_generator, bool disallow_await)
@@ -415,12 +410,12 @@ public static class TokenInfo
         // have a (unique) string (e.g. a kIdentifier).
         public static string? StringOf(Token token) => s_table[(int)token].Str;
 
-        public static byte StringLength(Token token) => s_stringLength[(int)token];
+        public static byte StringLength(Token token) => ParserTables.StringLength[(int)token];
 
         // Returns the precedence > 0 for binary and compare
         // operators; returns 0 otherwise.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int Precedence(Token token, bool accept_IN)
-            => accept_IN ? s_precedenceIn[(int)token] : s_precedenceNoIn[(int)token];
+            => accept_IN ? ParserTables.PrecedenceIn[(int)token] : ParserTables.PrecedenceNoIn[(int)token];
     }
 }
