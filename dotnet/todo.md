@@ -3219,6 +3219,20 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   babylon 29.7, uglify-js 30.7, typescript 30.9, postcss 33.0, terser 35.9,
   buble 41.9. One program's median differs by up to 2x between rounds
   (babylon 198 to 412 ms).
+- .NET runtime in babel's first pass (2026-12-23): 10 to 14% of main-thread samples.
+  - The largest part, 5.3% plus about 2% of thread-local lookups, is TieredPGO's
+    block counter (a random step and an atomic add per branch while a method
+    is in its instrumented tier). As a diagnosis, DOTNET_TieredPGO=0 makes the first
+    pass 8% shorter in babel and 12% in acorn (medians of five runs), but the
+    steady state was measured slower without it, so the default stays.
+    A shorter DOTNET_TC_CallCountingDelayMs is slower with PGO.
+  - Done: the type-cast helpers, 5.1% of samples with their counters, half of it
+    JSReceiver.PropertyDictionary's two casts, then WeakMap's receiver and key
+    checks. These now compare the exact class or instance type inline: 0.9 and
+    2.1% left in two profiles. First pass 2% shorter in babel at the median of
+    eight runs and unchanged in acorn, both within noise.
+  - Open: regexps compile to native code on first use, as in V8, but on the main
+    thread through RyuJIT: 2%.
 - Keyed reads in babel's first pass (2026-12-23): 15% of main-thread samples were
   megamorphic `obj[key]`, 5.3 million of them in load and first pass, 59% on
   dictionary-mode objects. The path was right but ran through five methods, which

@@ -120,13 +120,29 @@ public abstract partial class JSReceiver : HeapObject
         get => !Map.IsDictionaryMap;
     }
 
+    /// <summary>
+    /// The dictionary, checked by its exact (sealed) class inline: a cast calls
+    /// a runtime helper that .NET instruments while an application warms up.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal T LastField<T>() where T : HashTableBase
+    {
+        JSValue[] f = _fields;
+        if (f.Length != 0 && f[^1]._obj is { } last && last.GetType() == typeof(T)) return Unsafe.As<T>(last);
+        ThrowNoDictionary();
+        return null!;
+    }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    static void ThrowNoDictionary() => throw new InvalidCastException("not a dictionary-mode receiver");
+
     /// <summary>The property dictionary of a dictionary-mode (non-global) receiver.</summary>
     public NameDictionary PropertyDictionary
     {
         get
         {
             Debug.Assert(!HasFastProperties);
-            return (NameDictionary)_dictionary!;
+            return LastField<NameDictionary>();
         }
     }
 
@@ -424,7 +440,7 @@ public sealed class JSGlobalObject(Map map) : JSObject(map)
 
     public GlobalDictionary GlobalDictionary
     {
-        get => (GlobalDictionary)_dictionary!;
+        get => LastField<GlobalDictionary>();
         set => _dictionary = value;
     }
 
