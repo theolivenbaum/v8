@@ -33,7 +33,7 @@ public static class ElementAccess
             // Dictionary, nonextensible, sealed and frozen elements take the runtime.
             return false;
         }
-        int index = (int)key;
+        int index = JSValue.TruncateToInt32(key);
         if (index != key || index < 0) return false;
         // Typed arrays keep their data in the buffer (their elements are the
         // empty byte array): they miss to the runtime.
@@ -158,7 +158,7 @@ public static class ElementAccess
     public static bool TryStoreFastElement(Isolate isolate, JSObject obj, double key, StoreHandler handler, JSValue value)
     {
         if (!handler.IsValid) return false;
-        int index = (int)key;
+        int index = JSValue.TruncateToInt32(key);
         if (index != key || index < 0) return false;
         if (handler.ElementsTransitionMap.AsMap() is { } transition)
         {

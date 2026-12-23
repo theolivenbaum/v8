@@ -1172,6 +1172,25 @@ Conformance at the end of the pass (98e54502): V8Sharp.Tests 1061/1061
 newly passing; test262 95123 run, 0 newly failing, 0 newly passing (both
 under the shared lock, 2 jobs each, run side by side); bytecode goldens
 pass (bytecode generation untouched by the pass).
+Tenth interpreter performance pass: the main loop back under RyuJIT's
+inlining limit (2026-12-23).
+
+- Cause: `Loop<TS>` had more than 512 locals (inlinee temps included), where
+  RyuJIT stops inlining. It inlines in IL order, so the helpers that came
+  last (the Star lookahead's `StoreRegister`, the bitwise handlers) were
+  calls. Now the lookahead comes first, the eight call handlers share one
+  tail (`called:`), and the rarer Wide forms are in `RunWide`. The frame went
+  from 488 to 344 bytes. Check the disassembly of `Loop` for unexpected calls
+  after any addition to it.
+- `octane-quick`, 2 runs, geomean of six +4.6% (Crypto +12%, Gameboy +10%,
+  Richards +6%, RayTrace +3%, DeltaBlue 0%, Mandreel -2%). Identical runs on
+  this VM differ by 25% or more, so single rows are rough.
+- Tried and dropped: one SIMD check for two Smis (Crypto -5%, NavierStokes
+  -7%); one shared inlined site for wide-immediate bitwise operators (slower
+  loop); the accessor cases of Get/SetNamedProperty out of line (no gain on
+  fields, getters about 25% slower, micro:polyprops); tail-call threaded
+  dispatch (1.94 ns per bytecode against the switch's 1.83).
+
 Ninth interpreter performance pass: construct, the regexp interpreter, Wide
 calls, the GC write barrier (2026-10-03; "before" is b376253d, "after"
 b04f4c35; `v8sharp:jitless` against V8 --jitless, regular expressions in

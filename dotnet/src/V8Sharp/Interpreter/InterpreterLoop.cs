@@ -54,6 +54,8 @@ public static partial class InterpreterExecution
         ref byte ip = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(InterpreterRuntime.FrameBytecode(ref fpSlot).Bytecodes), st.Pc);
         JSValue acc = st.Accumulator;
         bool stepped = false;
+        JSValue called;
+        int callLength;
         // A call or return run in this loop (InterpreterInlineCalls) switches
         // frames by updating {st} and reloading the locals here.
         goto start;
@@ -62,6 +64,15 @@ public static partial class InterpreterExecution
         fpSlot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(st.Isolate.RegisterStack), st.Fp);
         ip = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(InterpreterRuntime.FrameBytecode(ref fpSlot).Bytecodes), st.Pc);
         goto start;
+    // The end of the call handlers: {called} is the result, or the marker that
+    // the callee's frame was entered. One copy, for the inlining budget.
+    called:
+        if (!ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker))
+        {
+            acc = called;
+            ip = ref Unsafe.Add(ref ip, callLength);
+            goto starLookahead;
+        }
     // A call entered its callee in this loop (InterpreterInlineCalls): the
     // frame and bytecode are in st.ResumeFp and st.ResumeIp, and the callee
     // starts with an undefined accumulator. (A return resumes its caller at
@@ -70,6 +81,20 @@ public static partial class InterpreterExecution
         acc = default;
         fpSlot = ref st.ResumeFp;
         ip = ref st.ResumeIp;
+    // V8's StarDispatchLookahead (Bytecodes::IsStarLookahead): a handler
+    // that writes the accumulator and is often followed by a short Star
+    // does the Star itself when the next bytecode is one, which saves that
+    // bytecode's dispatch. The short Stars are the last opcodes, so one
+    // compare tests for them. (Single operand scale only, as in V8.)
+    // It stands before the loop because RyuJIT inlines in IL order: at the
+    // end of the method the inlining budget had run out and every Star here
+    // was a call to StoreRegister.
+    starLookahead:
+        if (typeof(TS) == typeof(SingleScale) && (uint)(ip - (byte)Bytecodes.kFirstShortStar) <= (uint)(Bytecodes.kLastShortStar - Bytecodes.kFirstShortStar))
+        {
+            StoreRegister(ref Unsafe.Add(ref fpSlot, (int)Bytecode.Star0 - ip), acc);
+            ip = ref Unsafe.Add(ref ip, 1);
+        }
     start:
 
         while (true)
@@ -94,7 +119,7 @@ public static partial class InterpreterExecution
             {
                 // ---- Loading the accumulator -----------------------------------------
                 case Bytecode.Ldar:
-                    acc = RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                    acc = Reg<TS>(ref fpSlot, ref ip, 1);
                     ip = ref Unsafe.Add(ref ip, 1 + S);
                     continue;
                 case Bytecode.LdaZero:
@@ -138,7 +163,7 @@ public static partial class InterpreterExecution
                 case Bytecode.LdaContextSlot:
                 case Bytecode.LdaImmutableContextSlot:
                 {
-                    Context c = RegAt(ref fpSlot, Signed<TS>(ref ip, 1)).UncheckedAs<Context>();
+                    Context c = Reg<TS>(ref fpSlot, ref ip, 1).UncheckedAs<Context>();
                     int depth = Unsigned<TS>(ref ip, 1 + 2 * S);
                     while (depth-- > 0) c = Unsafe.As<Context>(c.Slots[(int)Context.Field.PREVIOUS_INDEX]._obj!);
                     acc = c.Slots[Unsigned<TS>(ref ip, 1 + S)];
@@ -154,7 +179,7 @@ public static partial class InterpreterExecution
 
                 // ---- Register loads ----------------------------------------------------
                 case Bytecode.Star:
-                    StoreRegister(ref RegAt(ref fpSlot, Signed<TS>(ref ip, 1)), acc);
+                    StoreRegister(ref Reg<TS>(ref fpSlot, ref ip, 1), acc);
                     ip = ref Unsafe.Add(ref ip, 1 + S);
                     // Deviation: a Ldar after a long Star (functions with more than
                     // 16 registers spill and reload this way: 11% of zlib's
@@ -163,13 +188,13 @@ public static partial class InterpreterExecution
                     // which V8 has only for the short Stars.
                     if (typeof(TS) == typeof(SingleScale) && (Bytecode)ip == Bytecode.Ldar)
                     {
-                        acc = RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                        acc = Reg<TS>(ref fpSlot, ref ip, 1);
                         ip = ref Unsafe.Add(ref ip, 2);
                     }
                     continue;
                 case Bytecode.Mov:
-                    StoreRegister(ref RegAt(ref fpSlot, Signed<TS>(ref ip, 1 + S)),
-                        RegAt(ref fpSlot, Signed<TS>(ref ip, 1)));
+                    StoreRegister(ref Reg<TS>(ref fpSlot, ref ip, 1 + S),
+                        Reg<TS>(ref fpSlot, ref ip, 1));
                     ip = ref Unsafe.Add(ref ip, 1 + 2 * S);
                     continue;
                 case Bytecode.Star15:
@@ -206,7 +231,7 @@ public static partial class InterpreterExecution
                 // ---- Test operations -------------------------------------------------------
                 case Bytecode.TestReferenceEqual:
                 {
-                    JSValue lhs = RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                    JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     acc = JSValue.FromBoolean(ReferenceEquals(lhs._obj, acc._obj) &&
                         (!ReferenceEquals(lhs._obj, NumberTag.Instance) ||
                          BitConverter.DoubleToInt64Bits(lhs._num) == BitConverter.DoubleToInt64Bits(acc._num)));
@@ -261,7 +286,7 @@ public static partial class InterpreterExecution
                 case Bytecode.StaContextSlotNoCell:
                 case Bytecode.StaContextSlot:
                 {
-                    Context c = RegAt(ref fpSlot, Signed<TS>(ref ip, 1)).UncheckedAs<Context>();
+                    Context c = Reg<TS>(ref fpSlot, ref ip, 1).UncheckedAs<Context>();
                     int depth = Unsigned<TS>(ref ip, 1 + 2 * S);
                     while (depth-- > 0) c = Unsafe.As<Context>(c.Slots[(int)Context.Field.PREVIOUS_INDEX]._obj!);
                     c.Slots[Unsigned<TS>(ref ip, 1 + S)] = acc;
@@ -282,7 +307,7 @@ public static partial class InterpreterExecution
                     // chain (methods), an array's length. Polymorphic feedback is
                     // LoadIC.LoadNamed's: a call here would keep {o} live across it,
                     // and the JIT would spill it on the monomorphic path too.
-                    HeapObject? o = RegAt(ref fpSlot, Signed<TS>(ref ip, 1))._obj;
+                    HeapObject? o = Reg<TS>(ref fpSlot, ref ip, 1)._obj;
                     FeedbackVector? fv = InterpreterRuntime.FrameFeedbackVector(ref fpSlot);
                     if (fv is not null && o is not null && o.InstanceType >= InstanceTypeChecks.FirstJSReceiver)
                     {
@@ -338,7 +363,7 @@ public static partial class InterpreterExecution
                     // KeyedLoadIC.Load's element hits (monomorphic, or polymorphic
                     // as KeyedLoadIC.LoadSlow): an in-bounds, non-hole element of a
                     // fast elements kind.
-                    HeapObject? o = RegAt(ref fpSlot, Signed<TS>(ref ip, 1))._obj;
+                    HeapObject? o = Reg<TS>(ref fpSlot, ref ip, 1)._obj;
                     FeedbackVector? fv = InterpreterRuntime.FrameFeedbackVector(ref fpSlot);
                     if (fv is not null && acc._obj == NumberTag.Instance && o is not null && o.InstanceType >= InstanceTypeChecks.FirstJSReceiver)
                     {
@@ -392,7 +417,7 @@ public static partial class InterpreterExecution
                     // The monomorphic hits of StoreIC.StoreNamed and
                     // StoreIC.DefineNamedOwn: a store to an own field, or a
                     // transition that adds one (the same handlers).
-                    HeapObject? o = RegAt(ref fpSlot, Signed<TS>(ref ip, 1))._obj;
+                    HeapObject? o = Reg<TS>(ref fpSlot, ref ip, 1)._obj;
                     FeedbackVector? fv = InterpreterRuntime.FrameFeedbackVector(ref fpSlot);
                     if (fv is not null && o is not null && o.InstanceType >= InstanceTypeChecks.FirstJSReceiver)
                     {
@@ -427,8 +452,8 @@ public static partial class InterpreterExecution
                 case Bytecode.SetKeyedProperty:
                 {
                     // KeyedStoreIC.Store's monomorphic in-bounds element store.
-                    HeapObject? o = RegAt(ref fpSlot, Signed<TS>(ref ip, 1))._obj;
-                    JSValue key = RegAt(ref fpSlot, Signed<TS>(ref ip, 1 + S));
+                    HeapObject? o = Reg<TS>(ref fpSlot, ref ip, 1)._obj;
+                    JSValue key = Reg<TS>(ref fpSlot, ref ip, 1 + S);
                     FeedbackVector? fv = InterpreterRuntime.FrameFeedbackVector(ref fpSlot);
                     if (fv is not null && key._obj == NumberTag.Instance && o is not null && o.InstanceType >= InstanceTypeChecks.FirstJSReceiver)
                     {
@@ -453,7 +478,7 @@ public static partial class InterpreterExecution
                 // ---- Compare operations -------------------------------------------------------------------------------
                 case Bytecode.TestEqual:
                 {
-                    JSValue lhs = RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                    JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance &&
                         NumberCompareFeedbackCovered(Unsafe.Add(ref ip, 1 + S), lhs._num, acc._num))
                     {
@@ -467,7 +492,7 @@ public static partial class InterpreterExecution
                 }
                 case Bytecode.TestEqualStrict:
                 {
-                    JSValue lhs = RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                    JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance &&
                         NumberCompareFeedbackCovered(Unsafe.Add(ref ip, 1 + S), lhs._num, acc._num))
                     {
@@ -489,7 +514,7 @@ public static partial class InterpreterExecution
                     // locals, and the loop is at its limit): TestLessThan ..
                     // TestGreaterThanOrEqual are consecutive, bit 0 swaps the
                     // operands (>, >=) and bit 1 includes equality (<=, >=).
-                    JSValue lhs = RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                    JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance &&
                         NumberCompareFeedbackCovered(Unsafe.Add(ref ip, 1 + S), lhs._num, acc._num))
                     {
@@ -528,7 +553,8 @@ public static partial class InterpreterExecution
                     ip = ref Unsafe.Add(ref ip, 1 + S);
                     continue;
                 case Bytecode.ToBoolean:
-                    acc = JSValue.FromBoolean(ToBoolean(acc));
+                case Bytecode.ToBooleanLogicalNot:
+                    acc = JSValue.FromBoolean(ToBoolean(acc) == ((Bytecode)ip == Bytecode.ToBoolean));
                     ip = ref Unsafe.Add(ref ip, 1);
                     continue;
                 // ---- Control flow --------------------------------------------------------------------------------------------------
@@ -588,10 +614,8 @@ public static partial class InterpreterExecution
                         ? (int)InterpreterRuntime.FrameBytecode(ref fpSlot).ConstantPoolValues![Unsigned<TS>(ref ip, 1)]._num : 1 + S);
                     continue;
                 case Bytecode.JumpIfToBooleanTrue:
-                    ip = ref Unsafe.Add(ref ip, ToBoolean(acc) ? Unsigned<TS>(ref ip, 1) : 1 + S);
-                    continue;
                 case Bytecode.JumpIfToBooleanFalse:
-                    ip = ref Unsafe.Add(ref ip, !ToBoolean(acc) ? Unsigned<TS>(ref ip, 1) : 1 + S);
+                    ip = ref Unsafe.Add(ref ip, ToBoolean(acc) == ((Bytecode)ip == Bytecode.JumpIfToBooleanTrue) ? Unsigned<TS>(ref ip, 1) : 1 + S);
                     continue;
                 case Bytecode.JumpIfTrue:
                     ip = ref Unsafe.Add(ref ip, ReferenceEquals(acc._obj, Oddball.True) ? Unsigned<TS>(ref ip, 1) : 1 + S);
@@ -619,8 +643,8 @@ public static partial class InterpreterExecution
                     continue;
                 case Bytecode.JumpIfForInDone:
                 {
-                    JSValue index = RegAt(ref fpSlot, Signed<TS>(ref ip, 1 + S));
-                    JSValue cacheLength = RegAt(ref fpSlot, Signed<TS>(ref ip, 1 + 2 * S));
+                    JSValue index = Reg<TS>(ref fpSlot, ref ip, 1 + S);
+                    JSValue cacheLength = Reg<TS>(ref fpSlot, ref ip, 1 + 2 * S);
                     // Both are numbers (ForInPrepare / ForInStep).
                     ip = ref Unsafe.Add(ref ip, index._num == cacheLength._num ? Unsigned<TS>(ref ip, 1) : 1 + 3 * S);
                     continue;
@@ -691,77 +715,45 @@ public static partial class InterpreterExecution
                 // the result.
                 case Bytecode.CallAnyReceiver:
                 case Bytecode.CallProperty:
-                    {
-                        JSValue called = IsInlineCallee(RegAt(ref fpSlot, Signed<TS>(ref ip, 1)))
+                    called = IsInlineCallee(Reg<TS>(ref fpSlot, ref ip, 1))
                             ? CallProperty<TS>(st.Isolate, ref st, ref fpSlot, ref ip) : CallPropertySlow<TS>(st.Isolate, ref st, ref fpSlot, ref ip);
-                        if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                        acc = called;
-                    }
-                    ip = ref Unsafe.Add(ref ip, 1 + 4 * S);
-                    goto starLookahead;
+                    callLength = 1 + 4 * S;
+                    goto called;
                 case Bytecode.CallProperty0:
-                    {
-                        JSValue called = IsInlineCallee(RegAt(ref fpSlot, Signed<TS>(ref ip, 1)))
+                    called = IsInlineCallee(Reg<TS>(ref fpSlot, ref ip, 1))
                             ? CallProperty0<TS>(st.Isolate, ref st, ref fpSlot, ref ip) : CallProperty0Slow<TS>(st.Isolate, ref st, ref fpSlot, ref ip);
-                        if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                        acc = called;
-                    }
-                    ip = ref Unsafe.Add(ref ip, 1 + 3 * S);
-                    goto starLookahead;
+                    callLength = 1 + 3 * S;
+                    goto called;
                 case Bytecode.CallProperty1:
-                    {
-                        JSValue called = IsInlineCallee(RegAt(ref fpSlot, Signed<TS>(ref ip, 1)))
+                    called = IsInlineCallee(Reg<TS>(ref fpSlot, ref ip, 1))
                             ? CallProperty1<TS>(st.Isolate, ref st, ref fpSlot, ref ip) : CallProperty1Slow<TS>(st.Isolate, ref st, ref fpSlot, ref ip);
-                        if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                        acc = called;
-                    }
-                    ip = ref Unsafe.Add(ref ip, 1 + 4 * S);
-                    goto starLookahead;
+                    callLength = 1 + 4 * S;
+                    goto called;
                 case Bytecode.CallProperty2:
-                    {
-                        JSValue called = RegAt(ref fpSlot, Signed<TS>(ref ip, 1))._obj is JSFunction
+                    called = IsInlineCallee(Reg<TS>(ref fpSlot, ref ip, 1))
                             ? CallProperty2<TS>(st.Isolate, ref st, ref fpSlot, ref ip) : CallProperty2Slow<TS>(st.Isolate, ref st, ref fpSlot, ref ip);
-                        if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                        acc = called;
-                    }
-                    ip = ref Unsafe.Add(ref ip, 1 + 5 * S);
-                    goto starLookahead;
+                    callLength = 1 + 5 * S;
+                    goto called;
                 case Bytecode.CallUndefinedReceiver:
-                    {
-                        JSValue called = IsInlineCallee(RegAt(ref fpSlot, Signed<TS>(ref ip, 1)))
+                    called = IsInlineCallee(Reg<TS>(ref fpSlot, ref ip, 1))
                             ? CallUndefinedReceiver<TS>(st.Isolate, ref st, ref fpSlot, ref ip) : CallUndefinedReceiverSlow<TS>(st.Isolate, ref st, ref fpSlot, ref ip);
-                        if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                        acc = called;
-                    }
-                    ip = ref Unsafe.Add(ref ip, 1 + 4 * S);
-                    goto starLookahead;
+                    callLength = 1 + 4 * S;
+                    goto called;
                 case Bytecode.CallUndefinedReceiver0:
-                    {
-                        JSValue called = IsInlineCallee(RegAt(ref fpSlot, Signed<TS>(ref ip, 1)))
+                    called = IsInlineCallee(Reg<TS>(ref fpSlot, ref ip, 1))
                             ? CallUndefinedReceiver0<TS>(st.Isolate, ref st, ref fpSlot, ref ip) : CallUndefinedReceiver0Slow<TS>(st.Isolate, ref st, ref fpSlot, ref ip);
-                        if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                        acc = called;
-                    }
-                    ip = ref Unsafe.Add(ref ip, 1 + 2 * S);
-                    goto starLookahead;
+                    callLength = 1 + 2 * S;
+                    goto called;
                 case Bytecode.CallUndefinedReceiver1:
-                    {
-                        JSValue called = IsInlineCallee(RegAt(ref fpSlot, Signed<TS>(ref ip, 1)))
+                    called = IsInlineCallee(Reg<TS>(ref fpSlot, ref ip, 1))
                             ? CallUndefinedReceiver1<TS>(st.Isolate, ref st, ref fpSlot, ref ip) : CallUndefinedReceiver1Slow<TS>(st.Isolate, ref st, ref fpSlot, ref ip);
-                        if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                        acc = called;
-                    }
-                    ip = ref Unsafe.Add(ref ip, 1 + 3 * S);
-                    goto starLookahead;
+                    callLength = 1 + 3 * S;
+                    goto called;
                 case Bytecode.CallUndefinedReceiver2:
-                    {
-                        JSValue called = IsInlineCallee(RegAt(ref fpSlot, Signed<TS>(ref ip, 1)))
+                    called = IsInlineCallee(Reg<TS>(ref fpSlot, ref ip, 1))
                             ? CallUndefinedReceiver2<TS>(st.Isolate, ref st, ref fpSlot, ref ip) : CallUndefinedReceiver2Slow<TS>(st.Isolate, ref st, ref fpSlot, ref ip);
-                        if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                        acc = called;
-                    }
-                    ip = ref Unsafe.Add(ref ip, 1 + 4 * S);
-                    goto starLookahead;
+                    callLength = 1 + 4 * S;
+                    goto called;
                 case Bytecode.CallRuntime:
                     acc = CallRuntime<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 3 + 2 * S);
@@ -820,10 +812,6 @@ public static partial class InterpreterExecution
                 case Bytecode.BitwiseNot:
                     acc = UnaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2);
-                    continue;
-                case Bytecode.ToBooleanLogicalNot:
-                    acc = JSValue.FromBoolean(!ToBoolean(acc));
-                    ip = ref Unsafe.Add(ref ip, 1);
                     continue;
                 case Bytecode.LogicalNot:
                     acc = JSValue.FromBoolean(!ReferenceEquals(acc._obj, Oddball.True));
@@ -895,7 +883,7 @@ public static partial class InterpreterExecution
                 // ---- Binary operators ----------------------------------------------------------------------
                 case Bytecode.Add:
                 {
-                    JSValue lhs = RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                    JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance)
                     {
                         byte feedback = Unsafe.Add(ref ip, 1 + S);
@@ -914,7 +902,7 @@ public static partial class InterpreterExecution
                 }
                 case Bytecode.Sub:
                 {
-                    JSValue lhs = RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                    JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance)
                     {
                         byte feedback = Unsafe.Add(ref ip, 1 + S);
@@ -933,7 +921,7 @@ public static partial class InterpreterExecution
                 }
                 case Bytecode.Mul:
                 {
-                    JSValue lhs = RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                    JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance)
                     {
                         byte feedback = Unsafe.Add(ref ip, 1 + S);
@@ -963,10 +951,9 @@ public static partial class InterpreterExecution
                 case Bytecode.ShiftRightLogical:
                 {
                     // One call site for the six operators (InterpreterBitwise.TryAny).
-                    JSValue result = acc._obj == NumberTag.Instance
-                        ? InterpreterBitwise.TryAny((Bytecode)ip,
-                            RegAt(ref fpSlot, Signed<TS>(ref ip, 1)), acc._num,
-                            false, ref Unsafe.Add(ref ip, 1 + S))
+                    JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
+                    JSValue result = acc._obj == NumberTag.Instance && lhs._obj == NumberTag.Instance
+                        ? InterpreterBitwise.TryAny((Bytecode)ip, lhs._num, acc._num, ref Unsafe.Add(ref ip, 1 + S))
                         : default;
                     acc = result._obj is not null ? result : BinaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
@@ -989,7 +976,7 @@ public static partial class InterpreterExecution
                     continue;
                 case Bytecode.ForInStep:
                 {
-                    ref JSValue index = ref RegAt(ref fpSlot, Signed<TS>(ref ip, 1));
+                    ref JSValue index = ref Reg<TS>(ref fpSlot, ref ip, 1);
                     index = JSValue.FromNumber(index._num + 1);
                     ip = ref Unsafe.Add(ref ip, 1 + S);
                     continue;
@@ -1035,145 +1022,41 @@ public static partial class InterpreterExecution
                 case Bytecode.ExtraWide:
                 {
                     if ((typeof(TS) != typeof(SingleScale))) ThrowNestedPrefix();
-                    // LdaSmi with a 16/32-bit immediate (loop bounds, constants)
-                    // is by far the most frequent prefixed bytecode: it is
-                    // handled here rather than by a call into the scaled loop.
-                    // The same for the bitwise operators with a wide immediate
-                    // (masks such as 0x3fff and 0xfffffff in Crypto).
+                    // LdaSmi with a 16-bit immediate (loop bounds, constants) and
+                    // the register moves of functions with more than 128 registers
+                    // (Emscripten code) are the frequent prefixed bytecodes; the
+                    // others run in RunWide, out of this method for its inlining
+                    // budget (they were here, and pushed the helpers of the
+                    // unprefixed handlers over it).
+                    if ((Bytecode)ip == Bytecode.Wide)
                     {
-                        bool isWide = (Bytecode)ip == Bytecode.Wide;
-                        int immediate = isWide ? Signed<DoubleScale>(ref ip, 2) : Signed<QuadrupleScale>(ref ip, 2);
-                        int immediateEnd = 2 + (isWide ? 2 : 4);
-                        JSValue result = default;
-                        switch ((Bytecode)Unsafe.Add(ref ip, 1))
+                        Bytecode wide = (Bytecode)Unsafe.Add(ref ip, 1);
+                        if (wide == Bytecode.LdaSmi)
                         {
-                            case Bytecode.LdaSmi:
-                                acc = JSValue.FromInt(immediate);
-                                ip = ref Unsafe.Add(ref ip, immediateEnd);
-                                continue;
-                            // Register moves and context loads of huge functions
-                            // (Emscripten code: more than 128 registers), which
-                            // otherwise take RunPrefixed for one step.
-                            case Bytecode.Ldar:
-                                acc = RegAt(ref fpSlot, immediate);
-                                ip = ref Unsafe.Add(ref ip, immediateEnd);
-                                continue;
-                            case Bytecode.Star:
-                                StoreRegister(ref RegAt(ref fpSlot, immediate), acc);
-                                ip = ref Unsafe.Add(ref ip, immediateEnd);
-                                continue;
-                            case Bytecode.Mov:
-                                StoreRegister(ref RegAt(ref fpSlot, isWide ? Signed<DoubleScale>(ref ip, 4) : Signed<QuadrupleScale>(ref ip, 6)),
-                                    RegAt(ref fpSlot, immediate));
-                                ip = ref Unsafe.Add(ref ip, 2 * immediateEnd - 2);
-                                continue;
-                            case Bytecode.LdaCurrentContextSlotNoCell:
-                            case Bytecode.LdaCurrentContextSlot:
-                            case Bytecode.LdaImmutableCurrentContextSlot:
-                                acc = InterpreterRuntime.FrameContext(ref fpSlot).Slots[isWide ? Unsigned<DoubleScale>(ref ip, 2) : Unsigned<QuadrupleScale>(ref ip, 2)];
-                                ip = ref Unsafe.Add(ref ip, immediateEnd);
-                                continue;
-                            // Keyed accesses with a wide feedback slot or register
-                            // (TryRunWide's, without its call layers).
-                            case Bytecode.GetKeyedProperty when isWide:
-                                acc = GetKeyedProperty<DoubleScale>(st.Isolate, ref st, ref fpSlot, ref Unsafe.Add(ref ip, 1), acc);
-                                ip = ref Unsafe.Add(ref ip, 2 + 2 * 2);
-                                continue;
-                            case Bytecode.SetKeyedProperty when isWide:
-                                if (!SetKeyedProperty<DoubleScale>(st.Isolate, ref st, ref fpSlot, ref Unsafe.Add(ref ip, 1), acc))
-                                {
-                                    SetKeyedPropertySlow<DoubleScale>(st.Isolate, ref st, ref fpSlot, ref Unsafe.Add(ref ip, 1), acc);
-                                }
-                                ip = ref Unsafe.Add(ref ip, 2 + 3 * 2);
-                                continue;
-                            // A named load with a wide feedback slot (large functions,
-                            // TypeScript): the fast handler, then the general one.
-                            case Bytecode.GetNamedProperty when isWide:
-                            {
-                                JSValue loaded = GetNamedProperty<DoubleScale>(st.Isolate, ref st, ref fpSlot, ref Unsafe.Add(ref ip, 1));
-                                if (ReferenceEquals(loaded._obj, InterpreterInlineCalls.NotHandledMarker))
-                                {
-                                    loaded = GetNamedPropertySlow<DoubleScale>(st.Isolate, ref st, ref fpSlot, ref Unsafe.Add(ref ip, 1))
-                                        ? InterpreterInlineCalls.FrameEntered : st.Accumulator;
-                                }
-                                if (ReferenceEquals(loaded._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                                acc = loaded;
-                                ip = ref Unsafe.Add(ref ip, 2 + 3 * 2);
-                                continue;
-                            }
-                            // Arithmetic with a 16-bit immediate (Gameboy's ModSmi):
-                            // the handler the single-scale loop calls, called directly.
-                            case Bytecode.AddSmi when isWide:
-                            case Bytecode.SubSmi when isWide:
-                            case Bytecode.MulSmi when isWide:
-                            case Bytecode.DivSmi when isWide:
-                            case Bytecode.ModSmi when isWide:
-                                acc = BinarySmiOp<DoubleScale>(st.Isolate, ref st, ref fpSlot, ref Unsafe.Add(ref ip, 1), acc);
-                                ip = ref Unsafe.Add(ref ip, 2 + 2 + 1);
-                                continue;
-                            // Calls of huge functions (TypeScript): the general
-                            // handlers, which enter a callee in this loop.
-                            case Bytecode.CallProperty when isWide:
-                            case Bytecode.CallAnyReceiver when isWide:
-                            case Bytecode.CallProperty0 when isWide:
-                            case Bytecode.CallProperty1 when isWide:
-                            case Bytecode.CallProperty2 when isWide:
-                            case Bytecode.CallUndefinedReceiver when isWide:
-                            case Bytecode.CallUndefinedReceiver0 when isWide:
-                            case Bytecode.CallUndefinedReceiver1 when isWide:
-                            case Bytecode.CallUndefinedReceiver2 when isWide:
-                            case Bytecode.Construct when isWide:
-                            {
-                                var inner = (Bytecode)Unsafe.Add(ref ip, 1);
-                                JSValue called = WideCall(st.Isolate, ref st, ref fpSlot, ref Unsafe.Add(ref ip, 1), acc);
-                                if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
-                                acc = called;
-                                // Prefix and bytecode, then 2, 3, 4 or 5 two-byte operands.
-                                int operands = inner == Bytecode.CallUndefinedReceiver0 ? 2
-                                    : inner is Bytecode.CallProperty0 or Bytecode.CallUndefinedReceiver1 ? 3
-                                    : inner == Bytecode.CallProperty2 ? 5 : 4;
-                                ip = ref Unsafe.Add(ref ip, 2 + 2 * operands);
-                                goto starLookahead;
-                            }
-                            case Bytecode.SetNamedProperty when isWide:
-                                if (RegAt(ref fpSlot, Signed<DoubleScale>(ref ip, 2))._obj is { } receiver && InstanceTypeChecks.IsJSObject(receiver.InstanceType)
-                                    ? SetNamedProperty<DoubleScale>(st.Isolate, ref st, ref fpSlot, ref Unsafe.Add(ref ip, 1), acc)
-                                    : SetNamedPropertySlow<DoubleScale>(st.Isolate, ref st, ref fpSlot, ref Unsafe.Add(ref ip, 1), acc)) goto entered;
-                                ip = ref Unsafe.Add(ref ip, 2 + 3 * 2);
-                                continue;
-                            case Bytecode.JumpLoop when isWide:
-                            {
-                                // JumpLoop without its interrupt and OSR cases (those
-                                // take the scaled loop). The offset is relative to
-                                // the prefixed bytecode, as in TryRunWide.
-                                int relative = Unsigned<DoubleScale>(ref ip, 2);
-                                FeedbackCell cell = InterpreterRuntime.FrameFunction(ref fpSlot).RawFeedbackCell;
-                                if (cell.InterruptBudget - relative >= 0 && !st.Isolate.StackGuard.HasPendingInterrupts &&
-                                    !(st.Isolate.MayHaveBaselineCode && InterpreterRuntime.FrameFunction(ref fpSlot).Shared.BaselineCode is not null))
-                                {
-                                    cell.InterruptBudget -= relative;
-                                    acc = default;
-                                    ip = ref Unsafe.Subtract(ref ip, relative - 1);
-                                    continue;
-                                }
-                                break;
-                            }
-                            case Bytecode.BitwiseAndSmi:
-                            case Bytecode.BitwiseOrSmi:
-                            case Bytecode.BitwiseXorSmi:
-                            case Bytecode.ShiftLeftSmi:
-                            case Bytecode.ShiftRightSmi:
-                            case Bytecode.ShiftRightLogicalSmi:
-                                result = InterpreterBitwise.TryAnySmi((Bytecode)Unsafe.Add(ref ip, 1), acc, immediate,
-                                    ref Unsafe.Add(ref ip, immediateEnd));
-                                break;
+                            acc = JSValue.FromInt(Unsafe.ReadUnaligned<short>(ref Unsafe.Add(ref ip, 2)));
+                            ip = ref Unsafe.Add(ref ip, 4);
+                            goto starLookahead;
                         }
-                        if (result._obj is not null)
+                        if (wide == Bytecode.Ldar)
                         {
-                            acc = result;
-                            ip = ref Unsafe.Add(ref ip, immediateEnd + 1);
+                            acc = Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)Unsafe.ReadUnaligned<short>(ref Unsafe.Add(ref ip, 2)));
+                            ip = ref Unsafe.Add(ref ip, 4);
                             continue;
                         }
+                        if (wide == Bytecode.Star)
+                        {
+                            StoreRegister(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)Unsafe.ReadUnaligned<short>(ref Unsafe.Add(ref ip, 2))), acc);
+                            ip = ref Unsafe.Add(ref ip, 4);
+                            continue;
+                        }
+                    }
+                    called = RunWide(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+                    if (!ReferenceEquals(called._obj, InterpreterInlineCalls.NotHandledMarker))
+                    {
+                        if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) goto entered;
+                        acc = called;
+                        ip = ref st.ResumeIp;
+                        goto starLookahead;
                     }
                     st.Pc = PcOf(ref fpSlot, ref ip) + 1;
                     st.Accumulator = acc;
@@ -1197,18 +1080,6 @@ public static partial class InterpreterExecution
                     if (next == kColdReload) goto reload;
                     return acc;
                 }
-            }
-
-        // V8's StarDispatchLookahead (Bytecodes::IsStarLookahead): a handler
-        // that writes the accumulator and is often followed by a short Star
-        // does the Star itself when the next bytecode is one, which saves that
-        // bytecode's dispatch. The short Stars are the last opcodes, so one
-        // compare tests for them. (Single operand scale only, as in V8.)
-        starLookahead:
-            if (typeof(TS) == typeof(SingleScale) && (uint)(ip - (byte)Bytecodes.kFirstShortStar) <= (uint)(Bytecodes.kLastShortStar - Bytecodes.kFirstShortStar))
-            {
-                StoreRegister(ref Unsafe.Add(ref fpSlot, (int)Bytecode.Star0 - ip), acc);
-                ip = ref Unsafe.Add(ref ip, 1);
             }
         }
     }

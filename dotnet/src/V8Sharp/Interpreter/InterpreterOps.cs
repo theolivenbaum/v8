@@ -442,7 +442,7 @@ public static class InterpreterOps
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int DoubleToInt32(double d)
     {
-        int i = (int)d;
+        int i = JSValue.TruncateToInt32(d);
         if (i == d) return i;
         return Conversions.DoubleToInt32(d);
     }
