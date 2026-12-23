@@ -1190,6 +1190,8 @@ through a slow lookup.
   pre-parse curve, ms: 927/1483/1675/1140/636/596/531 -> 940/1474/1659/1127/
   681/570/522; V8 about 350 throughout. So with .NET's defaults the repeated
   pre-parse did not get faster: its passes 2-4 run the instrumented tier.
+- mjsunit 8902 run, 0 newly failing; test262 95123 run, 94881 as expected,
+  0 newly failing.
 - Left: the parser's profile is flat (largest: identifiers 8%, single tokens
   7%, write barriers 7%, string table 6%, call thunks 5.5%).
 
