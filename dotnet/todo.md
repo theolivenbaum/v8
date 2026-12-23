@@ -3201,6 +3201,20 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   Where the samples are (acorn / espree / prettier): optimized JavaScript
   51 / 50 / 33%, property ICs 9 / 6 / 15% (LoadICMegamorphic alone 5 / 3 / 10%),
   call glue 5 / 6 / 6%, regexp 6 / 5 / 4%, write barriers 4 / 6 / 3%.
+- Megamorphic named loads, measured (counters and samples by instruction):
+  the stub cache does not miss in steady state (espree 100% own-field hits,
+  prettier no misses). 29% of prettier's loads hit a handler the fast path did not take:
+  strings (19%, `"text".type`) and missing properties (10%,
+  `node.comments`). Both are now answered from the cache as in V8: 36 -> 13 ns
+  and 16 -> 11 ns per read in a loop (V8 6 to 8 ns). No measurable change of
+  prettier (medians 263 to 325 ms before and after, four runs in rotating order), as what remains is
+  memory: 20% of LoadICMegamorphic's samples wait for the receiver, 9% for the
+  cache entry, 10% each for the handler and the field. Tried without a gain and
+  dropped: the field index in the cache entry instead of the handler.
+- [ ] test262/staging/sm/Function/has-instance-jitted failed once in a full
+  run (2026-12-23, passed on the rerun, 12 of 12 alone and 48 of 48 under
+  load, on this and the previous build). Watch for a race of a concurrent compile
+  with a changed @@hasInstance.
 - [ ] `Array.prototype.shift` on a large array moves the whole backing store;
       V8 left-trims it in constant time. A queue drained with shift() is
       quadratic (jshint's token queue: 165 million element moves and about 14%

@@ -992,8 +992,9 @@ public static class MaglevBuiltins
     }
 
     /// <summary>
-    /// LoadIC_Megamorphic: the stub cache first (an own field, a constant or a
-    /// field of the prototype chain); everything else as the generic load.
+    /// LoadIC_Megamorphic: the stub cache first (an own field, a constant of
+    /// the prototype chain, a missing property), also for strings; everything
+    /// else as the generic load.
     /// </summary>
     [MethodImpl(Outline)]
     public static JSValue LoadICMegamorphic(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, StubCache cache, Name name)
@@ -1002,6 +1003,24 @@ public static class MaglevBuiltins
         {
             if (handler.OwnFieldIndex >= 0) return obj.FieldAt(handler.OwnFieldIndex);
             if (handler.IsPrototypeConstant && handler.IsValid) return handler.Data;
+            if (handler.IsNonExistent && handler.IsValid) return default;
+        }
+        else if (receiver._obj is { IsString: true })
+        {
+            return LoadICMegamorphicString(isolate, fv, slot, receiver, cache, name);
+        }
+        return LoadICGeneric(isolate, fv, slot, receiver, name);
+    }
+
+    /// <summary>LoadICMegamorphic of a string (LoadReceiverMap: the String map of the native context).</summary>
+    [MethodImpl(Outline)]
+    static JSValue LoadICMegamorphicString(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, StubCache cache, Name name)
+    {
+        if (isolate.Context?.NativeContext.ICPrimitiveMaps?.StringMap is { } map && cache.Get(name, map).AsLoadHandler() is { } handler)
+        {
+            if (handler.HandlerKind == LoadHandler.Kind.kStringLength) return JSValue.FromInt(Unsafe.As<JSString>(receiver._obj!).Length);
+            if (handler.IsPrototypeConstant && handler.IsValid) return handler.Data;
+            if (handler.IsNonExistent && handler.IsValid) return default;
         }
         return LoadICGeneric(isolate, fv, slot, receiver, name);
     }
