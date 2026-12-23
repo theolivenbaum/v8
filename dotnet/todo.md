@@ -3211,6 +3211,14 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   memory: 20% of LoadICMegamorphic's samples wait for the receiver, 9% for the
   cache entry, 10% each for the handler and the field. Tried without a gain and
   dropped: the field index in the cache entry instead of the handler.
+- Web Tooling, all 18 programs, warm, 3 interleaved rounds against V8's full
+  JIT (2026-12-23, at 14ade0cb): geometric mean 24.8% (rounds 26.4, 23.3, 25.7;
+  the previous single run: 25%); first pass 14.9%. espree 16.5, lebab 16.6,
+  source-map 19.2, esprima 19.9, prepack 20.2, babel 20.6, acorn 21.5,
+  coffeescript 23.3, chai 23.3, babel-minify 23.4, prettier 26.7, jshint 28.2,
+  babylon 29.7, uglify-js 30.7, typescript 30.9, postcss 33.0, terser 35.9,
+  buble 41.9. One program's median differs by up to 2x between rounds
+  (babylon 198 to 412 ms).
 - [ ] test262/staging/sm/Function/has-instance-jitted failed once in a full
   run (2026-12-23, passed on the rerun, 12 of 12 alone and 48 of 48 under
   load, on this and the previous build). Watch for a race of a concurrent compile
