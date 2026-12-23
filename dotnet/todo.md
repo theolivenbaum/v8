@@ -1192,6 +1192,13 @@ through a slow lookup.
   pre-parse did not get faster: its passes 2-4 run the instrumented tier.
 - mjsunit 8902 run, 0 newly failing; test262 95123 run, 94881 as expected,
   0 newly failing.
+- Tried and dropped: `AggressiveOptimization` on the hot methods (compiled
+  optimized on first use: no precompiled and no instrumented version). On the
+  scanner's core (Next, ScanSingleToken, SkipWhiteSpace, identifiers, string
+  table lookup): bundle load 2666 -> 2539 ms, but a one-line script 123 ->
+  144 ms (40 more runs: 129 -> 140). With six more methods: 2569 ms and
+  152 ms. On the identifier loop and the table lookup only: no change in
+  either.
 - Left: the parser's profile is flat (largest: identifiers 8%, single tokens
   7%, write barriers 7%, string table 6%, call thunks 5.5%).
 
