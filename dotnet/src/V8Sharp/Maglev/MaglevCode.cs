@@ -213,9 +213,10 @@ public sealed class MaglevCode
 
     // The entry for a pushed interpreter frame is a second method beside a
     // lazy or frameless direct entry, and only calls with more arguments than
-    // parameters use it. A concurrent compile leaves it to RyuJIT until such
-    // calls come (V8Sharp only: V8's code has one body for all calls); until
-    // it is compiled they run the function's lower tier.
+    // parameters use it. A concurrent compile does not generate it: when such
+    // calls come, the function is compiled again with both entries (V8Sharp
+    // only: V8's code has one body for all calls), and they run the function's
+    // lower tier until then. Entry is null unless FrameEntry is kReady.
     internal enum FrameEntryState { kReady, kDeferred, kRequested }
     internal volatile FrameEntryState FrameEntry;
     int _frameEntryCalls;
@@ -229,8 +230,8 @@ public sealed class MaglevCode
     {
         if (FrameEntry == FrameEntryState.kDeferred && ++_frameEntryCalls >= kFrameEntryCallsForCompile)
         {
-            FrameEntry = FrameEntryState.kRequested;
-            isolate.MaglevConcurrentDispatcher.EnqueueFrameEntry(this);
+            _frameEntryCalls = 0;
+            if (Maglev.MaglevCompiler.CompileFrameEntry(isolate, this)) FrameEntry = FrameEntryState.kRequested;
         }
         return false;
     }

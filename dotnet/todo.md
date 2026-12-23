@@ -3219,6 +3219,30 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   babylon 29.7, uglify-js 30.7, typescript 30.9, postcss 33.0, terser 35.9,
   buble 41.9. One program's median differs by up to 2x between rounds
   (babylon 198 to 412 ms).
+- First pass of Web Tooling, where it goes (2026-12-23; acorn 1.4 s, babel 3.5 s,
+  prettier 1.5 s, V8 0.2, 0.7, 0.2 s):
+  - Compile time is not what limits it. With compiles that take no time (the
+    clock stopped while the main thread waits for each optimizing compile, its code installed at once;
+    two runs each) the first pass was about 25% shorter in acorn, 6% in prettier, not at
+    all in babel, and loading was unchanged. That is the ceiling for a cheaper
+    compiler, so extending the native backend into a quick first compile is
+    not planned.
+  - About a third is the engine's own code warming up in .NET: the same
+    program loaded again in one process (--no-compilation-cache) takes 0.86
+    to 1.04 s instead of 1.32 (acorn) and 2.3 instead of 3.5 (babel) by the
+    fourth load.
+  - Main thread in babel's first pass: engine code precompiled by ReadyToRun
+    32%, optimized JavaScript 23%, runtime (coreclr) 10%, its stubs 10%.
+    Baseline code runs for 0.8% of it (acorn 15%), after a background compile
+    as expensive as Maglev's.
+  - Done: concurrent Maglev compiles generated each function twice (the direct
+    entry, and the entry for a pushed frame, which 11 to 16 of 591 functions
+    in babel used). The second is now made when calls need it: babel 2.67 ->
+    1.88 MB of IL, frame entry emission and type creation 2.0 -> 0.3 s in the
+    background. First pass 1 to 8% shorter (medians of four runs, which overlap).
+  - Tried without a gain: --invocation-count-for-sparkplug 250, 400 and 800,
+    --no-sparkplug, one or three Maglev threads, --invocation-count-for-maglev
+    200 and 1000 (single runs for the last two).
 - [ ] test262/staging/sm/Function/has-instance-jitted failed once in a full
   run (2026-12-23, passed on the rerun, 12 of 12 alone and 48 of 48 under
   load, on this and the previous build). Watch for a race of a concurrent compile

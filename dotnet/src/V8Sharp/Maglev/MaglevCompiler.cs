@@ -25,7 +25,7 @@ public static class MaglevCompiler
         {
             AppDomain.CurrentDomain.ProcessExit += static (_, _) => Console.Error.WriteLine(
                 $"[jit: {System.Runtime.JitInfo.GetCompiledMethodCount()} methods, {System.Runtime.JitInfo.GetCompiledILBytes()} IL bytes, " +
-                $"{System.Runtime.JitInfo.GetCompilationTime().TotalMilliseconds:F0} ms; maglev: {s_compiles} compiles, {s_ilBytes} IL bytes, {s_codegenMs:F0} ms on the main thread, {MaglevCodeGenerator.CreateTypeMs:F0} ms type creation, {MaglevConcurrentDispatcher.BackgroundExceptions} worker exceptions]");
+                $"{System.Runtime.JitInfo.GetCompilationTime().TotalMilliseconds:F0} ms; maglev: {s_compiles} compiles, {s_ilBytes} IL bytes, {s_codegenMs:F0} ms on the main thread, {MaglevCodeGenerator.CreateTypeMs:F0} ms type creation, {MaglevCodeGenerator.FrameEmitMs:F0} ms emitting frame entries, {MaglevCodeGenerator.DirectEmitMs:F0} ms emitting {MaglevCodeGenerator.DirectEntries} lazy or frameless entries ({MaglevConcurrentDispatcher.FrameEntryRequests} frame entries requested), {MaglevConcurrentDispatcher.PrepareWallMs:F0} ms in PrepareMethod, {MaglevConcurrentDispatcher.BackgroundExceptions} worker exceptions]");
         }
     }
 
@@ -52,6 +52,18 @@ public static class MaglevCompiler
         public string? FailureReason;
         /// <summary>V8Sharp: a hoisted untagging check deoptimized (MaglevPhiRepresentationSelector).</summary>
         public bool NoSpeculativeUntagging;
+        /// <summary>V8Sharp: calls need the code's entry for a pushed frame (MaglevCode.FrameEntry).</summary>
+        public bool NeedsFrameEntry;
+    }
+
+    internal static bool NeedsFrameEntry(SharedFunctionInfo shared) => s_sharedState.TryGetValue(shared, out SharedState? state) && state.NeedsFrameEntry;
+
+    /// <summary>Has the function of <paramref name="code"/> compiled again with an entry for a pushed frame; <paramref name="code"/> stays valid.</summary>
+    internal static bool CompileFrameEntry(Isolate isolate, MaglevCode code)
+    {
+        MaglevConcurrentDispatcher.FrameEntryRequests++;
+        StateOf(code.SharedFunctionInfo).NeedsFrameEntry = true;
+        return CompileConcurrently(isolate, code.Function);
     }
 
     /// <summary>V8Sharp: a speculatively hoisted loop entry untagging failed; later compiles do not hoist.</summary>
@@ -266,10 +278,11 @@ public static class MaglevCompiler
 
     /// <summary>
     /// No code, invalidated code, or native code going back to IL
-    /// (MaglevNativeCode.GoBackToIL): a finished job's code replaces it.
+    /// (MaglevNativeCode.GoBackToIL) or code getting its frame entry: a finished job's code replaces it.
     /// </summary>
     static bool Replaceable(MaglevCode? current) =>
-        current is not { MarkedForDeoptimization: false } || current.Native is { GoingBackToIL: true };
+        current is not { MarkedForDeoptimization: false } || current.Native is { GoingBackToIL: true } ||
+        current.FrameEntry == MaglevCode.FrameEntryState.kRequested;
 
     /// <summary>INSTALL_MAGLEV_CODE: MaglevConcurrentDispatcher::FinalizeFinishedJobs.</summary>
     public static void InstallConcurrentCode(Isolate isolate) => isolate.MaglevConcurrentDispatcher.FinalizeFinishedJobs();
@@ -323,6 +336,10 @@ public static class MaglevCompiler
         }
         else if (job.CurrentState == MaglevCompilationJob.State.kFailed)
         {
+            if (!job.IsOsr && !job.DisablesOptimization && vector.MaglevCode is { FrameEntry: MaglevCode.FrameEntryState.kRequested } deferred)
+            {
+                deferred.FrameEntry = MaglevCode.FrameEntryState.kDeferred;
+            }
             // AbortMaglevCompilationJob.
             if (job.DisablesOptimization)
             {

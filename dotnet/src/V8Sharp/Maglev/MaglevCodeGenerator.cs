@@ -99,9 +99,10 @@ internal sealed partial class MaglevCodeGenerator
     /// RyuJIT compiles the method fully optimized at once (AggressiveOptimization):
     /// concurrent compiles, whose JIT cost is off the main thread.
     /// </param>
-    public MaglevCodeGenerator(MaglevCompilationInfo info, MaglevCode code, bool optimizeFully = false)
+    public MaglevCodeGenerator(MaglevCompilationInfo info, MaglevCode code, bool optimizeFully = false, bool noFramelessEntry = false)
         : this(info, code, optimizeFully, null)
     {
+        _noFramelessEntry = noFramelessEntry;
     }
 
     /// <summary>
@@ -144,6 +145,71 @@ internal sealed partial class MaglevCodeGenerator
     /// </summary>
     static readonly int s_aggressiveMaxIL = int.TryParse(Environment.GetEnvironmentVariable("V8SHARP_MAGLEV_AGGRESSIVE_MAX_IL"), out int n) ? n : 0;
 
+    /// <summary>A generator that only plans the direct entry of the code (<see cref="TryGenerateDirectEntryOnly"/>): it has no method of its own.</summary>
+    MaglevCodeGenerator(MaglevCompilationInfo info, MaglevCode code, int fastCallArity)
+    {
+        _optimizeFully = true;
+        _info = info;
+        _graph = info.Graph;
+        _code = code;
+        _fastCallArity = fastCallArity;
+        _type = null!;
+        _method = null!;
+        _il = null!;
+        _fpRef = _fp = _frame = _baseFrameIndex = null!;
+        foreach (BasicBlock block in _graph.Blocks)
+        {
+            if (!block.IsDead && block.IsExceptionHandler) _hasCatchBlocks = true;
+        }
+    }
+
+    /// <summary>The direct entry was tried alone and is not possible (Generate does not try it again).</summary>
+    bool _noFramelessEntry;
+
+    /// <summary>
+    /// The code of a function with a lazy or frameless direct entry, without
+    /// the entry for a pushed interpreter frame: nearly no function gets the
+    /// calls that need that one (more arguments than parameters), so they
+    /// have the function compiled again with both (MaglevCode.FrameEntry).
+    /// Null, with the graph ready for <see cref="Generate"/>, if the function
+    /// has no such direct entry. V8Sharp only: V8's code has one body.
+    /// </summary>
+    public static int? TryGenerateDirectEntryOnly(MaglevCompilationInfo info, MaglevCode code, out bool noFramelessEntry)
+    {
+        noFramelessEntry = false;
+        int arity = FastCallArityOf(info);
+        if (arity < 0) return null;
+        var plan = new MaglevCodeGenerator(info, code, arity);
+        MaglevCodeGenerator? direct = plan.TryGenerateFramelessEntry();
+        if (direct is null || direct.ExceedsJitLimits())
+        {
+            // (Over RyuJIT's limits, the frame entry is split into regions.)
+            plan.ResetEmissionState();
+            noFramelessEntry = true;
+            return null;
+        }
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        code.DeoptPoints = direct._deoptPoints.ToArray();
+        code.SpeculationFeedback = direct._speculationFeedback.ToArray();
+        code.MaxScratchSize = direct._maxScratch;
+        code.ILCounts = (direct._il.Instructions, direct._il.BlockBoundaries, direct._il.LocalReferences, direct._il.Locals);
+        plan.SetFastCall(direct.CreateFramelessDelegate(), direct);
+        code.FrameEntry = MaglevCode.FrameEntryState.kDeferred;
+        DirectEntries++;
+        CreateTypeMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        return direct._il.ILOffset;
+    }
+
+    void SetFastCall(Delegate fastCall, MaglevCodeGenerator? frameless)
+    {
+        _code.FastCall = fastCall;
+        _code.FastCallArity = _fastCallArity;
+        _code.MaxFastArgc = MaglevFastCalls.IgnoresExtraArguments(_info.Toplevel.SharedFunctionInfo, _info.Toplevel.Bytecode)
+            ? int.MaxValue : _fastCallArity;
+        _code.DirectEntryKind = frameless is null ? MaglevDirectEntryKind.Frameful
+            : frameless._lazyFrame ? MaglevDirectEntryKind.LazyFrame : MaglevDirectEntryKind.Frameless;
+    }
+
     // ---- Reflection handles ------------------------------------------------------------------------------
 
     static readonly FieldInfo s_obj = typeof(JSValue).GetField("_obj", BindingFlags.NonPublic | BindingFlags.Instance)!;
@@ -175,7 +241,8 @@ internal sealed partial class MaglevCodeGenerator
     static readonly MethodInfo s_doubleToInt64Bits = typeof(BitConverter).GetMethod(nameof(BitConverter.DoubleToInt64Bits), [typeof(double)])!;
 
     /// <summary>Time spent creating the code's type and delegate (V8SHARP_JIT_STATS).</summary>
-    internal static double CreateTypeMs;
+    internal static double CreateTypeMs, FrameEmitMs, DirectEmitMs;
+    internal static int DirectEntries;
     // Diagnostics: V8SHARP_IL_HISTOGRAM=1 prints the IL bytes and block boundaries per node kind at exit.
     static readonly Dictionary<string, (int Count, int Bytes, int Blocks)>? s_ilHistogram = InitHistogram();
 
@@ -211,6 +278,7 @@ internal sealed partial class MaglevCodeGenerator
     public (MaglevCodeEntry Entry, int ILSize) Generate()
     {
         int bodySize;
+        long emitStart = System.Diagnostics.Stopwatch.GetTimestamp();
         if (_plan is not null)
         {
             // The regions, and this method as their dispatcher (MaglevCodeGenerator.Regions.cs).
@@ -262,8 +330,12 @@ internal sealed partial class MaglevCodeGenerator
                               $"{_il.Instructions} instructions, {_il.BlockBoundaries} block boundaries, {_il.LocalReferences} local references, {_il.Locals} locals]");
         }
 
+        FrameEmitMs += System.Diagnostics.Stopwatch.GetElapsedTime(emitStart).TotalMilliseconds;
         MethodBuilder? fastCall = DefineFastCallEntry();
-        MaglevCodeGenerator? frameless = fastCall is not null && _plan is null ? TryGenerateFramelessEntry() : null;
+        emitStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        MaglevCodeGenerator? frameless = fastCall is not null && _plan is null && !_noFramelessEntry ? TryGenerateFramelessEntry() : null;
+        DirectEmitMs += System.Diagnostics.Stopwatch.GetElapsedTime(emitStart).TotalMilliseconds;
+        if (frameless is not null) DirectEntries++;
         if (fastCall is not null && (_info.Isolate.Flags.trace_opt_verbose || s_traceEntries))
         {
             Console.WriteLine($"[maglev direct entry of {MaglevCompiler.DebugName(_info.Function.Shared)}: " +
@@ -299,13 +371,8 @@ internal sealed partial class MaglevCodeGenerator
         var entry = (MaglevCodeEntry)method.CreateDelegate(typeof(MaglevCodeEntry), _code);
         if (fastCall is not null)
         {
-            _code.FastCall = frameless?.CreateFramelessDelegate() ??
-                             type.GetMethod(fastCall.Name)!.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code);
-            _code.FastCallArity = _fastCallArity;
-            _code.MaxFastArgc = MaglevFastCalls.IgnoresExtraArguments(_info.Toplevel.SharedFunctionInfo, _info.Toplevel.Bytecode)
-                ? int.MaxValue : _fastCallArity;
-            _code.DirectEntryKind = frameless is null ? MaglevDirectEntryKind.Frameful
-                : frameless._lazyFrame ? MaglevDirectEntryKind.LazyFrame : MaglevDirectEntryKind.Frameless;
+            SetFastCall(frameless?.CreateFramelessDelegate() ??
+                        type.GetMethod(fastCall.Name)!.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code), frameless);
         }
         CreateTypeMs += System.Diagnostics.Stopwatch.GetElapsedTime(createStart).TotalMilliseconds;
         return (entry, _il.ILOffset);
@@ -3463,7 +3530,6 @@ internal sealed partial class MaglevCodeGenerator
     // (MaglevCalls.DeoptimizeFrameless), then continues as any deopt.
 
     bool _frameless;
-    MaglevCodeGenerator? _framelessPrimary;
 
     sealed class FramelessUnsupportedException() : Exception("frame access in a frameless entry");
 
@@ -4113,22 +4179,9 @@ internal sealed partial class MaglevCodeGenerator
             if (!IsLazyFrameCandidate()) return null;
             lazy = true;
         }
-        // The second pass over the graph: block labels and inlined frames' locals start again.
-        foreach (BasicBlock block in _graph.Blocks) block.LabelDefined = false;
-        foreach (BasicBlock block in _graph.Blocks)
-        {
-            foreach (Node node in block.Nodes)
-            {
-                if (node.Opcode == Opcode.EnterInlinedFrame && node.Obj0 is MaglevCompilationUnit unit)
-                {
-                    unit.FpLocal = null;
-                    unit.FpRefLocal = null;
-                    unit.FrameRecordLocal = null;
-                }
-            }
-        }
+        ResetEmissionState();
         int deoptPoints = _deoptPoints.Count, feedback = _speculationFeedback.Count;
-        var generator = new MaglevCodeGenerator(_info, _code, _optimizeFully, this, lazy) { _framelessPrimary = this, _needsLazyWindow = lazy && _needsLazyWindow };
+        var generator = new MaglevCodeGenerator(_info, _code, _optimizeFully, this, lazy) { _needsLazyWindow = lazy && _needsLazyWindow };
         try
         {
             if (lazy) generator.GenerateLazy();
@@ -4141,6 +4194,24 @@ internal sealed partial class MaglevCodeGenerator
             _deoptPoints.RemoveRange(deoptPoints, _deoptPoints.Count - deoptPoints);
             _speculationFeedback.RemoveRange(feedback, _speculationFeedback.Count - feedback);
             return null;
+        }
+    }
+
+    /// <summary>Another pass over the graph: block labels and inlined frames' locals start again.</summary>
+    void ResetEmissionState()
+    {
+        foreach (BasicBlock block in _graph.Blocks) block.LabelDefined = false;
+        foreach (BasicBlock block in _graph.Blocks)
+        {
+            foreach (Node node in block.Nodes)
+            {
+                if (node.Opcode == Opcode.EnterInlinedFrame && node.Obj0 is MaglevCompilationUnit unit)
+                {
+                    unit.FpLocal = null;
+                    unit.FpRefLocal = null;
+                    unit.FrameRecordLocal = null;
+                }
+            }
         }
     }
 
@@ -4243,6 +4314,21 @@ internal sealed partial class MaglevCodeGenerator
         return false;
     }
 
+    /// <summary>The parameter count of the code's direct entry, or -1 if it has none.</summary>
+    static int FastCallArityOf(MaglevCompilationInfo info)
+    {
+        if (info.IsOsr) return -1;
+        SharedFunctionInfo shared = info.Toplevel.SharedFunctionInfo;
+        if (shared.IsClassConstructor || Globals.IsResumableFunction(shared.Kind)) return -1;
+        BytecodeArray bytecode = info.Toplevel.Bytecode;
+        int formal = bytecode.ParameterCount - 1;
+        if (formal > MaglevFastCalls.kMaxArity) return -1;
+        // A function that reads its actual arguments (arguments objects, rest
+        // parameters) takes kMaxArity values, the frame keeping the argc first
+        // ones (V8 pushes every argument).
+        return ReadsActualArguments(bytecode) ? MaglevFastCalls.kMaxArity : formal;
+    }
+
     /// <summary>
     /// The direct call entry of the code (MaglevCalls, "Direct calls"): the
     /// callee half of a CallKnownJSFunction, as EnterFrame with the function's
@@ -4251,16 +4337,10 @@ internal sealed partial class MaglevCodeGenerator
     /// </summary>
     MethodBuilder? DefineFastCallEntry()
     {
-        if (_info.IsOsr) return null;
-        SharedFunctionInfo shared = _info.Toplevel.SharedFunctionInfo;
-        if (shared.IsClassConstructor || Globals.IsResumableFunction(shared.Kind)) return null;
+        int arity = FastCallArityOf(_info);
+        if (arity < 0) return null;
         BytecodeArray bytecode = _info.Toplevel.Bytecode;
         int formal = bytecode.ParameterCount - 1;
-        if (formal > MaglevFastCalls.kMaxArity) return null;
-        // A function that reads its actual arguments (arguments objects, rest
-        // parameters) takes kMaxArity values, the frame keeping the argc first
-        // ones (V8 pushes every argument).
-        int arity = ReadsActualArguments(bytecode) ? MaglevFastCalls.kMaxArity : formal;
         _fastCallArity = arity;
         var parameters = new Type[5 + arity];
         parameters[0] = typeof(MaglevCode);
