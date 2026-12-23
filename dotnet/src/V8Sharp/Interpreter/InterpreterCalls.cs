@@ -71,7 +71,7 @@ public static class InterpreterCalls
         // checks before it cannot match a FeedbackCell (it is never the
         // megamorphic or uninitialized symbol, a cleared reference or a
         // recorded receiver, and the many-closures cell is never recorded).
-        if (target._obj is JSFunction cellTarget && ReferenceEquals(cellTarget.RawFeedbackCell, feedbackObject)) return;
+        if (target._obj.AsJSFunction() is { } cellTarget && ReferenceEquals(cellTarget.RawFeedbackCell, feedbackObject)) return;
         if (ReferenceEquals(feedbackObject, ReadOnlyRoots.megamorphic_symbol)) return;
         bool uninitialized = ReferenceEquals(feedbackObject, ReadOnlyRoots.uninitialized_symbol);
         if (uninitialized || FeedbackVector.IsCleared(feedback))
@@ -100,13 +100,13 @@ public static class InterpreterCalls
         }
         // Try transitioning to a feedback cell.
         // Check if {target}s feedback cell matches the {feedbackValue}.
-        if (target.HeapObjectOrNull is JSFunction targetFunction)
+        if (target.HeapObjectOrNull.AsJSFunction() is { } targetFunction)
         {
             FeedbackCell targetFeedbackCell = targetFunction.RawFeedbackCell;
             if (ReferenceEquals(feedbackObject, targetFeedbackCell)) return;
             // Check if {target} and {feedbackValue} are both JSFunctions with
             // the same feedback vector cell.
-            if (feedbackObject is JSFunction feedbackFunction &&
+            if (feedbackObject.AsJSFunction() is { } feedbackFunction &&
                 ReferenceEquals(feedbackFunction.RawFeedbackCell, targetFeedbackCell) &&
                 !ReferenceEquals(targetFeedbackCell, FeedbackCell.ManyClosuresCell))
             {
@@ -122,8 +122,8 @@ public static class InterpreterCalls
     {
         HeapObject? targetObject = target.HeapObjectOrNull;
         HeapObject? unwrapped = targetObject;
-        while (unwrapped is JSBoundFunction bound) unwrapped = bound.BoundTargetFunction;
-        if (unwrapped is JSFunction function && ReferenceEquals(function.Context.NativeContext, isolate.Context?.NativeContext))
+        while (unwrapped.AsJSBoundFunction() is { } bound) unwrapped = bound.BoundTargetFunction;
+        if (unwrapped.AsJSFunction() is { } function && ReferenceEquals(function.Context.NativeContext, isolate.Context?.NativeContext))
         {
             fv.Slots[slot] = target;
         }
@@ -148,7 +148,7 @@ public static class InterpreterCalls
         if (ReferenceEquals(feedbackObject, ReadOnlyRoots.megamorphic_symbol)) return null;
         bool bothArrayFunction = target.IsIdenticalTo(newTarget) &&
                                  ReferenceEquals(target.HeapObjectOrNull, isolate.Context?.NativeContext.ArrayFunction);
-        if (feedbackObject is AllocationSite site)
+        if (feedbackObject.AsAllocationSite() is { } site)
         {
             if (bothArrayFunction) return site;
             feedback = FeedbackVector.MegamorphicSentinel;
@@ -177,10 +177,10 @@ public static class InterpreterCalls
     /// </summary>
     public static JSValue Call(Isolate isolate, JSValue callee, JSValue receiver, int argsStart, int argc, ConvertReceiverMode mode)
     {
-        if (callee.HeapObjectOrNull is JSFunction function)
+        if (callee.HeapObjectOrNull.AsJSFunction() is { } function)
         {
             SharedFunctionInfo shared = function.Shared;
-            if (shared.FunctionData is BytecodeArray && !shared.HasBuiltinId)
+            if (shared.FunctionData.AsBytecodeArray() is not null && !shared.HasBuiltinId)
             {
                 if (shared.IsClassConstructor) return RuntimeClasses.ThrowConstructorNonCallableError(isolate, function);
                 if (!shared.Native && shared.LanguageMode == V8Sharp.Common.LanguageMode.Sloppy && !receiver.IsJSReceiver)
@@ -202,10 +202,10 @@ public static class InterpreterCalls
     {
         if (adjacent) return Call(isolate, callee, receiver, arg0Start, 2, mode);
         Span<JSValue> args = [arg0, arg1];
-        if (callee.HeapObjectOrNull is JSFunction function)
+        if (callee.HeapObjectOrNull.AsJSFunction() is { } function)
         {
             SharedFunctionInfo shared = function.Shared;
-            if (shared.FunctionData is BytecodeArray && !shared.HasBuiltinId)
+            if (shared.FunctionData.AsBytecodeArray() is not null && !shared.HasBuiltinId)
             {
                 if (shared.IsClassConstructor) return RuntimeClasses.ThrowConstructorNonCallableError(isolate, function);
                 if (!shared.Native && shared.LanguageMode == V8Sharp.Common.LanguageMode.Sloppy && !receiver.IsJSReceiver)
@@ -230,7 +230,7 @@ public static class InterpreterCalls
     /// <summary>Builtins::Call for everything but bytecode functions (builtins, bound functions, proxies ...).</summary>
     public static JSValue CallGeneric(Isolate isolate, JSValue callee, JSValue receiver, ReadOnlySpan<JSValue> args)
     {
-        if (callee.HeapObjectOrNull is JSFunction function)
+        if (callee.HeapObjectOrNull.AsJSFunction() is { } function)
         {
             SharedFunctionInfo shared = function.Shared;
             if (shared.HasBuiltinId && shared.BuiltinId != Builtin.CompileLazy)
@@ -327,10 +327,10 @@ public static class InterpreterCalls
         JSValue receiver = receiverAndArgs[0];
         ReadOnlySpan<JSValue> args = receiverAndArgs[1..];
         JSValue[] spread = SpreadArguments(isolate, args, callee);
-        if (callee.HeapObjectOrNull is JSFunction function)
+        if (callee.HeapObjectOrNull.AsJSFunction() is { } function)
         {
             SharedFunctionInfo shared = function.Shared;
-            if (shared.FunctionData is BytecodeArray && !shared.HasBuiltinId)
+            if (shared.FunctionData.AsBytecodeArray() is not null && !shared.HasBuiltinId)
             {
                 if (shared.IsClassConstructor) return RuntimeClasses.ThrowConstructorNonCallableError(isolate, function);
                 if (!shared.Native && shared.LanguageMode == V8Sharp.Common.LanguageMode.Sloppy && !receiver.IsJSReceiver)
@@ -360,7 +360,7 @@ public static class InterpreterCalls
         // SUPERSPREAD_BUILTINS take the merged argument list instead (V8Sharp's
         // builtins read their arguments from the heap array anyway).
         if (total > isolate.RegisterStackLimit - isolate.RegisterStackTop &&
-            !(isolate.Flags.superspreading && target.HeapObjectOrNull is JSFunction { Shared.BuiltinId: Builtin.ArrayPrototypePush }))
+            !(isolate.Flags.superspreading && target.HeapObjectOrNull.AsJSFunction() is { Shared.BuiltinId: Builtin.ArrayPrototypePush }))
         {
             isolate.StackOverflow();
         }
@@ -377,10 +377,10 @@ public static class InterpreterCalls
         int argsStart, int argc)
     {
         AllocationSite? site = CollectConstructFeedback(isolate, fv, slot, constructor, newTarget);
-        if (constructor.HeapObjectOrNull is JSFunction function && function.Map.IsConstructor)
+        if (constructor.HeapObjectOrNull.AsJSFunction() is { } function && function.Map.IsConstructor)
         {
             SharedFunctionInfo shared = function.Shared;
-            if (shared.FunctionData is BytecodeArray && !shared.HasBuiltinId)
+            if (shared.FunctionData.AsBytecodeArray() is not null && !shared.HasBuiltinId)
             {
                 return ConstructInterpreted(isolate, function, newTarget, argsStart, argc, default);
             }
@@ -444,7 +444,7 @@ public static class InterpreterCalls
     public static JSValue ConstructGeneric(Isolate isolate, JSValue constructor, JSValue newTarget, ReadOnlySpan<JSValue> args,
         AllocationSite? site = null)
     {
-        if (constructor.HeapObjectOrNull is JSFunction function && function.Map.IsConstructor)
+        if (constructor.HeapObjectOrNull.AsJSFunction() is { } function && function.Map.IsConstructor)
         {
             SharedFunctionInfo shared = function.Shared;
             if (shared.HasBuiltinId && shared.BuiltinId != Builtin.CompileLazy)
@@ -479,10 +479,10 @@ public static class InterpreterCalls
     {
         CollectConstructWithSpreadFeedback(isolate, fv, slot, newTarget);
         JSValue[] spread = SpreadArguments(isolate, args, constructor);
-        if (constructor.HeapObjectOrNull is JSFunction function && function.Map.IsConstructor)
+        if (constructor.HeapObjectOrNull.AsJSFunction() is { } function && function.Map.IsConstructor)
         {
             SharedFunctionInfo shared = function.Shared;
-            if (shared.FunctionData is BytecodeArray && !shared.HasBuiltinId)
+            if (shared.FunctionData.AsBytecodeArray() is not null && !shared.HasBuiltinId)
             {
                 return ConstructInterpreted(isolate, function, newTarget, 0, 0, spread, useSpan: true);
             }
@@ -516,10 +516,10 @@ public static class InterpreterCalls
     {
         CollectConstructFeedback(isolate, fv, slot, constructor, newTarget);
         JSValue[] args = InterpreterRuntime.GetFrameArguments(isolate, fp, argc);
-        if (constructor.HeapObjectOrNull is JSFunction function && function.Map.IsConstructor)
+        if (constructor.HeapObjectOrNull.AsJSFunction() is { } function && function.Map.IsConstructor)
         {
             SharedFunctionInfo shared = function.Shared;
-            if (shared.FunctionData is BytecodeArray && !shared.HasBuiltinId)
+            if (shared.FunctionData.AsBytecodeArray() is not null && !shared.HasBuiltinId)
             {
                 return ConstructInterpreted(isolate, function, newTarget, 0, 0, args, useSpan: true);
             }

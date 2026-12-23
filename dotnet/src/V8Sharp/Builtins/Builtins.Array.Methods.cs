@@ -159,7 +159,7 @@ public static partial class BuiltinsArray
     {
         deletedResult = null;
         if (originalLengthNumber > JSValue.SmiMaxValue) return false;
-        if (o is not JSArray a) return false;
+        if (o.AsJSArray() is not { } a) return false;
         Map map = a.Map;
         if (!IsPrototypeInitialArrayPrototype(isolate, map)) return false;
         if (!Protectors.IsNoElementsIntact(isolate)) return false;
@@ -219,7 +219,7 @@ public static partial class BuiltinsArray
 
         // InsertArgumentsIntoFastPackedArray.
         int k = actualStart;
-        if (elements is FixedDoubleArray doubles)
+        if (elements.AsFixedDoubleArray() is { } doubles)
         {
             foreach (JSValue e in items) doubles.Set(k++, e.Number);
         }
@@ -235,20 +235,20 @@ public static partial class BuiltinsArray
     static void MoveElements(FixedArrayBase elements, int dstIndex, int srcIndex, int count)
     {
         if (count <= 0) return;
-        if (elements is FixedDoubleArray d) Array.Copy(d.Data, srcIndex, d.Data, dstIndex, count);
+        if (elements.AsFixedDoubleArray() is { } d) Array.Copy(d.Data, srcIndex, d.Data, dstIndex, count);
         else Array.Copy(((FixedArray)elements).Data, srcIndex, ((FixedArray)elements).Data, dstIndex, count);
     }
 
     static void CopyElementsBetween(FixedArrayBase source, int srcIndex, FixedArrayBase target, int dstIndex, int count)
     {
         if (count <= 0) return;
-        if (source is FixedDoubleArray d) Array.Copy(d.Data, srcIndex, ((FixedDoubleArray)target).Data, dstIndex, count);
+        if (source.AsFixedDoubleArray() is { } d) Array.Copy(d.Data, srcIndex, ((FixedDoubleArray)target).Data, dstIndex, count);
         else Array.Copy(((FixedArray)source).Data, srcIndex, ((FixedArray)target).Data, dstIndex, count);
     }
 
     static void StoreHoles(FixedArrayBase elements, int from, int to)
     {
-        if (elements is FixedDoubleArray d) d.FillWithHoles(from, to);
+        if (elements.AsFixedDoubleArray() is { } d) d.FillWithHoles(from, to);
         else ((FixedArray)elements).FillWithHoles(from, to);
     }
 
@@ -405,7 +405,7 @@ public static partial class BuiltinsArray
         {
             JSObject.EnsureWritableFastElements(isolate, array);
             int length = (int)array.Length.Number;
-            if (array.Elements is FixedDoubleArray d) d.Data.AsSpan(0, length).Reverse();
+            if (array.Elements.AsFixedDoubleArray() is { } d) d.Data.AsSpan(0, length).Reverse();
             else ((FixedArray)array.Elements).Data.AsSpan(0, length).Reverse();
             return receiver;
         }
@@ -453,7 +453,7 @@ public static partial class BuiltinsArray
 
     /// <summary>The length of O for includes/indexOf: a JSArray's length is read directly.</summary>
     static double IncludesIndexOfLength(Isolate isolate, JSReceiver o) =>
-        o is JSArray array ? array.Length.Number : ArrayBuiltinsUtils.GetLengthProperty(isolate, o);
+        o.AsJSArray() is { } array ? array.Length.Number : ArrayBuiltinsUtils.GetLengthProperty(isolate, o);
 
     /// <summary>ES #sec-array.prototype.includes.</summary>
     public static JSValue ArrayIncludes(Isolate isolate, in BuiltinArguments args)
@@ -491,7 +491,7 @@ public static partial class BuiltinsArray
     /// <summary>ArrayIncludesIndexofAssembler (kIncludes): SameValueZero, holes read as undefined.</summary>
     static bool FastIncludes(FixedArrayBase elements, JSValue search, int from, int len)
     {
-        if (elements is FixedDoubleArray doubles)
+        if (elements.AsFixedDoubleArray() is { } doubles)
         {
             ReadOnlySpan<double> data = doubles.Data.AsSpan(from, len - from);
             if (search.IsUndefined)
@@ -561,11 +561,33 @@ public static partial class BuiltinsArray
         return JSValue.FromInt(-1);
     }
 
+    /// <summary>ArrayIndexOf of a fast array from its start (the ArrayIndexOf* builtins optimized code calls).</summary>
+    internal static bool TryFastIndexOf(Isolate isolate, JSValue receiver, JSValue search, out int index)
+    {
+        index = -1;
+        if (!IsFastJSArrayForRead(isolate, receiver, out JSArray array)) return false;
+        double length = array.Length.Number;
+        if (length > array.Elements.Length) return false;
+        if (length != 0) index = FastIndexOf(array.Elements, search, 0, (int)length);
+        return true;
+    }
+
+    /// <summary>ArrayIncludes of a fast array from its start (the ArrayIncludes* builtins optimized code calls).</summary>
+    internal static bool TryFastIncludes(Isolate isolate, JSValue receiver, JSValue search, out bool found)
+    {
+        found = false;
+        if (!IsFastJSArrayForRead(isolate, receiver, out JSArray array)) return false;
+        double length = array.Length.Number;
+        if (length > array.Elements.Length) return false;
+        if (length != 0) found = FastIncludes(array.Elements, search, 0, (int)length);
+        return true;
+    }
+
     /// <summary>ArrayIncludesIndexofAssembler (kIndexOf): strict equality, holes skipped.</summary>
     static int FastIndexOf(FixedArrayBase elements, JSValue search, int from, int len)
     {
         if (from >= len) return -1;
-        if (elements is FixedDoubleArray doubles)
+        if (elements.AsFixedDoubleArray() is { } doubles)
         {
             if (!search.IsNumber) return -1;
             double s = search.Number;
@@ -695,7 +717,7 @@ public static partial class BuiltinsArray
         {
             JSArray copy = CloneFastJSArrayFillingHoles(isolate, fast);
             int length = (int)copy.Length.Number;
-            if (copy.Elements is FixedDoubleArray d) d.Data.AsSpan(0, length).Reverse();
+            if (copy.Elements.AsFixedDoubleArray() is { } d) d.Data.AsSpan(0, length).Reverse();
             else ((FixedArray)copy.Elements).Data.AsSpan(0, length).Reverse();
             return copy;
         }

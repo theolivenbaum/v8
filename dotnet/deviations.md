@@ -23,20 +23,8 @@ for now, to be revisited when the reason goes away.
 - No Smi/HeapNumber distinction in `JSValue`; `IsSmi` is computed from the
   value (architecture.md section 3). So `%IsSmi(%AllocateHeapNumberWithValue(1))`
   is true (mjsunit call-intrinsic-fuzzing fails on it).
-- Host configuration, not engine behaviour: V8Sharp.Bench runs V8Sharp with
-  the .NET GC's non-region write barrier (`DOTNET_GCWriteBarrier=3`), as V8's
-  stack stores need no barrier at all and the register stack is an old,
-  pinned array (tools/V8Sharp.Bench/README.md). Other hosts may set it too.
-- Host configuration: d8sharp and V8Sharp.Bench set `System.GC.LOHThreshold`
-  to 2 MB in their runtimeconfig, so element backing stores up to 2 MB are
-  young objects, as V8's young large object space keeps them; with the
-  default 85 KB, every few MB of large stores trigger a blocking full GC
-  (Gameboy 11-12 per measured window, PdfJS 4; 1 and 0 with the setting).
-  Workstation GC, non-concurrent, stays the default: concurrent GC made
-  Splay's collections blocking gen-1 GCs (4x the pause), and server GC
-  (2 heaps) moved GC work to its threads but measured -19% DeltaBlue and
-  -11% RayTrace against +14-22% EarleyBoyer and Typescript (todo.md,
-  "Allocation and GC").
+- Host configuration: background server GC and the .NET defaults otherwise
+  (`Directory.Build.props`); the engine must not depend on runtime knobs.
 
 ## V8Sharp.Base (numbers, math, unicode, hashing)
 
@@ -210,6 +198,11 @@ for now, to be revisited when the reason goes away.
   `CompiledRegExp.Exec` fills a multi-match register span only for global
   regexps (V8 never passes one otherwise; native code would stop after one
   match where the interpreter keeps going).
+- A regexp is compiled to native code (IL) on its second execution; V8's
+  --regexp-tier-up-ticks is 0, compile on first use. RyuJIT takes about 2 ms
+  per regexp on the main thread, and most run once: loading the Web Tooling
+  bundle takes 2.83 s instead of 3.17 s. An explicit --regexp-tier-up-ticks or
+  --regexp-jit-all applies as in V8 (`JSRegExp.kDefaultTierUpTicks`).
 - RegExp: `AddNonBmpSurrogatePairs` emits its grouped alternatives in
   insertion order where V8 iterates a ZoneUnorderedMap; the alternatives match
   disjoint code points, so only code order differs.
@@ -424,7 +417,9 @@ for now, to be revisited when the reason goes away.
   more than 512 locals and compiles those with more than 2000 with MinOpts);
   RyuJIT allocates the machine registers. Code with catch blocks keeps one
   local per value. The code is never freed (the assembly
-  is not collectible); invalidated code is only unreferenced.
+  is not collectible); invalidated code is only unreferenced. Its constants
+  are static fields, which would keep the isolate's heap alive: Isolate.Deinit
+  clears them (Isolate.SetMaglevConstantField).
 - Frames: code entered at its frameful entry (OSR, more than six
   parameters, class constructors)
   runs in the interpreter frame the call built, and inlined functions push
@@ -456,6 +451,20 @@ for now, to be revisited when the reason goes away.
   Baseline code, the interpreter and `Execution.Call` call Maglev code
   through its direct entry as well. `V8SHARP_MAGLEV_NO_LAZY_FRAMES=1` and
   `V8SHARP_MAGLEV_NO_LAZY_INLINED_FRAMES=1` turn them off.
+- Reduced String, Array and RegExp calls (`MaglevGraphBuilder.Builtins.cs`,
+  `MaglevReducedBuiltins`): slice, substring, charAt, indexOf, includes,
+  Array.isArray, Array.prototype.indexOf/includes and RegExp.prototype.test
+  call one helper each. V8 builds the clamping, bounds and map checks as
+  nodes and deoptimizes when they fail; the helpers handle an index out of
+  bounds, and an array or RegExp without the fast shape goes to the builtin.
+- Function.prototype.call of a value not known to be a function tests it in
+  the call helper and leaves the TypeError to the builtin (V8 builds a
+  generic Call, which reports the error itself).
+- A strict comparison without specialized feedback (V8: StringEqual with
+  kStringsOrOddballs, BigIntCompare, the StrictEqual builtin with feedback)
+  calls one helper that neither deoptimizes nor records feedback.
+- PrototypeUsers lists are not compacted by the GC (PrototypeUsers::Compact);
+  slots of dead maps are reused.
 - `new Array()` with an AllocationSite (TryReduceConstructArrayConstructor):
   a frame-free helper call (`MaglevBuiltins.NewArrayFromSite`) that reads
   the site's elements kind and gives the array the site's memento, as
@@ -510,15 +519,17 @@ for now, to be revisited when the reason goes away.
 - Bytecode liveness is computed by an iterative fixed point over all
   bytecodes (V8 does one backward pass plus a loop fix-up pass); the result
   is the same.
-- Prototype chain checks of property accesses: the code depends on the IC
-  handler's validity cell (a compilation dependency in the PrototypeCheck
-  group; `JSObject.InvalidateOnePrototypeValidityCellInternal` deoptimizes
-  the dependent code, through `Isolate.Current`) where V8 depends on the
-  stable maps of the prototype chain (DependOnStablePrototypeChains); the
-  cell is invalidated whenever a map on the chain changes, so the two
-  invalidate in the same places. No check runs in the optimized code
+- Prototype chain checks of property accesses: as V8, the code depends on
+  the stable maps of the prototypes up to the holder
+  (TryDependOnPrototypesUpToHolder). Transition stores, primitive receivers and chains with a dictionary-mode or
+  exotic prototype depend on the IC handler's validity cell instead
+  (`JSObject.InvalidateOnePrototypeValidityCellInternal` deoptimizes the
+  dependent code, through `Isolate.Current`). The cell covers the whole chain,
+  so there a change behind the holder also deoptimizes, unlike in V8.
   (`V8SHARP_MAGLEV_VALIDITY_CELL_CHECKS=1` restores the run-time
   CheckValidityCell of V8Sharp before 2026-10-09).
+- NotifyICChanged does not raise an interrupt budget that is used up: 0 is
+  also the signal for JumpLoop to look for OSR code (V8: the osr_state).
 - CheckType: V8's kCheckHeapObject is a Smi check before a map load. Only
   JSReceivers have a map in V8Sharp (undefined and numbers are not heap
   objects in JSValue, strings and oddballs have no map field), so the check
@@ -614,17 +625,25 @@ for now, to be revisited when the reason goes away.
 - Deopt exits are shared by the checks of one frame state; the failed
   check's reason is passed to the Deoptimizer at run time (V8 has one exit
   per check, with the reason in the deopt data).
-- Exception handlers: the code body is one .NET try region; a throwing
-  node inside a JS try block stores its index in a local, and the region's
-  filtered catch clause runs that node's trampoline (the catch block's
-  exception phis from the node's frame) and re-enters the region, whose
-  first instruction dispatches to the catch block. V8 returns to a handler
+- Exception handlers: each run of throwing nodes inside a JS try block is a
+  .NET try region; a throwing node stores its index in a local, and the
+  region's filtered catch clause runs that node's trampoline (the catch
+  block's exception phis from the node's frame) and leaves to the catch
+  block. V8 returns to a handler
   address. Catch blocks are always built: V8 lazy-deopts instead when the
   handler was never used, but the interpreter does not record handler use.
   Functions with handlers are not inlined (V8 inlines them). Calls inside
   try blocks are inlined: a throw in the inlined code drops its frames
   (EnterCatchBlock pops to the optimized frame) and continues at the
   caller's catch block, as in V8.
+- Context-specialized code hangs off the feedback vector like all optimized
+  code, not off the closure, so it is dropped when the function's feedback
+  cell makes a second closure; V8 keeps it for the first closure.
+- Known calls go through `FeedbackVector.CallEntry`, a delegate that is a
+  generic call while the callee has no optimized code (V8: the dispatch
+  handle's entrypoint). Stack walks find inlined functions without a frame
+  record through the call site stored in the activation (V8: the
+  deoptimization data of the return address).
 - Select diamonds of one node: charCodeAt's out-of-bounds NaN
   (`BuiltinStringPrototypeCharCodeAtOrNaN`) and the keyed name check against
   the name's primitive (`CheckValueEqualsString` with the primitive) are one
@@ -636,6 +655,13 @@ for now, to be revisited when the reason goes away.
   configuration uses 100 and 0.95 and leaves the rest to Turbofan.
   Measured (octane-steady, 2026-10-03): +3% geomean on Richards, DeltaBlue,
   RayTrace, EarleyBoyer, Crypto.
+- Extra arguments: a call with more arguments than the callee's formal
+  parameters drops the extra ones (after evaluating them) when nothing can
+  observe them (`MaglevFastCalls.IgnoresExtraArguments`: the code reads no
+  `arguments` or rest parameter, and the callee is not a sloppy normal
+  function, whose `f.arguments` exposes them). V8 always pushes every
+  argument. Here the direct entry takes a fixed number of parameters, and
+  such calls would otherwise build an interpreter frame.
 - Parameter assignments (of the function and of inlined functions) stay in
   IL locals and are written to the frame only before nodes that can observe
   the frame's parameters (calls, allocation of arguments objects):
@@ -659,11 +685,20 @@ for now, to be revisited when the reason goes away.
   iteration; V8Sharp assumes a loop without calls changes nothing it loaded
   before, checks that at the back edge, and builds the graph again with the
   effects seen (`MaglevRestartException`, at most four attempts).
-- Object literals: copies of boilerplates whose fields hold primitives,
-  nested such boilerplates or arrays of primitives (`LiteralShape`); the
-  copies of nested arrays carry no allocation mementos (the runtime's
-  StructureWalk gives them their sites'), so elements kind changes of
-  arrays made by optimized code do not reach the site.
+- Object and array literals: copies of boilerplates whose fields and elements
+  hold primitives or such boilerplates in turn (`LiteralShape`); the copies of
+  nested arrays carry no allocation mementos (the runtime's StructureWalk gives
+  them their sites'), so their elements kind changes do not reach the site.
+  An array literal without nested literals, and an empty one, keeps its
+  memento (V8's inline allocations have none). The array and its elements are
+  allocated by a helper, not as nodes, so they are not escape analyzed.
+- `Array.prototype.push(value)` without known receiver maps, and `shift`: the
+  builtin's fast path called directly (`MaglevReducedBuiltins.ArrayPush`,
+  `ArrayShift`). V8's Maglev calls the builtin; its TurboFan checks the maps
+  again and inlines.
+- LoadIC_Megamorphic / StoreIC_Megamorphic: the stub cache hits for own
+  fields, field-adding transitions and prototype constants; other handlers go
+  through the generic IC, which probes again.
 - instanceof of the TestInstanceOf feedback's constructor: CheckValue and
   `ObjectOps.FastInstanceOf` (the prototype chain walk) as one call, where
   V8 builds the walk as nodes.
@@ -972,6 +1007,9 @@ for now, to be revisited when the reason goes away.
   fills it with undefined). The stale values stay reachable until they are
   overwritten, the frame entered from C# below them returns
   (`ReleaseRegistersAndDirty`), or an explicit collection clears them.
+  Whoever writes above the top must raise the mark, also when it then backs
+  out (an apply's argument window); Debug builds check every new frame
+  (`Isolate.VerifyRegistersUndefined`).
 - `InterpreterState` is a `ref struct`: RyuJIT emits no GC write barrier for
   stores through a byref to a byref-like type (it cannot be on the heap).
 - Calls: a call or `new` from bytecode to an ordinary compiled bytecode
@@ -1120,6 +1158,9 @@ for now, to be revisited when the reason goes away.
 ## V8Sharp engine: objects and execution
 
 Heap and object model
+- `JSObject::NewElementsCapacity`: a backing store grows to 4, then 8 slots,
+  before V8's old + old / 2 + 16. V8's first push allocates 17 slots of 4
+  bytes; ours are 16 bytes each. Not observable to scripts.
 - Read-only roots are process-wide static objects (`ReadOnlyRoots`), shared by
   every isolate, instead of a per-isolate read-only space. Accessor infos
   (`Accessors`) are shared the same way.
@@ -1375,6 +1416,11 @@ d8 host in the TestRunner (tools/V8Sharp.TestRunner/Shell)
   registered by the global functions' area.
 - `Isolate.CountUsage` is a no-op (no use counters).
 
+- A Symbol.toPrimitive that is not callable: V8 has two ToPrimitives, with two
+  messages (JSReceiver::ToPrimitive for C++ builtins, NonPrimitiveToPrimitive
+  in Torque for everything else). V8Sharp has one and picks the message by the
+  kind of the builtin on top of the stack (JSReceiver.ThrowToPrimitiveNotCallable).
+
 ## Array, ArrayBuffer, SharedArrayBuffer, TypedArray, DataView, Atomics
 
 - `--mock-arraybuffer-allocator` (d8's MockArrayBufferAllocator) is applied
@@ -1517,7 +1563,9 @@ JSON
   formal parameters (unobservable by such a reviver).
 - JSON.stringify: FastJsonStringifier (a side-effect-free serializer that
   restarts in JsonStringifier when it gives up) is not ported; the output is
-  the same. JsonStringifier always keeps the cycle-detection stack (V8
+  the same except for very deep nesting: FastJsonStringifier is iterative, so
+  V8 stringifies 32000 nested arrays or objects where V8Sharp throws the
+  stack overflow RangeError (tests/V8Sharp.Lumen.Tests). JsonStringifier always keeps the cycle-detection stack (V8
   starts without it and restarts with one when needed) and has no
   SimplePropertyKeyCache. Output goes into one pooled UTF-16 buffer.
 - A proxy in the prototype chain counts as "may have interesting

@@ -392,7 +392,7 @@ public sealed class DescriptorArray : HeapObject
                 {
                     var mask = PropertyAttributes.DONT_DELETE | PropertyAttributes.DONT_ENUM;
                     // READ_ONLY is an invalid attribute for JS setters/getters.
-                    if (details.Kind != PropertyKind.Accessor || valueOrFieldType.HeapObjectOrNull is not AccessorPair)
+                    if (details.Kind != PropertyKind.Accessor || valueOrFieldType.HeapObjectOrNull.AsAccessorPair() is null)
                     {
                         mask |= PropertyAttributes.READ_ONLY;
                     }

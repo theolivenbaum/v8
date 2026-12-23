@@ -88,9 +88,9 @@ public sealed class TieringManager(Isolate isolate)
     public static CodeKind? GetActiveTier(JSFunction function)
     {
         SharedFunctionInfo shared = function.Shared;
-        if (function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: not null }) return CodeKind.MAGLEV;
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: not null }) return CodeKind.MAGLEV;
         if (shared.HasBaselineCode) return CodeKind.BASELINE;
-        if (shared.FunctionData is BytecodeArray) return CodeKind.INTERPRETED_FUNCTION;
+        if (shared.FunctionData.AsBytecodeArray() is not null) return CodeKind.INTERPRETED_FUNCTION;
         return null;
     }
 
@@ -160,7 +160,7 @@ public sealed class TieringManager(Isolate isolate)
         CachedTieringDecision cachedTieringDecision, int bytecodeLength)
     {
         FlagList flags = isolate.Flags;
-        var vector = function.RawFeedbackCell.Value as FeedbackVector;
+        var vector = function.RawFeedbackCell.Value.AsFeedbackVector();
         // existing_request == MAGLEV: a queued or running job (see the header).
         bool requested = vector is { TieringInProgress: true };
         bool maybeMaglevOsr = flags.maglev_osr && flags.use_osr && requested;
@@ -194,7 +194,7 @@ public sealed class TieringManager(Isolate isolate)
     /// <summary>TieringManager::InterruptBudgetFor.</summary>
     public static int InterruptBudgetFor(Isolate isolate, JSFunction function, CodeKind? overrideActiveTier = null)
     {
-        if (function.Shared.FunctionData is not BytecodeArray bytecode) return kMaxInterruptBudget;
+        if (function.Shared.FunctionData.AsBytecodeArray() is not { } bytecode) return kMaxInterruptBudget;
         int bytecodeLength = bytecode.Length;
 
         if (FirstTimeTierUpToSparkplug(isolate, function))
@@ -384,7 +384,7 @@ public sealed class TieringManager(Isolate isolate)
             return OptimizationDecision.Maglev();
         }
         if (!isolate.Flags.turbofan || !isolate.UseOptimizer) return OptimizationDecision.DoNotOptimize();
-        if (shared.FunctionData is BytecodeArray bytecode && bytecode.Length > isolate.Flags.max_optimized_bytecode_size)
+        if (shared.FunctionData.AsBytecodeArray() is { } bytecode && bytecode.Length > isolate.Flags.max_optimized_bytecode_size)
         {
             return OptimizationDecision.DoNotOptimize();
         }
@@ -453,7 +453,10 @@ public sealed class TieringManager(Isolate isolate)
         }
         if (!flags.profile_guided_optimization || ShouldResetInterruptBudgetByICChange(shared.CachedTieringDecision))
         {
-            if (newBudget > currentBudget)
+            // V8Sharp: a used-up budget is also the signal for JumpLoop to look
+            // for OSR code at the next back edge (V8: the osr_state), which an
+            // IC change does not take back.
+            if (newBudget > currentBudget && currentBudget > 0)
             {
                 if (flags.trace_opt_verbose) Console.WriteLine($"[delaying optimization of {Maglev.MaglevCompiler.DebugName(shared)}, IC changed]");
                 vector.InterruptBudgetResetByICChange = true;

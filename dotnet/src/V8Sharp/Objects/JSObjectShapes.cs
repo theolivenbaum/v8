@@ -338,7 +338,7 @@ public sealed class JSDeferredModuleNamespace(Map map) : JSModuleNamespace(map)
         {
             // https://tc39.es/proposal-defer-import-eval/#sec-IsSymbolLikeNamespaceKey
             Name name = it.GetName();
-            if (ReferenceEquals(name, ReadOnlyRoots.then_string) || name is Symbol) return false;
+            if (ReferenceEquals(name, ReadOnlyRoots.then_string) || name.AsSymbol() is not null) return false;
             return ns.Module.ModuleStatus != Module.Status.kEvaluated;
         }
         return false;
@@ -415,7 +415,7 @@ public sealed class AllocationSite() : HeapObject(InstanceType.AllocationSiteTyp
     /// <summary>AllocationSite::DigestTransitionFeedback (kUpdate, or kCheckOnly when <paramref name="checkOnly"/>).</summary>
     public static bool DigestTransitionFeedback(Isolate isolate, AllocationSite site, ElementsKind toKind, bool checkOnly = false)
     {
-        if (site.Boilerplate is JSArray boilerplate)
+        if (site.Boilerplate.AsJSArray() is { } boilerplate)
         {
             // The site points to an array literal: transition its boilerplate.
             ElementsKind kind = boilerplate.GetElementsKind();
@@ -428,6 +428,7 @@ public sealed class AllocationSite() : HeapObject(InstanceType.AllocationSiteTyp
             if (checkOnly) return true;
             JSObject.TransitionElementsKind(isolate, boilerplate, toKind);
             site.ElementsKind = boilerplate.GetElementsKind();
+            DependentCode.DeoptimizeDependencyGroups(isolate, site, DependentCode.DependencyGroups.AllocationSiteTransitionChanged);
             return true;
         }
         {
@@ -438,6 +439,7 @@ public sealed class AllocationSite() : HeapObject(InstanceType.AllocationSiteTyp
             if (!ElementsKinds.IsMoreGeneralElementsKindTransition(kind, toKind)) return false;
             if (checkOnly) return true;
             site.ElementsKind = toKind;
+            DependentCode.DeoptimizeDependencyGroups(isolate, site, DependentCode.DependencyGroups.AllocationSiteTransitionChanged);
             return true;
         }
     }
@@ -488,7 +490,7 @@ public sealed partial class JSWrappedFunction
     public static JSValue GetWrappedValue(Isolate isolate, NativeContext creationContext, JSValue value)
     {
         // 2. Return value.
-        if (value.HeapObjectOrNull is not JSReceiver receiver) return value;
+        if (value.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return value;
 
         // 1a. If IsCallable(value) is false, throw a TypeError exception.
         if (!receiver.Map.IsCallable) isolate.Throw(isolate.Factory.NewTypeError(MessageTemplate.NotCallable, value));
@@ -524,7 +526,7 @@ public sealed partial class JSWrappedFunction
         JSReceiver current = target;
         while (true)
         {
-            if (current is JSProxy proxy)
+            if (current.AsJSProxy() is { } proxy)
             {
                 if (proxy.IsRevoked)
                 {
@@ -533,7 +535,7 @@ public sealed partial class JSWrappedFunction
                 current = proxy.Target.As<JSReceiver>();
                 continue;
             }
-            if (current is JSBoundFunction bound)
+            if (current.AsJSBoundFunction() is { } bound)
             {
                 current = bound.BoundTargetFunction;
                 continue;

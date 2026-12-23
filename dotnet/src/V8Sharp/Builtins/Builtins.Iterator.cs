@@ -62,7 +62,7 @@ public static partial class IteratorBuiltins
             isolate.Throw(ErrorUtils.NewIteratorError(isolate, obj));
         }
         JSValue iterator = Execution.Call(isolate, method, obj, []);
-        if (iterator.HeapObjectOrNull is not JSReceiver iteratorReceiver)
+        if (iterator.HeapObjectOrNull.AsJSReceiver() is not { } iteratorReceiver)
         {
             // Runtime_ThrowSymbolIteratorInvalid.
             isolate.ThrowTypeError(MessageTemplate.SymbolIteratorInvalid);
@@ -89,7 +89,7 @@ public static partial class IteratorBuiltins
         // 1. a. Let result be ? Invoke(iterator, "next", « »).
         JSValue value = Execution.Call(isolate, iterator.Next, iterator.Object, []);
         // 3. If Type(result) is not Object, throw a TypeError exception.
-        if (value.HeapObjectOrNull is not JSReceiver receiver)
+        if (value.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             // Runtime_ThrowIteratorResultNotAnObject.
             isolate.ThrowTypeError(MessageTemplate.IteratorResultNotAnObject, value);
@@ -429,7 +429,7 @@ public static partial class IteratorBuiltins
     {
         // 1. If this is not an Object, then
         //    a. Throw a TypeError exception.
-        if (receiver.HeapObjectOrNull is not JSReceiver o)
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is not { } o)
         {
             isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject, isolate.Factory.NewStringFromUtf16(methodName));
             return;

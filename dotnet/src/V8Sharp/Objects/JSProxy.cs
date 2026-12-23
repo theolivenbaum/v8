@@ -54,12 +54,12 @@ public sealed class JSProxy : JSReceiver
     /// <summary>JSProxy::New (ES6 section 9.5.15 ProxyCreate).</summary>
     public static JSProxy New(Isolate isolate, JSValue target, JSValue handler, bool revocable = false)
     {
-        if (target.HeapObjectOrNull is not JSReceiver targetReceiver)
+        if (target.HeapObjectOrNull.AsJSReceiver() is not { } targetReceiver)
         {
             isolate.Throw(isolate.Factory.NewTypeError(MessageTemplate.ProxyNonObject));
             return null!;
         }
-        if (handler.HeapObjectOrNull is not JSReceiver handlerReceiver)
+        if (handler.HeapObjectOrNull.AsJSReceiver() is not { } handlerReceiver)
         {
             isolate.Throw(isolate.Factory.NewTypeError(MessageTemplate.ProxyNonObject));
             return null!;
@@ -82,8 +82,8 @@ public sealed class JSProxy : JSReceiver
                 ThrowRevoked(isolate, isolate.Factory.NewStringFromAsciiChecked("IsArray"));
             }
             obj = proxy.Target.As<JSReceiver>();
-            if (obj is JSArray) return true;
-            if (obj is not JSProxy) return false;
+            if (obj.AsJSArray() is not null) return true;
+            if (obj.AsJSProxy() is null) return false;
         }
 
         // Too deep recursion, throw a RangeError.
@@ -134,7 +134,11 @@ public sealed class JSProxy : JSReceiver
     }
 
     /// <summary>JSProxy::SetPrototype (ES6 9.5.2 [[SetPrototypeOf]]).</summary>
-    public static bool SetPrototype(Isolate isolate, JSProxy proxy, JSReceiver? value, bool fromJavaScript, ShouldThrow shouldThrow)
+    /// <param name="fromTorque">The caller stands for the Torque builtin ProxySetPrototypeOf
+    /// (Object.setPrototypeOf), which reports a falsish trap result with
+    /// kProxyTrapReturnedFalsishFor and no property.</param>
+    public static bool SetPrototype(Isolate isolate, JSProxy proxy, JSReceiver? value, bool fromJavaScript, ShouldThrow shouldThrow,
+        bool fromTorque = false)
     {
         isolate.StackGuard.StackCheck(isolate);
         JSString trapName = ReadOnlyRoots.setPrototypeOf_string;
@@ -149,6 +153,10 @@ public sealed class JSProxy : JSReceiver
         JSValue trap = ObjectOps.GetMethod(isolate, proxy.Handler.As<JSReceiver>(), trapName);
         // 7. If trap is undefined, then return target.[[SetPrototypeOf]]().
         JSValue valueArg = value is null ? JSValue.Null : value;
+        if (trap.IsUndefined && fromTorque && target.AsJSProxy() is { } targetProxy)
+        {
+            return SetPrototype(isolate, targetProxy, value, fromJavaScript, shouldThrow, fromTorque);
+        }
         if (trap.IsUndefined) return JSReceiver.SetPrototype(isolate, target, valueArg, fromJavaScript, shouldThrow);
         // 8. Let booleanTrapResult be ToBoolean(? Call(trap, handler, «target, V»)).
         JSValue trapResult = Execution.Call(isolate, trap, proxy.Handler, [target, valueArg]);
@@ -156,6 +164,10 @@ public sealed class JSProxy : JSReceiver
         // 9. If booleanTrapResult is false, return false.
         if (!boolTrapResult)
         {
+            if (fromTorque)
+            {
+                return ObjectOps.ReturnFailure(isolate, shouldThrow, MessageTemplate.ProxyTrapReturnedFalsishFor, trapName, JSValue.Undefined);
+            }
             return ObjectOps.ReturnFailure(isolate, shouldThrow, MessageTemplate.ProxyTrapReturnedFalsish, trapName);
         }
         // 10. Let extensibleTarget be ? IsExtensible(target).
@@ -327,7 +339,7 @@ public sealed class JSProxy : JSReceiver
         ShouldThrow? shouldThrow)
     {
         isolate.StackGuard.StackCheck(isolate);
-        if (key.HeapObjectOrNull is Symbol symbol && symbol.IsPrivateInternal)
+        if (key.HeapObjectOrNull.AsSymbol() is { } symbol && symbol.IsPrivateInternal)
         {
             return SetPrivateSymbol(isolate, proxy, symbol, ref desc, shouldThrow);
         }
@@ -352,7 +364,7 @@ public sealed class JSProxy : JSReceiver
         JSValue descObj = desc.ToObject(isolate);
         // 9. Let booleanTrapResult be
         //    ToBoolean(? Call(trap, handler, «target, P, descObj»)).
-        Name propertyName = key.HeapObjectOrNull as Name ?? isolate.Factory.NumberToString(key);
+        Name propertyName = key.HeapObjectOrNull.AsName() ?? isolate.Factory.NumberToString(key);
         // Do not leak private property names.
         Debug.Assert(!propertyName.IsAnyPrivate);
         JSValue trapResultObj = Execution.Call(isolate, trap, proxy.Handler, [target, propertyName, descObj]);

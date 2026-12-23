@@ -140,7 +140,7 @@ public static partial class BuiltinsArray
     static int CalculateWorkArrayLength(JSReceiver receiver, double initialReceiverLength)
     {
         int workArrayLength = initialReceiverLength > kSmiMaxValue ? kSmiMaxValue : (int)initialReceiverLength;
-        if (receiver is JSObject obj)
+        if (receiver.AsJSObject() is { } obj)
         {
             int elementsLength = obj.Elements.Length;
             // In some cases, elements are only on prototypes, but not on the receiver
@@ -874,7 +874,7 @@ public static partial class BuiltinsArray
             {
                 // Delete<Fast*Elements>.
                 var obj = (JSObject)receiver;
-                if (obj.Elements is FixedDoubleArray d) d.SetTheHole(index);
+                if (obj.Elements.AsFixedDoubleArray() is { } d) d.SetTheHole(index);
                 else ((FixedArray)obj.Elements).SetTheHole(index);
             }
             else
@@ -891,7 +891,7 @@ public static partial class BuiltinsArray
         if (fast)
         {
             var obj = (JSObject)receiver;
-            if (obj.Elements is FixedDoubleArray d)
+            if (obj.Elements.AsFixedDoubleArray() is { } d)
             {
                 // With V8's undefined-double support an undefined would be stored
                 // as a special NaN; V8Sharp's double arrays hold numbers only.

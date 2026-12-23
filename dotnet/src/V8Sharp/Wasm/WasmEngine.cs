@@ -903,7 +903,7 @@ namespace V8Sharp.Wasm
 
         /// <summary>Whether a JS exception must not be caught by wasm (stack overflow, termination).</summary>
         public static bool IsUncatchable(JSValue thrown) =>
-            thrown.HeapObjectOrNull is JSObject obj &&
+            thrown.HeapObjectOrNull.AsJSObject() is { } obj &&
             JSReceiver.HasOwnProperty(Isolate.Current!, obj, ReadOnlyRoots.wasm_uncatchable_symbol);
     }
 }

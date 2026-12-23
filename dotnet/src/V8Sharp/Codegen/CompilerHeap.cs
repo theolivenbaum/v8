@@ -82,7 +82,7 @@ public sealed class CompilerHeap(Isolate isolate, Script script) : IBytecodeGene
         Scope? outerScope = lit.scope().GetOuterScopeWithContext();
         if (outerScope is not null)
         {
-            shared.OuterScopeInfo = outerScope.scope_info() as ScopeInfo;
+            shared.OuterScopeInfo = outerScope.scope_info().AsScopeInfo();
             shared.PrivateNameLookupSkipsOuterClass = lit.scope().private_name_lookup_skips_outer_class();
         }
         if (lit.scope().from_scope_info()) shared.SetScopeInfo((ScopeInfo)lit.scope().scope_info()!);

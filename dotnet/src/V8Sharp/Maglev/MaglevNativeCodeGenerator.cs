@@ -422,6 +422,8 @@ internal sealed class MaglevNativeCodeGenerator
             native.DirectCallArity = ReturnsOnlyNumbers() ? _fastCallArity : -1;
             _code.FastCall = native.CreateFastCall();
             _code.FastCallArity = _fastCallArity;
+            _code.MaxFastArgc = MaglevFastCalls.IgnoresExtraArguments(_info.Toplevel.SharedFunctionInfo, _info.Toplevel.Bytecode)
+                ? int.MaxValue : _fastCallArity;
             _code.DirectEntryKind = MaglevDirectEntryKind.Frameless;
         }
         if (_info.Isolate.Flags.print_maglev_code) Print(native);
@@ -1802,7 +1804,7 @@ internal sealed class MaglevNativeCodeGenerator
                 InliningDepth = unit.InliningDepth,
                 Argc = unit.Argc,
                 IsConstruct = unit.IsConstruct,
-                Function = unit.IsInline ? unit.Function : unit.Function ?? _info.Function,
+                Function = unit.IsInline ? unit.Function : null,
                 ClosureScratchSlot = unit.IsInline && unit.Function is null ? Slot(f.Closure) : -1,
                 Shared = unit.SharedFunctionInfo,
                 Bytecode = unit.Bytecode,

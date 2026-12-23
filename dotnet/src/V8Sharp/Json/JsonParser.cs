@@ -243,7 +243,7 @@ public sealed class JsonParser
     {
         _isolate = isolate;
         _originalSource = source;
-        if (source is SlicedString sliced)
+        if (source.AsSlicedString() is { } sliced)
         {
             _chars = sliced.Parent.Flatten();
             _offset = sliced.Offset;

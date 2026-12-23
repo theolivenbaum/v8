@@ -683,7 +683,7 @@ public static class RuntimeRegExp
         for (int i = 0; i < copy.Length; i++)
         {
             // Subject slices are encoded as smis; only matches carry captures.
-            if (copy[i].HeapObjectOrNull is not JSArray match) continue;
+            if (copy[i].HeapObjectOrNull.AsJSArray() is not { } match) continue;
             var elements = (FixedArray)match.Elements;
             var newElements = new FixedArray(elements.Data.AsSpan(0, (int)match.Length.Number).ToArray());
             // The groups object is appended last, after match, captures, index and
@@ -947,7 +947,7 @@ public static class RuntimeRegExp
 
         JSValue splitterObj = Execution.New(isolate, ctor, [recv, newFlags]);
         var splitter = (JSReceiver)splitterObj.Object;
-        if (splitter is JSRegExp splitterRegExp)
+        if (splitter.AsJSRegExp() is { } splitterRegExp)
         {
             RegExpFlags splitterFlags = splitterRegExp.Flags;
             bool splitterSticky = (splitterFlags & RegExpFlags.Sticky) != 0;

@@ -26,6 +26,10 @@ adds V8 flags to the v8sharp runs. Suites: `octane` (all), `octane:<name>`,
 access, calls, closures, construction, arrays, arithmetic, string
 concatenation; calls per second). Raw results go to `dotnet/artifacts/bench/`.
 
+`lumen`, `lumen-warm`, `lumen-engine`, `v8-v7`, `ares6` and `web-tooling` are
+the benchmark programs of the lumen engine, with their results checked against
+V8's: see `lumen/README.md`.
+
 ## Comparing builds, publishes and the shell
 
 - `<engine>@<dir>` runs a measurement with the V8Sharp.Bench build in `<dir>`
@@ -59,51 +63,21 @@ dotnet tools/V8Sharp.Bench/bin/Release/net11.0/V8Sharp.Bench.dll compare --suite
     --engines v8sharp@artifacts/bench-r2r,d8sharp@artifacts/d8-r2r,v8:jitless --runs 3
 ```
 
-**The parity configuration** (what V8Sharp is compared with V8 `--jitless`
-on): a ReadyToRun composite, self-contained publish, as V8 ships its
-builtins precompiled in its snapshot. Publishing for a runtime also turns
-off `TieredPGO` and sets `System.Runtime.TieredCompilation.CallCountingDelayMs`
-to 0 (`V8Sharp.D8.csproj`, `V8Sharp.Bench.csproj`):
+Measurements use a self-contained ReadyToRun composite publish, which removes
+most tier-0 compiles of the engine's own 12000-15000 methods from a run (3-6.5 s
+of compile time per CodeLoad or PdfJS process from `bin/`):
 
 ```bash
 dotnet publish -c Release tools/V8Sharp.Bench -r linux-x64 --self-contained true -o artifacts/bench-r2r
 dotnet publish -c Release src/V8Sharp.D8 -r linux-x64 --self-contained true -o artifacts/d8-r2r
 ```
 
-Why: Octane's large benchmarks (PdfJS, CodeLoad, Gameboy, TypeScript) run
-12000-15000 engine methods through the JIT, 3-6.5 s of compile time per
-CodeLoad or PdfJS process from `bin/`. ReadyToRun removes most tier-0
-compiles, but with `TieredPGO` hot precompiled code is first rejitted with
-instrumentation and only later at tier 1, and the 100 ms call-counting
-delay restarts with every new tier-0 method, so a big script keeps hot
-code unoptimized for seconds. Measured on CodeLoad, Octane-like short runs
-(us per run, from `bin/` / R2R / R2R without PGO / R2R with delay 0 / both):
-Closure 5085 / 3129 / 1953 / 2982 / 1686, jQuery 45667 / 47219 / 23857 /
-23500 / 19190. The dispatch loop itself is `AggressiveOptimization`
-(compiled once at full optimization in every configuration); the
-NoInlining handlers only it calls are not precompiled (crossgen does not
-compile the loop, so it never sees those instantiations) and start at
-tier 0. From `bin/`, `TieredPGO` stays on: there it is worth about 20% of
-the steady-state score of the eight classic benchmarks.
-
-**The GC write barrier.** `compare` runs every V8Sharp child (in-process
-engines and d8sharp) with `DOTNET_GCWriteBarrier=3`, the GC's non-region
-("server") write barrier, unless the environment sets the variable already
-(0 is the runtime's default region barrier; a build's `bench.env` overrides
-it per engine). It is a GC knob only the environment sets. The interpreter
-stores references into the register stack (a pinned, old array) at most Stars
-and call entries; the region barrier looks up the generation of both regions,
-the server barrier compares against the ephemeral range and marks a card
-byte. octane-quick, 3 interleaved runs (session ab3 of the ninth pass):
-Richards +11%, EarleyBoyer +8%, DeltaBlue +5%, RayTrace +5%, Splay and PdfJS
-within noise. Run d8sharp with the same variable for comparable numbers.
-
-**The large object threshold.** d8sharp and V8Sharp.Bench raise
-`System.GC.LOHThreshold` to 2 MB in their runtimeconfig (the csproj files):
-large element backing stores are then collected with the young generation
-instead of triggering blocking full GCs through the large object heap's
-budget (Gameboy octane-quick +8%/+18% in two sessions, PdfJS and Box2D
-within noise; deviations.md, General). `V8SHARP_BENCH_GCTRACE=1` prints the
+**No runtime tuning.** The engine is measured as a normal application would
+run it: .NET's default tiering and background server GC
+(`Directory.Build.props`), no `DOTNET_*` variable, write-barrier choice or
+large-object threshold. Numbers from sessions before this rule (tiered PGO off,
+no call-counting delay, `DOTNET_GCWriteBarrier=3`, a 2 MB large-object
+threshold) are not comparable. `V8SHARP_BENCH_GCTRACE=1` prints the
 collections of the measured runs by generation, with pause, promoted bytes
 and the gen-2 type/reason; every octane-steady child prints an `@gc` line.
 

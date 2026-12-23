@@ -90,20 +90,25 @@ public static class Deoptimizer
         for (int i = 0; i < translation.Length; i++)
         {
             DeoptFrameData f = translation[i];
-            // An inlined closure of a feedback cell: the code spilled it.
-            JSFunction function = f.Function ?? (JSFunction)scratch[f.ClosureScratchSlot].Object;
             bool top = i == translation.Length - 1;
             int recordIndex = baseIndex + f.InliningDepth;
+            // An inlined function is a constant or, when it is a closure of a
+            // feedback cell, was spilled by the code. The optimized function
+            // itself is the closure its frame was called with: the code is
+            // shared by all closures of the feedback cell.
+            JSFunction? inlined = f.Function ??
+                (f.ClosureScratchSlot >= 0 ? (JSFunction)scratch[f.ClosureScratchSlot].Object : null);
             if (i > 0 && isolate.InterpreterFrameDepth <= recordIndex)
             {
                 // A lazily pushed inlined frame the code had not needed yet.
-                MaglevBuiltins.EnterInlinedFrame(isolate, function, f.Bytecode, f.FeedbackVector, f.Argc, f.IsConstruct);
+                MaglevBuiltins.EnterInlinedFrame(isolate, inlined!, f.Bytecode, f.FeedbackVector, f.Argc, f.IsConstruct);
             }
             ref InterpreterFrameRecord record = ref frames[recordIndex];
             // A lazy frame (MaglevCalls, "Lazy optimized frames"): its
             // interpreter frame is built from the activation first.
             if (record.IsLazy) MaglevCalls.MaterializeLazyFrame(isolate, ref record, f.FeedbackVector);
             int fp = record.Fp;
+            JSFunction function = inlined ?? (JSFunction)stack[fp + InterpreterRuntime.kClosureOffset].Object;
             JSValue accumulator = JSValue.Undefined;
             Context? context = null;
             Register[] registers = f.Registers;

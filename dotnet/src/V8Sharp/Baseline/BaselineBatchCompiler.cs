@@ -212,7 +212,7 @@ internal sealed class BaselineBatchCompilerJob
             if (!shared.IsCompiled || !CanCompileWithConcurrentBaseline(shared, isolate)) continue;
             // Skip functions that are already being compiled.
             if (!compiling.Add(shared)) continue;
-            _tasks.Add(new BaselineCompilerTask(isolate, shared, function.RawFeedbackCell.Value as FeedbackVector));
+            _tasks.Add(new BaselineCompilerTask(isolate, shared, function.RawFeedbackCell.Value.AsFeedbackVector()));
         }
     }
 

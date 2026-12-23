@@ -224,7 +224,7 @@ public sealed class InstanceBuilder
                 // {ProcessImportedGlobal}), but only if we can easily determine that
                 // their Number-conversion is side effect free and returns NaN (which is
                 // the case as long as "valueOf" (or others) are not overwritten).
-                if (value.HeapObjectOrNull is JSFunction function &&
+                if (value.HeapObjectOrNull.AsJSFunction() is { } function &&
                     _module.Imports[index].Desc is WasmModule.ImportDesc.GlobalDesc &&
                     !HasDefaultToNumberBehaviour(function))
                 {
@@ -247,13 +247,13 @@ public sealed class InstanceBuilder
         // The {valueOf} member must be the default "ObjectPrototypeValueOf".
         var valueOfIt = new LookupIterator(_isolate, function, Roots.ReadOnlyRoots.valueOf_string);
         if (valueOfIt.State != LookupIterator.StateKind.DATA) return false;
-        if (valueOfIt.GetDataValue().HeapObjectOrNull is not JSFunction valueOf) return false;
+        if (valueOfIt.GetDataValue().HeapObjectOrNull.AsJSFunction() is not { } valueOf) return false;
         if (valueOf.Shared.BuiltinId != Builtin.ObjectPrototypeValueOf) return false;
 
         // The {toString} member must be the default "FunctionPrototypeToString".
         var toStringIt = new LookupIterator(_isolate, function, Roots.ReadOnlyRoots.toString_string);
         if (toStringIt.State != LookupIterator.StateKind.DATA) return false;
-        if (toStringIt.GetDataValue().HeapObjectOrNull is not JSFunction toString) return false;
+        if (toStringIt.GetDataValue().HeapObjectOrNull.AsJSFunction() is not { } toString) return false;
         if (toString.Shared.BuiltinId != Builtin.FunctionPrototypeToString) return false;
 
         // Just a default function, which will convert to "Nan". Accept this.
@@ -479,7 +479,7 @@ public sealed class InstanceBuilder
             // conversion via {ToPrimitive} would produce as well. {LookupImportAsm}
             // checked via {HasDefaultToNumberBehaviour} that "valueOf" or friends have
             // not been patched.
-            if (value.HeapObjectOrNull is JSFunction) value = JSValue.FromNumber(double.NaN);
+            if (value.HeapObjectOrNull.AsJSFunction() is not null) value = JSValue.FromNumber(double.NaN);
             if (!value.IsJSReceiver)
             {
                 // Conversion is known to fail for Symbols and BigInts.
@@ -537,7 +537,7 @@ public sealed class InstanceBuilder
                 _ => new Value(number),
             };
         }
-        else if (type == ValType.I64 && value.HeapObjectOrNull is BigInt bigint)
+        else if (type == ValType.I64 && value.HeapObjectOrNull.AsBigInt() is { } bigint)
         {
             wasmValue = new Value(BigInt.AsInt64(bigint, out _));
         }

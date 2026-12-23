@@ -30,7 +30,7 @@ public static class BuiltinsReflect
 {
     static JSReceiver CastReceiverOrThrow(Isolate isolate, JSValue obj, string methodName)
     {
-        if (obj.HeapObjectOrNull is JSReceiver receiver) return receiver;
+        if (obj.HeapObjectOrNull.AsJSReceiver() is { } receiver) return receiver;
         isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject, isolate.Factory.NewStringFromAsciiChecked(methodName));
         return null!;
     }

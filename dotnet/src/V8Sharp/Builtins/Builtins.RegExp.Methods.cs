@@ -26,7 +26,7 @@ public static partial class BuiltinsRegExp
             if (!result.IsJSReceiver && !result.IsNull) isolate.ThrowTypeError(MessageTemplate.InvalidRegExpExecResult);
             return result;
         }
-        if (regexp is not JSRegExp)
+        if (regexp.AsJSRegExp() is null)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, "RegExp.prototype.exec",
                 regexp);
@@ -233,7 +233,7 @@ public static partial class BuiltinsRegExp
     /// <summary>RegExpPrototypeMatch (regexp-match.tq).</summary>
     public static JSValue RegExpPrototypeMatch(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, "RegExp.prototype.@@match",
                 args.Receiver);
@@ -287,7 +287,7 @@ public static partial class BuiltinsRegExp
     /// <summary>RegExpPrototypeSearch (regexp-search.tq).</summary>
     public static JSValue RegExpPrototypeSearch(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, "RegExp.prototype.@@search",
                 args.Receiver);
@@ -328,7 +328,7 @@ public static partial class BuiltinsRegExp
                     matchStart = nextEl - elSmi;
                 }
             }
-            else if (element.HeapObjectOrNull is JSString elString)
+            else if (element.HeapObjectOrNull.AsJSString() is { } elString)
             {
                 // Element represents the matched substring, which is then passed to the
                 // replace function.
@@ -358,7 +358,7 @@ public static partial class BuiltinsRegExp
         {
             JSValue element = matchesElements[i];
             if (element.IsTheHole) return i;  // No more elements.
-            if (element.HeapObjectOrNull is not JSArray elArray) continue;
+            if (element.HeapObjectOrNull.AsJSArray() is not { } elArray) continue;
             // The JSArray is expanded into the function args.
             var args = (FixedArray)elArray.Elements;
             JSValue replacementObj = Execution.Call(isolate, replaceFn, JSValue.Undefined,
@@ -443,7 +443,7 @@ public static partial class BuiltinsRegExp
         JSValue replaceValue = args.AtOrUndefined(2);
         // Let rx be the this value.
         // If Type(rx) is not Object, throw a TypeError exception.
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver rx)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } rx)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, methodName, args.Receiver);
         }
@@ -655,7 +655,7 @@ public static partial class BuiltinsRegExp
     /// <summary>RegExpPrototypeSplit (regexp-split.tq).</summary>
     public static JSValue RegExpPrototypeSplit(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, "RegExp.prototype.@@split",
                 args.Receiver);
@@ -688,7 +688,7 @@ public static partial class BuiltinsRegExp
     {
         // 1. Let R be the this value.
         // 2. If Type(R) is not Object, throw a TypeError exception.
-        if (receiverValue.HeapObjectOrNull is not JSReceiver receiver)
+        if (receiverValue.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver,
                 "RegExp.prototype.@@matchAll", receiverValue);
@@ -741,7 +741,7 @@ public static partial class BuiltinsRegExp
             global = flagChars.Contains('g');
             unicode = flagChars.Contains('u') || flagChars.Contains('v');
             bool hasFlagMismatch;
-            if (matcher.HeapObjectOrNull is JSRegExp matcherRegExp)
+            if (matcher.HeapObjectOrNull.AsJSRegExp() is { } matcherRegExp)
             {
                 bool isGlobal = (matcherRegExp.Flags & RegExpFlags.Global) != 0;
                 bool isUnicode = (matcherRegExp.Flags & (RegExpFlags.Unicode | RegExpFlags.UnicodeSets)) != 0;

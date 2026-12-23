@@ -45,8 +45,8 @@ public static partial class InterpreterExecution
         // Maglev code is entered through its direct entry (a lazy or frameless
         // one builds no interpreter frame), as V8's Call builtin jumps to the
         // closure's optimized code.
-        if (!isConstruct && function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } maglevCode } &&
-            arguments.Length <= maglevCode.FastCallArity)
+        if (!isConstruct && function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } maglevCode } &&
+            arguments.Length <= maglevCode.MaxFastArgc)
         {
             return Maglev.MaglevCalls.InvokeFastCall(isolate, maglevCode, function, receiver, arguments);
         }
@@ -81,8 +81,8 @@ public static partial class InterpreterExecution
     {
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) isolate.StackOverflow();
         // Maglev code: its direct entry (as Invoke).
-        if (!isConstruct && function.RawFeedbackCell.Value is FeedbackVector { MaglevCode: { } maglevCode } &&
-            argc <= maglevCode.FastCallArity)
+        if (!isConstruct && function.RawFeedbackCell.Value.AsFeedbackVector() is { MaglevCode: { } maglevCode } &&
+            argc <= maglevCode.MaxFastArgc)
         {
             return Maglev.MaglevCalls.InvokeFastCall(isolate, maglevCode, function, receiver, argsStart, argc, argc);
         }
@@ -158,7 +158,7 @@ public static partial class InterpreterExecution
         try
         {
             // A function with Maglev code (on its feedback vector) runs it.
-            if (feedbackVector?.MaglevCode is { } maglevCode) return Maglev.MaglevExecution.Run(isolate, ref state, maglevCode);
+            if (feedbackVector?.MaglevCode is { } maglevCode && maglevCode.IsFrameEntryReady(isolate)) return Maglev.MaglevExecution.Run(isolate, ref state, maglevCode);
             return baselineCode is null ? Run(isolate, ref state) : Baseline.BaselineExecution.Run(isolate, ref state, baselineCode);
         }
         finally
@@ -178,7 +178,7 @@ public static partial class InterpreterExecution
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static FeedbackVector? FeedbackVectorOnEntry(Isolate isolate, JSFunction function)
     {
-        if (function.RawFeedbackCell.Value is FeedbackVector feedbackVector)
+        if (function.RawFeedbackCell.Value.AsFeedbackVector() is { } feedbackVector)
         {
             feedbackVector.InvocationCount++;
             return feedbackVector;
@@ -191,7 +191,7 @@ public static partial class InterpreterExecution
     {
         if (function.RawFeedbackCell.Value is ClosureFeedbackCellArray) return null;
         JSFunctionFeedback.InitializeFeedbackCell(isolate, function, false);
-        return function.RawFeedbackCell.Value as FeedbackVector;
+        return function.RawFeedbackCell.Value.AsFeedbackVector();
     }
 
     /// <summary>

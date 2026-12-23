@@ -213,7 +213,7 @@ public sealed class JSPromise(Map map) : JSObject(map)
         }
 
         // 8. If Type(resolution) is not Object, then
-        if (resolutionObj.HeapObjectOrNull is not JSReceiver resolutionRecv)
+        if (resolutionObj.HeapObjectOrNull.AsJSReceiver() is not { } resolutionRecv)
         {
             // a. Return FulfillPromise(promise, resolution).
             return Fulfill(isolate, promise, resolutionObj);
@@ -228,7 +228,7 @@ public sealed class JSPromise(Map map) : JSObject(map)
             // protector also guards the negative lookup of "then" on the intrinsic
             // %ObjectPrototype%, meaning that such lookups are guaranteed to yield
             // undefined without triggering any side-effects.
-            if (resolutionRecv is JSPromise && resolutionRecv.Map.Prototype is JSReceiver proto &&
+            if (resolutionRecv.AsJSPromise() is not null && resolutionRecv.Map.Prototype.AsJSReceiver() is { } proto &&
                 proto.Map.InstanceType == InstanceType.JSPromisePrototypeType &&
                 Protectors.IsPromiseThenLookupChainIntact(isolate))
             {

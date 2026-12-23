@@ -42,7 +42,7 @@ public static class BuiltinsCallSite
     static CallSiteInfo CheckCallSite(Isolate isolate, in BuiltinArguments args, string method)
     {
         // CHECK_RECEIVER(JSObject, receiver, method).
-        if (args.Receiver.HeapObjectOrNull is not JSObject receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSObject() is not { } receiver)
         {
             isolate.ThrowTypeError(MessageTemplate.IncompatibleMethodReceiver, isolate.Factory.NewStringFromAsciiChecked(method),
                 args.Receiver);
@@ -65,7 +65,7 @@ public static class BuiltinsCallSite
 
         static bool IsCompatible(NativeContext current, JSValue obj)
         {
-            if (obj.HeapObjectOrNull is not JSReceiver receiver) return true;
+            if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return true;
             NativeContext? creationContext = receiver.GetCreationContext();
             if (creationContext is null) return false;
             // NativeContext::HasSameSecurityTokenAs.
@@ -198,7 +198,7 @@ public static class BuiltinsCallSite
         // An asm.js frame's receiver is its native context's global proxy (V8 14.7).
         if (frame.IsAsmJsWasm) return frame.Function.Context.NativeContext.GlobalProxyObject;
         JSValue thisObj = frame.ReceiverOrInstance;
-        if (thisObj.HeapObjectOrNull is JSReceiver receiver)
+        if (thisObj.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             // Get receiver's creation context. Return undefined if not available.
             if (receiver.GetCreationContext() is not { } creationContext) return JSValue.Undefined;
@@ -275,7 +275,7 @@ public static class BuiltinsCallSite
     {
         if (info.GetScript() is not Script script) return ReadOnlyRoots.empty_string;
         // HasValidSource.
-        if (script.Source.HeapObjectOrNull is not JSString source) return ReadOnlyRoots.empty_string;
+        if (script.Source.HeapObjectOrNull.AsJSString() is not { } source) return ReadOnlyRoots.empty_string;
 
         string text = source.Flatten();
         int nul = text.IndexOf('\0');

@@ -45,10 +45,13 @@ internal sealed partial class MaglevCodeGenerator
     {
         if (node.InitialFields is { } fields)
         {
-            // An object literal: the object with the boilerplate's fields.
-            LoadConstantObject(node.AllocatedMap, typeof(Map));
-            LoadConstantObject(fields, typeof(JSValue[]));
-            Call(nameof(MaglevBuiltins.AllocateObjectLiteral));
+            // An object literal: a copy (the class's copy constructor) of an
+            // object with the boilerplate's fields, which nothing else has.
+            Type type = InObjectClassConstructor(node.InObjectCount).DeclaringType!;
+            ConstructorInfo? copy = type.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, [type]);
+            LoadConstantObject(MaglevBuiltins.AllocateObjectLiteral(node.AllocatedMap, fields).Object, type);
+            _il.Emit(OpCodes.Newobj, copy!);
+            _il.Emit(OpCodes.Call, s_jsValueFromObject);
             Store(node);
             return;
         }

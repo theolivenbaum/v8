@@ -18,6 +18,13 @@ public sealed class JSArray : JSObject
     {
     }
 
+    /// <summary>An array of a fast map allocated by optimized code (CreateJSArray), with its elements and memento site.</summary>
+    internal JSArray(Map map, FixedArrayBase elements, double length, AllocationSite? site) : base(map, elements)
+    {
+        _length = length;
+        AllocationMementoSite = site;
+    }
+
     /// <summary>A field-for-field copy (JSObject.CloneShallow).</summary>
     internal JSArray(JSArray source) : base(source)
     {
@@ -154,7 +161,7 @@ public sealed class JSArray : JSObject
     {
         Debug.Assert(value.IsNumber || value.IsName);
         if (ObjectOps.ToArrayLength(value, out length)) return true;
-        if (value.HeapObjectOrNull is JSString s) return s.AsArrayIndex(out length);
+        if (value.HeapObjectOrNull.AsJSString() is { } s) return s.AsArrayIndex(out length);
         return false;
     }
 
@@ -165,7 +172,7 @@ public sealed class JSArray : JSObject
     public static bool DefineOwnProperty(Isolate isolate, JSArray o, JSValue name, ref PropertyDescriptor desc,
         ShouldThrow? shouldThrow)
     {
-        if (name.HeapObjectOrNull is Name n) name = isolate.Factory.InternalizeName(n);
+        if (name.HeapObjectOrNull.AsName() is { } n) name = isolate.Factory.InternalizeName(n);
 
         // 1. Assert: IsPropertyKey(P) is true. ("P" is |name|.)
         // 2. If P is "length", then:
@@ -223,7 +230,7 @@ public sealed class JSArray : JSObject
         // Fast path: check numbers and strings that can be converted directly
         // and unobservably.
         if (ObjectOps.ToArrayLength(lengthObject, out output)) return true;
-        if (lengthObject.HeapObjectOrNull is JSString s && s.AsArrayIndex(out output)) return true;
+        if (lengthObject.HeapObjectOrNull.AsJSString() is { } s && s.AsArrayIndex(out output)) return true;
         // Slow path: follow steps in ES6 9.4.2.4 "ArraySetLength".
         // 3. Let newLen be ToUint32(Desc.[[Value]]).
         JSValue uint32V = ObjectOps.ToUint32(isolate, lengthObject);

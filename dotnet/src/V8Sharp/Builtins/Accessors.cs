@@ -78,7 +78,7 @@ public static class Accessors
         if (map.InstanceType == InstanceType.JSArrayType)
         {
             fakeDescriptorIndex = new InternalIndex(JSArray.kLengthDescriptorIndex);
-            return name is JSString s && JSString.Equals(s, ReadOnlyRoots.length_string);
+            return name.AsJSString() is { } s && JSString.Equals(s, ReadOnlyRoots.length_string);
         }
         return false;
     }
@@ -118,7 +118,7 @@ public static class Accessors
         DescriptorArray descriptors = map.InstanceDescriptors;
         var kNameIndex = new InternalIndex(JSFunctionOrBoundFunctionOrWrappedFunction.kNameDescriptorIndex);
         if (!ReferenceEquals(descriptors.GetKey(kNameIndex), ReadOnlyRoots.name_string)) return false;
-        return descriptors.GetStrongValue(kNameIndex).HeapObjectOrNull is AccessorInfo;
+        return descriptors.GetStrongValue(kNameIndex).HeapObjectOrNull.AsAccessorInfo() is not null;
     }
 
     // ---------------------------------------------------------------------
@@ -316,7 +316,7 @@ public static class Accessors
     public static JSValue ErrorStackGetter(Isolate isolate, in BuiltinArguments args)
     {
         JSValue formattedStack = JSValue.Undefined;
-        if (args.Receiver.HeapObjectOrNull is JSObject maybeErrorObject)
+        if (args.Receiver.HeapObjectOrNull.AsJSObject() is { } maybeErrorObject)
         {
             formattedStack = ErrorUtils.GetFormattedStack(isolate, maybeErrorObject);
         }
@@ -326,7 +326,7 @@ public static class Accessors
     /// <summary>Accessors::ErrorStackSetter: the builtin behind error.stack's setter.</summary>
     public static JSValue ErrorStackSetter(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is JSObject maybeErrorObject)
+        if (args.Receiver.HeapObjectOrNull.AsJSObject() is { } maybeErrorObject)
         {
             ErrorUtils.SetFormattedStack(isolate, maybeErrorObject, args.AtOrUndefined(1));
         }

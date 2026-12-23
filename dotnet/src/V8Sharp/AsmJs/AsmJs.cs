@@ -42,7 +42,7 @@ public static class AsmJs
     {
         Name mathName = isolate.Factory.InternalizeString("Math");
         JSValue math = JSReceiver.GetDataProperty(isolate, stdlib, mathName);
-        if (math.HeapObjectOrNull is not JSReceiver mathReceiver) return JSValue.Undefined;
+        if (math.HeapObjectOrNull.AsJSReceiver() is not { } mathReceiver) return JSValue.Undefined;
         return JSReceiver.GetDataProperty(isolate, mathReceiver, name);
     }
 
@@ -91,7 +91,7 @@ public static class AsmJs
             if (!members.Contains(member)) continue;
             members.Remove(member);
             JSValue value = StdlibMathMember(isolate, stdlib, factory.InternalizeString(name));
-            if (value.HeapObjectOrNull is not JSFunction function) return false;
+            if (value.HeapObjectOrNull.AsJSFunction() is not { } function) return false;
             SharedFunctionInfo shared = function.Shared;
             if (!shared.HasBuiltinId || shared.BuiltinId != builtin) return false;
         }
@@ -122,7 +122,7 @@ public static class AsmJs
             members.Remove(member);
             isTypedArray = true;
             JSValue value = JSReceiver.GetDataProperty(isolate, stdlib, factory.InternalizeString(name));
-            if (value.HeapObjectOrNull is not JSFunction function) return false;
+            if (value.HeapObjectOrNull.AsJSFunction() is not { } function) return false;
             if (!ReferenceEquals(function, expected)) return false;
         }
         // All members accounted for.

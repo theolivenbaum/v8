@@ -85,7 +85,7 @@ public static partial class PromiseBuiltins
         JSValue onFinally = args.AtOrUndefined(1);
         // 1. Let promise be the this value.
         // 2. If Type(promise) is not Object, throw a TypeError exception.
-        if (receiver.HeapObjectOrNull is not JSReceiver jsReceiver)
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is not { } jsReceiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject,
                 isolate.Factory.NewStringFromAsciiChecked("Promise.prototype.finally"));
@@ -147,7 +147,7 @@ public static partial class PromiseBuiltins
     {
         // 1. Let ctor be the this value.
         // 2. If ctor is not an Object, throw a TypeError exception.
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject, isolate.Factory.NewStringFromAsciiChecked("Promise.try"));
         }
@@ -227,7 +227,7 @@ public static partial class PromiseBuiltins
     public static JSValue PromiseWithResolvers(Isolate isolate, in BuiltinArguments args)
     {
         // 1. Let C be the this value.
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject,
                 isolate.Factory.NewStringFromAsciiChecked("Promise.withResolvers"));

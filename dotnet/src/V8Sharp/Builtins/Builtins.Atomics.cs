@@ -52,7 +52,7 @@ public static class BuiltinsAtomics
     static JSTypedArray ValidateIntegerTypedArray(Isolate isolate, JSValue maybeArray, string methodName,
         TypedArrayAccessMode accessMode, out ElementsKind kind)
     {
-        if (maybeArray.HeapObjectOrNull is not JSTypedArray array)
+        if (maybeArray.HeapObjectOrNull.AsJSTypedArray() is not { } array)
         {
             isolate.ThrowTypeError(MessageTemplate.NotIntegerTypedArray, maybeArray);
             kind = default;
@@ -313,7 +313,7 @@ public static class BuiltinsAtomics
     /// <summary>ValidateIntegerTypedArray (builtins-sharedarraybuffer.cc) for wait/notify: Int32Array or BigInt64Array.</summary>
     static JSTypedArray ValidateWaitableTypedArray(Isolate isolate, JSValue obj, string methodName)
     {
-        if (obj.HeapObjectOrNull is JSTypedArray typedArray)
+        if (obj.HeapObjectOrNull.AsJSTypedArray() is { } typedArray)
         {
             if (typedArray.IsDetachedOrOutOfBounds)
             {

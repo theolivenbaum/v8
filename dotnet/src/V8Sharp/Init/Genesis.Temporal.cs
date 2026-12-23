@@ -13,7 +13,7 @@ sealed partial class Genesis
     {
         NativeContext nativeContext = isolate.NativeContext;
         // Already initialized?
-        if (nativeContext.TemporalObject.HeapObjectOrNull is JSObject existing) return existing;
+        if (nativeContext.TemporalObject.HeapObjectOrNull.AsJSObject() is { } existing) return existing;
 
         isolate.CountUsage("kTemporalObject");
         Factory factory = isolate.Factory;

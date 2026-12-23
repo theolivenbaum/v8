@@ -39,8 +39,8 @@ public static class BuiltinsProxy
         // https://tc39.es/ecma262/#sec-proxycreate
         // 1. If Type(target) is not Object, throw a TypeError exception.
         // 2. If Type(handler) is not Object, throw a TypeError exception.
-        if (args.AtOrUndefined(1).HeapObjectOrNull is not JSReceiver target ||
-            args.AtOrUndefined(2).HeapObjectOrNull is not JSReceiver handler)
+        if (args.AtOrUndefined(1).HeapObjectOrNull.AsJSReceiver() is not { } target ||
+            args.AtOrUndefined(2).HeapObjectOrNull.AsJSReceiver() is not { } handler)
         {
             return isolate.ThrowTypeError(MessageTemplate.ProxyNonObject);
         }
@@ -61,8 +61,8 @@ public static class BuiltinsProxy
     public static JSValue ProxyRevocable(Isolate isolate, in BuiltinArguments args)
     {
         // 1. Let p be ? ProxyCreate(target, handler).
-        if (args.AtOrUndefined(1).HeapObjectOrNull is not JSReceiver target ||
-            args.AtOrUndefined(2).HeapObjectOrNull is not JSReceiver handler)
+        if (args.AtOrUndefined(1).HeapObjectOrNull.AsJSReceiver() is not { } target ||
+            args.AtOrUndefined(2).HeapObjectOrNull.AsJSReceiver() is not { } handler)
         {
             return isolate.ThrowTypeError(MessageTemplate.ProxyNonObject,
                 isolate.Factory.NewStringFromAsciiChecked("Proxy.revocable"));
@@ -122,7 +122,7 @@ public static class BuiltinsProxy
         // 1. Let p be F.[[RevocableProxy]].
         JSValue proxySlot = context[kProxySlot];
         // 2. If p is null, return undefined
-        if (proxySlot.HeapObjectOrNull is not JSProxy proxy) return JSValue.Undefined;
+        if (proxySlot.HeapObjectOrNull.AsJSProxy() is not { } proxy) return JSValue.Undefined;
         // 3. Set F.[[RevocableProxy]] to null.
         context[kProxySlot] = JSValue.Null;
         // 4. Assert: p is a Proxy object.

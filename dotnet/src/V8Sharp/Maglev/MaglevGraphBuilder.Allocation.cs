@@ -6,6 +6,7 @@
 // TryBuildLoadTaggedFieldFromAllocation (--maglev-object-tracking: the
 // fields of an allocation that has not escaped are SSA values), and the
 // bookkeeping the escape analysis (MaglevEscapeAnalysis) relies on.
+using V8Sharp.Deoptimizer;
 using V8Sharp.Interpreter;
 
 namespace V8Sharp.Maglev;
@@ -67,6 +68,67 @@ public sealed partial class MaglevGraphBuilder
             fields[i] = value;
         }
         return TryBuildInlinedAllocation(map, fields);
+    }
+
+    /// <summary>
+    /// TryBuildFastCreateObjectOrArrayLiteral for an array boilerplate: a new
+    /// array of its map, known to the code that follows (the element stores of
+    /// the literal), which depends on the elements kind of the literal's site.
+    /// Null for a boilerplate that is not in a fast mode.
+    /// </summary>
+    ValueNode? TryBuildFastCreateArrayLiteral()
+    {
+        if (!Flags.inline_new || _unit.Feedback.Slots[FeedbackSlot(1)].HeapObjectOrNull is not AllocationSite { Boilerplate: JSArray boilerplate } site ||
+            LiteralShape.TryCreate(boilerplate, 0) is not { } shape)
+        {
+            return null;
+        }
+        // DependOnElementsKinds: before the map is read (a transition on the
+        // main thread during a concurrent build discards the code).
+        _info.AddDependency(site, Objects.DependentCode.DependencyGroups.AllocationSiteTransitionChanged);
+        Map map = boilerplate.Map;
+        AllocationSite? memento = AllocationSite.ShouldTrack(map.ElementsKind) && 
+                                  (CreateArrayLiteralFlags.DecodeFlags((byte)Flag8(2)) & Runtime.RuntimeLiterals.kDisableMementos) == 0 ? site : null;
+        ValueNode array = shape.NestedElements.Length == 0
+            ? CallMaglev("CloneArrayLiteral", [], [BuiltinArg.C(map), BuiltinArg.C(boilerplate), BuiltinArg.C(memento)],
+                OpProperties.kCanAllocate | OpProperties.kNotIdempotent)!
+            : CallMaglev("CloneNestedArrayLiteral", [],
+                [BuiltinArg.Isolate, Fv, BuiltinArg.I(FeedbackSlot(1)), BuiltinArg.C(Constant(ConstantPoolIndex(0))),
+                 BuiltinArg.I(Flag8(2)), BuiltinArg.C(shape)], OpProperties.kCanAllocate | OpProperties.kNotIdempotent)!;
+        array.Type = NodeType.kJSArray;
+        RecordKnownMaps(array, [map]);
+        return array;
+    }
+
+    /// <summary>VisitCreateEmptyArrayLiteral: an empty array of the site's elements kind, which the code depends on.</summary>
+    ValueNode? TryBuildCreateEmptyArrayLiteral(AllocationSite site)
+    {
+        if (!Flags.inline_new) return null;
+        _info.AddDependency(site, Objects.DependentCode.DependencyGroups.AllocationSiteTransitionChanged);
+        ElementsKind kind = site.GetElementsKind();
+        if ((_unit.Function ?? _info.Function).Context.NativeContext.GetInitialJSArrayMap(kind) is not { } map) return null;
+        ValueNode array = CallMaglev("NewEmptyArrayLiteral", [],
+            [BuiltinArg.C(map), BuiltinArg.C(AllocationSite.ShouldTrack(kind) ? site : null)], OpProperties.kCanAllocate | OpProperties.kNotIdempotent)!;
+        array.Type = NodeType.kJSArray;
+        RecordKnownMaps(array, [map]);
+        return array;
+    }
+
+    /// <summary>
+    /// VisitStaInArrayLiteral: TryBuildElementAccess with the feedback for the
+    /// maps the array can have here (V8 filters the feedback by the inferred
+    /// maps). False: the generic store.
+    /// </summary>
+    bool TryBuildStoreInArrayLiteral(ValueNode array, ValueNode index, ValueNode value, int slot)
+    {
+        if (new FeedbackNexus(Isolate, _unit.Feedback, slot).IcState() == InlineCacheState.UNINITIALIZED)
+        {
+            EmitUnconditionalDeopt(DeoptimizeReason.kInsufficientTypeFeedbackForGenericKeyedAccess);
+            return true;
+        }
+        if (MapsAndHandlers(slot) is not { } feedback) return false;
+        if (KnownMaps(array) is { } known) feedback.RemoveAll(e => Array.IndexOf(known, e.Map) < 0);
+        return feedback.Count != 0 && TryBuildElementStore(array, index, value, feedback);
     }
 
     /// <summary>

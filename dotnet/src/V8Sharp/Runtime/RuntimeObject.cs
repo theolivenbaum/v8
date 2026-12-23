@@ -36,7 +36,7 @@ public static class RuntimeObject
     public static JSValue HasProperty(Isolate isolate, JSValue obj, JSValue key)
     {
         // Check that {object} is actually a receiver.
-        if (obj.HeapObjectOrNull is not JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.InvalidInOperatorUse, key, obj);
         }
@@ -62,7 +62,7 @@ public static class RuntimeObject
         // Check if the given key is an array index.
         PropertyKey lookupKey = PropertyKey.FromKey(isolate, key);
         var it = new LookupIterator(isolate, receiver, lookupKey, lookupStartObject);
-        if (key.HeapObjectOrNull is Symbol symbol && symbol.IsAnyPrivateName)
+        if (key.HeapObjectOrNull.AsSymbol() is { } symbol && symbol.IsAnyPrivateName)
         {
             if (!JSReceiver.CheckPrivateNameStore(ref it, false)) return JSValue.Undefined;
         }
@@ -89,7 +89,7 @@ public static class RuntimeObject
         // Check if the given key is an array index.
         PropertyKey lookupKey = PropertyKey.FromKey(isolate, key);
 
-        if (key.HeapObjectOrNull is Symbol symbol && symbol.IsAnyPrivateName)
+        if (key.HeapObjectOrNull.AsSymbol() is { } symbol && symbol.IsAnyPrivateName)
         {
             var it = new LookupIterator(isolate, obj, lookupKey, LookupIterator.Configuration.OWN);
             if (!JSReceiver.CheckPrivateNameStore(ref it, true)) return JSValue.Undefined;
@@ -121,7 +121,7 @@ public static class RuntimeObject
     public static JSValue SetFunctionName(Isolate isolate, JSValue value, JSValue name)
     {
         var function = value.As<JSFunction>();
-        Name key = name.HeapObjectOrNull as Name ?? ObjectOps.ToName(isolate, name);
+        Name key = name.HeapObjectOrNull.AsName() ?? ObjectOps.ToName(isolate, name);
         JSFunction.SetName(isolate, function, key, ReadOnlyRoots.empty_string);
         return value;
     }
@@ -137,7 +137,7 @@ public static class RuntimeObject
             InlineCacheState state = nexus.IcState();
             if (state == InlineCacheState.UNINITIALIZED)
             {
-                if (name.HeapObjectOrNull is Name uniqueName && uniqueName.IsUniqueName)
+                if (name.HeapObjectOrNull.AsName() is { } uniqueName && uniqueName.IsUniqueName)
                 {
                     nexus.ConfigureMonomorphic(uniqueName, receiver.Map, JSValue.Undefined);
                 }
@@ -235,7 +235,7 @@ public static class RuntimeObject
         FixedArray keys = KeyAccumulator.GetKeys(isolate, receiver, KeyCollectionMode.OwnOnly,
             PropertyFilter.PRIVATE_NAMES_ONLY, GetKeysConversion.ConvertToString);
 
-        if (receiver is JSFunction func)
+        if (receiver.AsJSFunction() is { } func)
         {
             SharedFunctionInfo shared = func.Shared;
             if (shared.IsClassConstructor && shared.HasStaticPrivateMethodsOrAccessors)
@@ -256,7 +256,7 @@ public static class RuntimeObject
                 CollectPrivateMethodsAndAccessorsFromContext(isolate, value.As<Context>(), desc, symbol,
                     IsStaticFlag.NotStatic, results);
             }
-            else if (symbol.Description.HeapObjectOrNull is JSString symbolDesc && JSString.Equals(symbolDesc, desc))
+            else if (symbol.Description.HeapObjectOrNull.AsJSString() is { } symbolDesc && JSString.Equals(symbolDesc, desc))
             {
                 results.Add(new PrivateMember(PrivateMemberType.kPrivateField, symbol, value));
             }
@@ -290,7 +290,7 @@ public static class RuntimeObject
     public static JSValue GetPrivateMember(Isolate isolate, JSValue receiver, JSValue name)
     {
         var desc = name.As<JSString>();
-        if (receiver.HeapObjectOrNull is not JSReceiver target)
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is not { } target)
         {
             return isolate.ThrowTypeError(MessageTemplate.NonObjectPrivateNameAccess, desc, receiver);
         }
@@ -320,7 +320,7 @@ public static class RuntimeObject
     public static JSValue SetPrivateMember(Isolate isolate, JSValue receiver, JSValue name, JSValue value)
     {
         var desc = name.As<JSString>();
-        if (receiver.HeapObjectOrNull is not JSReceiver target)
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is not { } target)
         {
             return isolate.ThrowTypeError(MessageTemplate.NonObjectPrivateNameAccess, desc, receiver);
         }
@@ -416,7 +416,7 @@ public static class RuntimeObject
             // properties resolving to numbers, which would've been strings
             // instead because of our call to %ToName() in the desugaring for
             // computed properties.
-            if (property.HeapObjectOrNull is JSString str && str.AsArrayIndex(out uint propertyNum))
+            if (property.HeapObjectOrNull.AsJSString() is { } str && str.AsArrayIndex(out uint propertyNum))
             {
                 property = JSValue.FromNumber(propertyNum);
             }

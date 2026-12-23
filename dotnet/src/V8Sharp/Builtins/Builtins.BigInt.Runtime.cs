@@ -43,7 +43,7 @@ public static class RuntimeBigInt
     /// <summary>Runtime_ToBigIntConvertNumber.</summary>
     public static BigInt ToBigIntConvertNumber(Isolate isolate, JSValue x)
     {
-        if (x.HeapObjectOrNull is JSReceiver receiver)
+        if (x.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             x = JSReceiver.ToPrimitive(isolate, receiver, ToPrimitiveHint.Number);
         }

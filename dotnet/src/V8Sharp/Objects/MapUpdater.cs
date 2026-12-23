@@ -796,7 +796,7 @@ public sealed class MapUpdater
         // Dictionaries have to be reconfigured in-place.
         Debug.Assert(!map.IsDictionaryMap);
         Debug.Assert(kind == PropertyKind.Data);  // Only kData case is supported so far.
-        if (map.GetBackPointer() is not Map)
+        if (map.GetBackPointer().AsMap() is null)
         {
             // There is no benefit from reconstructing transition tree for maps without
             // back pointers, normalize and try to hit the map cache instead.
@@ -831,7 +831,7 @@ public sealed class MapUpdater
                 for (int k = 0; k < SideStepTransition.kSize; k++)
                 {
                     HeapObject target = transitions.GetSideStepTransition((SideStepTransition.Kind)k);
-                    if (target is Map m && !m.IsDeprecated) sidestepTransition.Add(m);
+                    if (target.AsMap() is { } m && !m.IsDeprecated) sidestepTransition.Add(m);
                 }
             }
 

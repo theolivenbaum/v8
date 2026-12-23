@@ -116,11 +116,11 @@ public static class FieldType
 
     public static bool IsNone(HeapObject type) => ReferenceEquals(type, None);
     public static bool IsAny(HeapObject type) => ReferenceEquals(type, Any);
-    public static bool IsClass(HeapObject type) => type is Map;
+    public static bool IsClass(HeapObject type) => type.AsMap() is not null;
 
     public static Map AsClass(HeapObject type) => (Map)type;
 
-    public static bool NowStable(HeapObject type) => type is not Map m || m.IsStable;
+    public static bool NowStable(HeapObject type) => type.AsMap() is not { } m || m.IsStable;
 
     public static bool NowIs(HeapObject type, HeapObject other)
     {
@@ -144,7 +144,7 @@ public static class FieldType
         if (IsAny(type)) return true;
         if (IsNone(type)) return false;
         // Only JSReceivers carry a map in V8Sharp; primitives never match a class type.
-        return value.HeapObjectOrNull is JSReceiver r && ReferenceEquals(r.Map, type);
+        return value.HeapObjectOrNull.AsJSReceiver() is { } r && ReferenceEquals(r.Map, type);
     }
 
     public static string PrintTo(HeapObject type) => IsAny(type) ? "Any" : IsNone(type) ? "None" : "Class";

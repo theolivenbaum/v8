@@ -18,7 +18,7 @@ public static partial class CollectionsBuiltins
     static SetRecord GetSetRecord(Isolate isolate, JSValue obj, string methodName)
     {
         // 1. If obj is not an Object, throw a TypeError exception.
-        if (obj.HeapObjectOrNull is not JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             isolate.ThrowTypeError(MessageTemplate.ArgumentIsNonObject, isolate.Factory.NewStringFromAsciiChecked(methodName));
             return default;
@@ -67,7 +67,7 @@ public static partial class CollectionsBuiltins
         JSValue keysIter = Execution.Call(isolate, keys, set, []);
 
         // 2. If keysIter is not an Object, throw a TypeError exception.
-        if (keysIter.HeapObjectOrNull is not JSReceiver keysIterObj)
+        if (keysIter.HeapObjectOrNull.AsJSReceiver() is not { } keysIterObj)
         {
             isolate.ThrowTypeError(MessageTemplate.KeysMethodInvalid);
             return default;
@@ -85,7 +85,7 @@ public static partial class CollectionsBuiltins
     }
 
     static bool IsBuiltin(JSValue function, Builtin builtin) =>
-        function.HeapObjectOrNull is JSFunction f && f.Shared.BuiltinId == builtin;
+        function.HeapObjectOrNull.AsJSFunction() is { } f && f.Shared.BuiltinId == builtin;
 
     /// <summary>
     /// The fast-path "other" of the Set methods: a JSSetWithNoCustomIteration

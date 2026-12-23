@@ -88,13 +88,10 @@ internal sealed partial class MaglevCodeGenerator
     // re-enters the region at its start, which dispatches to the catch block.
     bool _hasCatchBlocks;
     LocalBuilder? _throwSite;
-    LocalBuilder? _dispatch;
     LocalBuilder? _result;
     LocalBuilder? _exception;
-    Label _reenter;
     Label _end;
     readonly List<BasicBlock> _catchBlocks = [];
-    readonly List<Node> _throwSites = [];
 
     readonly bool _optimizeFully;
 
@@ -175,7 +172,6 @@ internal sealed partial class MaglevCodeGenerator
     static readonly FieldInfo s_markedForDeoptimization = typeof(MaglevCode).GetField(nameof(MaglevCode.MarkedForDeoptimization))!;
     static readonly FieldInfo s_deoptScratch = typeof(Isolate).GetField(nameof(Isolate.MaglevDeoptScratch))!;
     static readonly FieldInfo s_propertyCellValue = typeof(PropertyCell).GetField(nameof(PropertyCell.Value))!;
-    static readonly MethodInfo s_storeSlot = typeof(Baseline.BaselineBuiltins).GetMethod(nameof(Baseline.BaselineBuiltins.StoreSlot))!;
     static readonly MethodInfo s_doubleToInt64Bits = typeof(BitConverter).GetMethod(nameof(BitConverter.DoubleToInt64Bits), [typeof(double)])!;
 
     /// <summary>Time spent creating the code's type and delegate (V8SHARP_JIT_STATS).</summary>
@@ -235,7 +231,6 @@ internal sealed partial class MaglevCodeGenerator
                 PlanTypedArrayData();
             }
             _hasCatchBlocks = _catchBlocks.Count > 0;
-            if (_hasCatchBlocks) EmitTryRegionStart();
             var blocks = new List<BasicBlock>(_graph.Blocks.Count);
             foreach (BasicBlock block in _graph.Blocks)
             {
@@ -251,7 +246,6 @@ internal sealed partial class MaglevCodeGenerator
             EmitEdgeStubs();
             bodySize = _il.ILOffset;
             EmitDeoptExits();
-            if (_hasCatchBlocks) EmitTryRegionEnd();
             // Over RyuJIT's optimization limits: the code again, in regions.
             if (ExceedsJitLimits() && TryGenerateSplit() is { } split) return split;
         }
@@ -300,10 +294,7 @@ internal sealed partial class MaglevCodeGenerator
             _code.RegionMethods = regionMethods;
             if (s_splitFilter is not null) foreach (MethodInfo m in regionMethods) DumpIL(m);
         }
-        foreach ((FieldBuilder field, object? value) in _staticConstants)
-        {
-            type.GetField(field.Name)!.SetValue(null, value);
-        }
+        SetConstantFields(type);
         MethodInfo method = type.GetMethod(_method.Name)!;
         var entry = (MaglevCodeEntry)method.CreateDelegate(typeof(MaglevCodeEntry), _code);
         if (fastCall is not null)
@@ -311,6 +302,8 @@ internal sealed partial class MaglevCodeGenerator
             _code.FastCall = frameless?.CreateFramelessDelegate() ??
                              type.GetMethod(fastCall.Name)!.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code);
             _code.FastCallArity = _fastCallArity;
+            _code.MaxFastArgc = MaglevFastCalls.IgnoresExtraArguments(_info.Toplevel.SharedFunctionInfo, _info.Toplevel.Bytecode)
+                ? int.MaxValue : _fastCallArity;
             _code.DirectEntryKind = frameless is null ? MaglevDirectEntryKind.Frameful
                 : frameless._lazyFrame ? MaglevDirectEntryKind.LazyFrame : MaglevDirectEntryKind.Frameless;
         }
@@ -705,6 +698,14 @@ internal sealed partial class MaglevCodeGenerator
 
     // ---- Constants ------------------------------------------------------------------------------------------
 
+    void SetConstantFields(Type type)
+    {
+        foreach ((FieldBuilder field, object? value) in _staticConstants)
+        {
+            _info.Isolate.SetMaglevConstantField(type.GetField(field.Name)!, value);
+        }
+    }
+
     /// <summary>Pushes a constant object as <paramref name="type"/> from a static field of the code's type.</summary>
     void LoadConstantObject(object? value, Type type)
     {
@@ -939,6 +940,11 @@ internal sealed partial class MaglevCodeGenerator
     void StoreBytecodeOffset(NodeBase node)
     {
         if (node.BytecodeOffset < 0) return;
+        if (node.Unit is { IsInline: true } inlinedUnit && _virtualUnits.Contains(inlinedUnit))
+        {
+            EmitStoreInlinedSite(inlinedUnit, node.BytecodeOffset);
+            return;
+        }
         if (_lazyFrame && (node.Unit is null || !node.Unit.IsInline || _lazyUnits.Contains(node.Unit)))
         {
             // A lazy frame's offset is its activation's.
@@ -960,85 +966,111 @@ internal sealed partial class MaglevCodeGenerator
     // ---- Catch blocks --------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Starts the try region around the body: re-entered after an exception
-    /// with the catch block to continue at in _dispatch (-1 on entry).
+    /// The end (exclusive) of the run of nodes from <paramref name="start"/>
+    /// on that throw to the same catch block: the nodes of one try region.
     /// </summary>
-    void EmitTryRegionStart()
+    static int ThrowRunEnd(List<Node> nodes, int start)
     {
-        _throwSite = _il.DeclareLocal(typeof(int));
-        _dispatch = _il.DeclareLocal(typeof(int));
-        _result = _il.DeclareLocal(typeof(JSValue));
-        _exception = _il.DeclareLocal(typeof(JSValue));
-        _end = _il.DefineLabel();
-        _reenter = _il.DefineLabel();
-        _il.Emit(OpCodes.Ldc_I4_M1);
-        _il.Emit(OpCodes.Stloc, _throwSite);
-        _il.Emit(OpCodes.Ldc_I4_M1);
-        _il.Emit(OpCodes.Stloc, _dispatch);
-        _il.MarkLabel(_reenter);
-        _il.BeginExceptionBlock();
-        var labels = new Label[_catchBlocks.Count];
-        for (int i = 0; i < labels.Length; i++) labels[i] = BlockLabel(_catchBlocks[i]);
-        _il.Emit(OpCodes.Ldloc, _dispatch);
-        _il.Emit(OpCodes.Switch, labels);
+        BasicBlock catchBlock = nodes[start].ExceptionHandler!.CatchState.Block!;
+        int end = start + 1;
+        for (int i = end; i < nodes.Count; i++)
+        {
+            if (LiveCatchBlock(nodes[i]) is { } other)
+            {
+                if (other != catchBlock) break;
+                end = i + 1;
+            }
+            else if (NeedsFrame(nodes[i])) break;
+        }
+        return end;
     }
 
+    static BasicBlock? LiveCatchBlock(Node node) =>
+        node.ExceptionHandler is { CatchState.Block: { IsDead: false } block } ? block : null;
+
     /// <summary>
-    /// The catch clause: an exception of a throwing node with a catch block
-    /// (_throwSite) runs the node's trampoline; others propagate (the filter).
+    /// Nodes with a catch block, in a try region of their own. Its handler is
+    /// the nodes' trampoline (V8's exception handler trampolines: it moves the
+    /// values of the throwing node to the catch block's phis) and leaves to
+    /// the catch block. Only the throwing nodes are protected: one region
+    /// around the body, which a catch re-entered at the top, made the whole
+    /// method a loop entered in the middle, and RyuJIT took seconds for a few
+    /// KB of IL (V8Sharp only).
     /// </summary>
-    void EmitTryRegionEnd()
+    void EmitThrowRegion(List<Node> nodes, int start, int end)
     {
-        _il.BeginExceptFilterBlock();
-        _il.Emit(OpCodes.Isinst, typeof(JavaScriptException));
-        _il.Emit(OpCodes.Ldnull);
-        _il.Emit(OpCodes.Cgt_Un);
-        _il.Emit(OpCodes.Ldloc, _throwSite!);
-        _il.Emit(OpCodes.Ldc_I4_0);
-        _il.Emit(OpCodes.Clt);
-        _il.Emit(OpCodes.Ldc_I4_0);
-        _il.Emit(OpCodes.Ceq);
-        _il.Emit(OpCodes.And);
-        _il.BeginCatchBlock(null!);
+        BasicBlock catchBlock = LiveCatchBlock(nodes[start])!;
+        var phis = new List<Phi>();
+        foreach (Phi phi in catchBlock.Phis) if (phi.Local is not null) phis.Add(phi);
+        // The throwing nodes with the same values share a trampoline.
+        var sites = new List<int>();
+        var siteOf = new Dictionary<Node, int>(ReferenceEqualityComparer.Instance);
+        for (int i = start; i < end; i++)
+        {
+            Node node = nodes[i];
+            if (LiveCatchBlock(node) is null || IsDeadNode(node) || IsElidedArguments(node)) continue;
+            int throwIndex = node.ExceptionHandler!.ThrowIndex;
+            if (sites.Count == 0 || !SameInputs(sites[^1], throwIndex)) sites.Add(throwIndex);
+            siteOf[node] = sites.Count - 1;
+        }
+        if (sites.Count == 0)
+        {
+            for (int i = start; i < end; i++) EmitBodyNode(nodes[i]);
+            return;
+        }
+        if (sites.Count > 1) _throwSite ??= _il.DeclareLocal(typeof(int));
+        _exception ??= _il.DeclareLocal(typeof(JSValue));
+        Label after = _il.DefineLabel();
+        _il.BeginThrowRegion();
+        int current = -1;
+        for (int i = start; i < end; i++)
+        {
+            if (sites.Count > 1 && siteOf.TryGetValue(nodes[i], out int site) && site != current)
+            {
+                _il.Emit(OpCodes.Ldc_I4, current = site);
+                _il.Emit(OpCodes.Stloc, _throwSite!);
+            }
+            EmitBodyNode(nodes[i]);
+        }
+        _il.BeginThrowRegionCatch(typeof(JavaScriptException), after);
         _il.Emit(OpCodes.Ldarg_1);
         _il.Emit(OpCodes.Ldloc, _baseFrameIndex);
         _il.Emit(OpCodes.Ldloc, _fp);
         _il.Emit(OpCodes.Ldc_I4, _info.Toplevel.Bytecode.RegisterCount);
         _il.Emit(OpCodes.Add);
         Call(nameof(MaglevBuiltins.EnterCatchBlock));
-        _il.Emit(OpCodes.Stloc, _exception!);
-        var trampolines = new Label[_throwSites.Count];
-        for (int i = 0; i < trampolines.Length; i++) trampolines[i] = _il.DefineLabel();
-        _il.Emit(OpCodes.Ldloc, _throwSite!);
-        _il.Emit(OpCodes.Switch, trampolines);
-        _il.Emit(OpCodes.Rethrow);
-        for (int i = 0; i < trampolines.Length; i++)
+        _il.Emit(OpCodes.Stloc, _exception);
+        Label[] trampolines = [];
+        if (sites.Count > 1)
         {
-            _il.MarkLabel(trampolines[i]);
-            ExceptionHandlerInfo handler = _throwSites[i].ExceptionHandler!;
-            BasicBlock catchBlock = handler.CatchState.Block!;
-            var stored = new List<Phi>();
-            foreach (Phi phi in catchBlock.Phis)
+            trampolines = new Label[sites.Count - 1];
+            for (int i = 0; i < trampolines.Length; i++) trampolines[i] = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldloc, _throwSite!);
+            _il.Emit(OpCodes.Switch, trampolines);
+        }
+        // The last site falls through the switch.
+        for (int i = sites.Count - 1; i >= 0; i--)
+        {
+            if (i < sites.Count - 1) _il.MarkLabel(trampolines[i]);
+            foreach (Phi phi in phis)
             {
-                if (phi.Local is null) continue;
-                if (phi.Inputs.Length == 0) _il.Emit(OpCodes.Ldloc, _exception!);
-                else Load(phi.Inputs[handler.ThrowIndex], phi.Representation);
-                stored.Add(phi);
+                if (phi.Inputs.Length == 0) _il.Emit(OpCodes.Ldloc, _exception);
+                else Load(phi.Inputs[sites[i]], phi.Representation);
             }
-            for (int k = stored.Count - 1; k >= 0; k--) _il.Emit(OpCodes.Stloc, stored[k].Local!);
-            _il.Emit(OpCodes.Ldc_I4, _catchBlocks.IndexOf(catchBlock));
-            _il.Emit(OpCodes.Stloc, _dispatch!);
-            _il.Emit(OpCodes.Ldc_I4_M1);
-            _il.Emit(OpCodes.Stloc, _throwSite!);
-            _il.Emit(OpCodes.Leave, _reenter);
+            for (int k = phis.Count - 1; k >= 0; k--) _il.Emit(OpCodes.Stloc, phis[k].Local!);
+            _il.Emit(OpCodes.Leave, BlockLabel(catchBlock));
         }
         _il.EndExceptionBlock();
-        _il.MarkLabel(_end);
-        _il.Emit(OpCodes.Ldloc, _result!);
-        _il.Emit(OpCodes.Ret);
+        _il.MarkLabel(after);
+
+        bool SameInputs(int a, int b)
+        {
+            foreach (Phi phi in phis) if (phi.Inputs.Length != 0 && phi.Inputs[a] != phi.Inputs[b]) return false;
+            return true;
+        }
     }
 
-    /// <summary>Returns the value on the stack (from inside the try region: through _result).</summary>
+    /// <summary>Returns the value on the stack (a lazy frame's: from inside its try region, through _result).</summary>
     void EmitReturn()
     {
         if (InRegionMode)
@@ -1052,7 +1084,7 @@ internal sealed partial class MaglevCodeGenerator
             _il.Emit(OpCodes.Ret);
             return;
         }
-        if (!_hasCatchBlocks && !_lazyFrame)
+        if (!_lazyFrame)
         {
             _il.Emit(OpCodes.Ret);
             return;
@@ -1074,40 +1106,54 @@ internal sealed partial class MaglevCodeGenerator
     void EmitBlockBody(BasicBlock block)
     {
         _il.MarkLabel(BlockLabel(block));
-        foreach (Node node in block.Nodes)
+        if (_filledAtEntry is not null) _filledAtEntry[block].AsSpan().CopyTo(_filled);
+        List<Node> nodes = block.Nodes;
+        for (int i = 0; i < nodes.Count; i++)
         {
-            if (IsDeadNode(node)) continue;
-            if (IsElidedArguments(node)) continue;
-            // (The loop interrupt check pushes the frames on its slow path.)
-            if (node.Unit is { IsInline: true } unit && NeedsFrame(node) && node.Opcode != Opcode.HandleNoHeapWritesInterrupt)
+            if (_hasCatchBlocks && LiveCatchBlock(nodes[i]) is not null)
+            {
+                int end = ThrowRunEnd(nodes, i);
+                EmitThrowRegion(nodes, i, end);
+                i = end - 1;
+                continue;
+            }
+            EmitBodyNode(nodes[i]);
+        }
+        EmitControl(block, block.Control!);
+    }
+
+    void EmitBodyNode(Node node)
+    {
+        if (IsDeadNode(node) || IsElidedArguments(node)) return;
+        // (The loop interrupt check pushes the frames on its slow path.)
+        if (node.Unit is { IsInline: true } unit && NeedsFrame(node) && node.Opcode != Opcode.HandleNoHeapWritesInterrupt)
+        {
+            if (_virtualUnits.Contains(unit))
+            {
+                EmitFillInlinedActivations(unit, _filled);
+                // (These store it themselves, after their register stores.)
+                if (!(node.Opcode == Opcode.CallKnownJSFunction || node.Opcode == Opcode.CallBuiltin && (node.IsCall || node.CanThrow)))
+                {
+                    StoreBytecodeOffset(node);
+                }
+            }
+            else
             {
                 EmitEnsureInlinedFrames(unit);
             }
-            if (_hasCatchBlocks && node.ExceptionHandler is { CatchState.Block: { IsDead: false } })
+        }
+        int ilBefore = _il.ILOffset, blocksBefore = _il.BlockBoundaries;
+        _currentNode = node;
+        EmitNode(node);
+        if (s_ilHistogram is not null)
+        {
+            string key = node.Opcode == Opcode.CallBuiltin ? "CallBuiltin:" + ((CallBuiltinInfo)node.Obj0!).Method.Name : node.Opcode == Opcode.CheckMaps ? "CheckMaps:" + ((Map[])node.Obj0!).Length + (Array.TrueForAll((Map[])node.Obj0!, static m => m.IsStable) ? ":stable" : ":unstable") + (node.CheckType == CheckType.kOmitHeapObjectCheck || NodeTypes.Is(node.Inputs[0].Type, NodeType.kJSReceiver) ? ":recv" : ":in=" + node.Inputs[0].Opcode + (node.Inputs[0] is Phi ph ? (ph.IsLoopPhi ? "L" : "M") : "")) : node.Opcode == Opcode.LoadMap ? "LoadMap:in=" + node.Inputs[0].Opcode : node.Opcode.ToString();
+            lock (s_ilHistogram)
             {
-                // The node's exceptions continue at its catch block.
-                _il.Emit(OpCodes.Ldc_I4, _throwSites.Count);
-                _il.Emit(OpCodes.Stloc, _throwSite!);
-                _throwSites.Add(node);
-                EmitNode(node);
-                _il.Emit(OpCodes.Ldc_I4_M1);
-                _il.Emit(OpCodes.Stloc, _throwSite!);
-                continue;
-            }
-            int ilBefore = _il.ILOffset, blocksBefore = _il.BlockBoundaries;
-            _currentNode = node;
-            EmitNode(node);
-            if (s_ilHistogram is not null)
-            {
-                string key = node.Opcode == Opcode.CallBuiltin ? "CallBuiltin:" + ((CallBuiltinInfo)node.Obj0!).Method.Name : node.Opcode == Opcode.CheckMaps ? "CheckMaps:" + ((Map[])node.Obj0!).Length + (Array.TrueForAll((Map[])node.Obj0!, static m => m.IsStable) ? ":stable" : ":unstable") + (node.CheckType == CheckType.kOmitHeapObjectCheck || NodeTypes.Is(node.Inputs[0].Type, NodeType.kJSReceiver) ? ":recv" : ":in=" + node.Inputs[0].Opcode + (node.Inputs[0] is Phi ph ? (ph.IsLoopPhi ? "L" : "M") : "")) : node.Opcode == Opcode.LoadMap ? "LoadMap:in=" + node.Inputs[0].Opcode : node.Opcode.ToString();
-                lock (s_ilHistogram)
-                {
-                    s_ilHistogram.TryGetValue(key, out (int, int, int) e);
-                    s_ilHistogram[key] = (e.Item1 + 1, e.Item2 + _il.ILOffset - ilBefore, e.Item3 + _il.BlockBoundaries - blocksBefore);
-                }
+                s_ilHistogram.TryGetValue(key, out (int, int, int) e);
+                s_ilHistogram[key] = (e.Item1 + 1, e.Item2 + _il.ILOffset - ilBefore, e.Item3 + _il.BlockBoundaries - blocksBefore);
             }
         }
-        EmitControl(block, block.Control!);
     }
 
     /// <summary>
@@ -1595,7 +1641,7 @@ internal sealed partial class MaglevCodeGenerator
                     InliningDepth = unit.InliningDepth,
                     Argc = unit.Argc,
                     IsConstruct = unit.IsConstruct,
-                    Function = unit.IsInline ? unit.Function : unit.Function ?? _info.Function,
+                    Function = unit.IsInline ? unit.Function : null,
                     ClosureScratchSlot = unit.IsInline && unit.Function is null ? SpillSlot(f.Closure) : -1,
                     Shared = unit.SharedFunctionInfo,
                     Bytecode = unit.Bytecode,
@@ -1835,16 +1881,6 @@ internal sealed partial class MaglevCodeGenerator
     /// </remarks>
     void EmitStoreTagged(ValueNode value)
     {
-        if (_hasCatchBlocks)
-        {
-            // Deviation (RyuJIT, not V8): in a method with exception handlers
-            // the shared byref and value locals below make RyuJIT take seconds
-            // (mjsunit compiler/constructor-inlining: 15 s per compile of a
-            // 20 KB method); the inlined helper keeps them JIT temporaries.
-            Load(value, ValueRepresentation.kTagged);
-            _il.Emit(OpCodes.Call, s_storeSlot);
-            return;
-        }
         _storeAddress ??= _il.DeclareLocal(typeof(JSValue).MakeByRefType());
         _il.Emit(OpCodes.Stloc, _storeAddress);
         bool untaggedNumber = !value.IsConstant &&
@@ -2571,7 +2607,7 @@ internal sealed partial class MaglevCodeGenerator
                 Load(node.Inputs[1], ValueRepresentation.kFloat64);
                 Call(nameof(MaglevBuiltins.StoreDoubleFieldFloat64));
                 return;
-            case Opcode.StoreMapTransition when node.Int0 < JSObject.kPropertyArrayStorageBase && InObjectLayout.IsContiguous && !s_noInlineTransitions && !_hasCatchBlocks:
+            case Opcode.StoreMapTransition when node.Int0 < JSObject.kPropertyArrayStorageBase && InObjectLayout.IsContiguous && !s_noInlineTransitions:
             {
                 // An in-object field (a constructor's this.x = ...): the value
                 // into the slot the map already has, then the map (StoreMap +
@@ -2601,7 +2637,17 @@ internal sealed partial class MaglevCodeGenerator
                 }
                 else
                 {
-                    EmitStoreTagged(UntaggedNumberSource(node.Inputs[1]));
+                    // (The slot is new: nothing to compare the value with, as in EmitStoreTagged.)
+                    ValueNode value = UntaggedNumberSource(node.Inputs[1]);
+                    if (value.Representation == ValueRepresentation.kTagged && !(value.IsConstant && value.TryGetFloat64Constant(out _)))
+                    {
+                        Load(value, ValueRepresentation.kTagged);
+                        _il.Emit(OpCodes.Stobj, typeof(JSValue));
+                    }
+                    else
+                    {
+                        EmitStoreTagged(value);
+                    }
                 }
                 // (The next transition of the object writes the map: MarkOverwrittenMapStores.)
                 if (node.Int2 != 0) return;
@@ -2868,7 +2914,12 @@ internal sealed partial class MaglevCodeGenerator
                 _il.Emit(OpCodes.Ldarg_1);
                 Call(nameof(MaglevBuiltins.HasPendingInterrupts));
                 _il.Emit(OpCodes.Brfalse, noInterrupt);
-                if (node.Unit is { IsInline: true } inlined) EmitEnsureInlinedFrames(inlined);
+                if (node.Unit is { IsInline: true } inlined)
+                {
+                    // (Only this path fills the activations: _filled stays.)
+                    if (_virtualUnits.Contains(inlined)) EmitFillInlinedActivations(inlined, (MaglevCompilationUnit?[])_filled.Clone());
+                    else EmitEnsureInlinedFrames(inlined);
+                }
                 StoreBytecodeOffset(node);
                 _il.Emit(OpCodes.Ldarg_1);
                 Call(nameof(MaglevBuiltins.HandleInterruptsSlow));
@@ -2897,6 +2948,23 @@ internal sealed partial class MaglevCodeGenerator
             case Opcode.LeaveInlinedFrame:
             {
                 var unit = (MaglevCompilationUnit)node.Obj0!;
+                if (_virtualUnits.Contains(unit))
+                {
+                    // No record to pop. The caller is at the call again, for
+                    // its nodes that do not store their offset.
+                    if (UnitsWithFrames().Contains(unit)) StoreBytecodeOffset(unit.EntryNode!);
+                    if (_unitsWithContexts.Contains(unit))
+                    {
+                        _lazyContextScratch ??= _il.DeclareLocal(typeof(JSValue));
+                        _il.Emit(OpCodes.Ldarg_1);
+                        _il.Emit(OpCodes.Ldloca, _lazyContextScratch);
+                        Load(node.Inputs[0], ValueRepresentation.kTagged);
+                        Call(nameof(MaglevBuiltins.SetCurrentContext));
+                    }
+                    return;
+                }
+                // (No node of the inlined code pushes its frame.)
+                if (!unit.EagerFrame && !UnitsWithFrames().Contains(unit)) return;
                 Label notPushed = _il.DefineLabel();
                 if (!unit.EagerFrame)
                 {
@@ -3264,6 +3332,11 @@ internal sealed partial class MaglevCodeGenerator
     void EmitEnterInlinedFrame(Node node)
     {
         var unit = (MaglevCompilationUnit)node.Obj0!;
+        if (_virtualUnits.Contains(unit))
+        {
+            _filled[unit.InliningDepth] = null;
+            return;
+        }
         unit.FpLocal ??= _il.DeclareLocal(typeof(int));
         unit.FpRefLocal ??= _il.DeclareLocal(typeof(JSValue).MakeByRefType());
         unit.FrameRecordLocal ??= _il.DeclareLocal(typeof(InterpreterFrameRecord).MakeByRefType());
@@ -3362,10 +3435,9 @@ internal sealed partial class MaglevCodeGenerator
 
     // ---- Direct calls (MaglevCalls, "Direct calls") -----------------------------------------------------
 
-    static readonly FieldInfo s_vectorMaglevCode = typeof(FeedbackVector).GetField(nameof(FeedbackVector.MaglevCode))!;
-    static readonly FieldInfo s_codeFastCall = typeof(MaglevCode).GetField(nameof(MaglevCode.FastCall))!;
+    static readonly FieldInfo s_vectorCallEntry = typeof(FeedbackVector).GetField(nameof(FeedbackVector.CallEntry))!;
+    static readonly MethodInfo s_sloppyReceiver = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.SloppyReceiver))!;
     static readonly FieldInfo s_rawFeedbackCell = typeof(JSFunction).GetField(nameof(JSFunction.RawFeedbackCell))!;
-    static readonly FieldInfo s_codeFastCallArity = typeof(MaglevCode).GetField(nameof(MaglevCode.FastCallArity))!;
     static readonly MethodInfo s_unsafeAs = typeof(Unsafe).GetMethods()
         .First(m => m.Name == nameof(Unsafe.As) && m.GetGenericArguments().Length == 1 && m.GetParameters()[0].ParameterType == typeof(object));
     static readonly FieldInfo s_stIsolate = typeof(InterpreterState).GetField(nameof(InterpreterState.Isolate))!;
@@ -3375,18 +3447,7 @@ internal sealed partial class MaglevCodeGenerator
     static readonly MethodInfo s_storeFrameSlot = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.StoreFrameSlot))!;
     static readonly MethodInfo s_leaveFastFrame = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.LeaveFastFrame))!;
     static readonly MethodInfo s_finishFastCall = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.FinishFastCall))!;
-    static readonly MethodInfo s_callKnownSlow = typeof(MaglevBuiltins).GetMethod(nameof(MaglevBuiltins.CallKnownJSFunction))!;
-    static readonly MethodInfo[] s_callValues =
-    [
-        typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValues0))!,
-        typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValues1))!,
-        typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValues2))!,
-        typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValues3))!,
-    ];
-    static readonly MethodInfo s_callValuesN = typeof(MaglevCalls).GetMethod(nameof(MaglevCalls.CallValuesN))!;
 
-    LocalBuilder? _callResult;
-    LocalBuilder? _calleeCode;
     int _fastCallArity;
 
     // ---- Frameless direct entries ----------------------------------------------------------------------
@@ -3600,6 +3661,7 @@ internal sealed partial class MaglevCodeGenerator
     void GenerateLazy()
     {
         ChooseLazyInlinedFrames();
+        ChooseVirtualInlinedFrames();
         AllocateLocals();
         _result = _il.DeclareLocal(typeof(JSValue));
         _end = _il.DefineLabel();
@@ -3777,9 +3839,6 @@ internal sealed partial class MaglevCodeGenerator
                     case Opcode.CallBuiltin when node.Obj0 is CallBuiltinInfo info && UsesFrameSlots(info):
                         excluded.Add(unit);
                         break;
-                    case Opcode.CallKnownJSFunction when node.Obj0 is KnownCallInfo { ArgsFirst.IsValid: true } call && call.Argc >= s_callValues.Length:
-                        excluded.Add(unit);
-                        break;
                 }
             }
         }
@@ -3802,11 +3861,8 @@ internal sealed partial class MaglevCodeGenerator
         }
     }
 
-    /// <summary>
-    /// Pushes the lazy frame record of an inlined unit: its activation (the
-    /// closure, receiver, arguments, argc) and MaglevCalls.EnterLazyInlinedFrame.
-    /// </summary>
-    void EmitPushLazyInlinedFrame(MaglevCompilationUnit unit)
+    /// <summary>Stores an inlined unit's closure, receiver, arguments and argc in its activation.</summary>
+    void EmitFillInlinedActivation(MaglevCompilationUnit unit)
     {
         Node node = unit.EntryNode!;
         int argc = node.Int0;
@@ -3832,6 +3888,196 @@ internal sealed partial class MaglevCodeGenerator
         _il.Emit(OpCodes.Ldloca, activation);
         _il.Emit(OpCodes.Ldc_I4_0);
         _il.Emit(OpCodes.Stfld, AF(activation, "Pc"));
+    }
+
+    // ---- Virtual inlined frames ------------------------------------------------------------------------------
+    //
+    // V8's inlined functions have no frames: its stack walker reads them from
+    // the deoptimization data of the call's return address. The records pushed
+    // for lazy inlined units cost more than the calls they are pushed for, so
+    // units whose code only calls, throws or deoptimizes push none: the code
+    // fills their activations (once on every path) and stores the call's site
+    // (MaglevInlinedSites: the offsets of the whole inlining chain) as the
+    // offset of the optimized function's activation, one constant. The stack
+    // walker expands the site (InterpreterFrames.TryLocate); the Deoptimizer
+    // pushes the frames as it does those of eager deopts.
+    //
+    // isolate.Context stays the optimized function's: callees set their own,
+    // and what else reads it wants the native context or the language mode
+    // (GetShouldThrow), which must not be stricter than the inlined function's.
+    // V8SHARP_MAGLEV_NO_VIRTUAL_FRAMES=1 pushes records (for A/B).
+
+    static readonly bool Flags_NoVirtualFrames = Environment.GetEnvironmentVariable("V8SHARP_MAGLEV_NO_VIRTUAL_FRAMES") == "1";
+
+    readonly HashSet<MaglevCompilationUnit> _virtualUnits = new(ReferenceEqualityComparer.Instance);
+    // The virtual units that change the context.
+    readonly HashSet<MaglevCompilationUnit> _unitsWithContexts = new(ReferenceEqualityComparer.Instance);
+    readonly Dictionary<(MaglevCompilationUnit, int), int> _sites = new();
+    // The unit whose activation is filled at each inlining depth, at the current node and at each block's start.
+    MaglevCompilationUnit?[] _filled = [];
+    Dictionary<BasicBlock, MaglevCompilationUnit?[]>? _filledAtEntry;
+
+    HashSet<MaglevCompilationUnit>? _unitsWithFrames;
+
+    /// <summary>The inlined units with a node that needs their frame, and those they are inlined in.</summary>
+    HashSet<MaglevCompilationUnit> UnitsWithFrames()
+    {
+        if (_unitsWithFrames is not null) return _unitsWithFrames;
+        _unitsWithFrames = new(ReferenceEqualityComparer.Instance);
+        foreach (BasicBlock block in _graph.Blocks)
+        {
+            if (block.IsDead) continue;
+            foreach (Node node in block.Nodes)
+            {
+                if (node.Unit is not { IsInline: true } unit || !NeedsFrame(node)) continue;
+                for (MaglevCompilationUnit? c = unit; c is { IsInline: true } && _unitsWithFrames.Add(c); c = c.Caller) { }
+            }
+        }
+        return _unitsWithFrames;
+    }
+
+    static MaglevCompilationUnit OutermostInlined(MaglevCompilationUnit unit)
+    {
+        while (unit.Caller is { IsInline: true } caller) unit = caller;
+        return unit;
+    }
+
+    /// <summary>
+    /// The virtual units: whole trees of inlined functions, as the records of
+    /// an inlined function's callees are found by their inlining depth.
+    /// </summary>
+    void ChooseVirtualInlinedFrames()
+    {
+        if (Flags_NoVirtualFrames || _lazyUnits.Count == 0) return;
+        var units = new List<MaglevCompilationUnit>();
+        var excluded = new HashSet<MaglevCompilationUnit>(ReferenceEqualityComparer.Instance);
+        NativeContext native = _info.Function.Context.NativeContext;
+        bool strict = _info.Function.Shared.LanguageMode == LanguageMode.Strict;
+        foreach (BasicBlock block in _graph.Blocks)
+        {
+            if (block.IsDead) continue;
+            foreach (Node node in block.Nodes)
+            {
+                if (node.Opcode == Opcode.EnterInlinedFrame && node.Obj0 is MaglevCompilationUnit u)
+                {
+                    units.Add(u);
+                    if (!_lazyUnits.Contains(u) || u.Function is { } f && !ReferenceEquals(f.Context.NativeContext, native) ||
+                        strict && u.SharedFunctionInfo.LanguageMode != LanguageMode.Strict)
+                    {
+                        excluded.Add(OutermostInlined(u));
+                    }
+                }
+                if (node.Unit is not { IsInline: true } unit) continue;
+                if (node.Opcode == Opcode.SetCurrentContext) _unitsWithContexts.Add(unit);
+                // (A second fill of the activation would undo a parameter store;
+                // the lookup slot builtins read the context as the scope.)
+                if (node.Opcode == Opcode.StoreRegister ||
+                    node.Opcode == Opcode.CallBuiltin && ((CallBuiltinInfo)node.Obj0!).Name.Contains("LookupSlot", StringComparison.Ordinal))
+                {
+                    excluded.Add(OutermostInlined(unit));
+                }
+            }
+        }
+        int depth = 0;
+        foreach (MaglevCompilationUnit u in units)
+        {
+            if (excluded.Contains(OutermostInlined(u))) continue;
+            _virtualUnits.Add(u);
+            depth = Math.Max(depth, u.InliningDepth);
+        }
+        if (_virtualUnits.Count != 0) ComputeFilledActivations(depth + 1);
+    }
+
+    /// <summary>Forward must-analysis: the activations every path to a block has filled.</summary>
+    void ComputeFilledActivations(int size)
+    {
+        _filled = new MaglevCompilationUnit?[size];
+        var exits = new Dictionary<BasicBlock, MaglevCompilationUnit?[]>(ReferenceEqualityComparer.Instance);
+        var entries = new Dictionary<BasicBlock, MaglevCompilationUnit?[]>(ReferenceEqualityComparer.Instance);
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach (BasicBlock block in _graph.Blocks)
+            {
+                if (block.IsDead) continue;
+                MaglevCompilationUnit?[]? state = null;
+                foreach (BasicBlock predecessor in block.Predecessors)
+                {
+                    // (A predecessor not visited yet, a back edge's, does not
+                    // constrain the state: the greatest fixed point.)
+                    if (predecessor.IsDead || !exits.TryGetValue(predecessor, out MaglevCompilationUnit?[]? exit)) continue;
+                    if (state is null) state = (MaglevCompilationUnit?[])exit.Clone();
+                    else for (int d = 0; d < size; d++) if (!ReferenceEquals(state[d], exit[d])) state[d] = null;
+                }
+                state ??= new MaglevCompilationUnit?[size];
+                entries[block] = (MaglevCompilationUnit?[])state.Clone();
+                foreach (Node node in block.Nodes)
+                {
+                    if (node.Opcode == Opcode.EnterInlinedFrame)
+                    {
+                        var unit = (MaglevCompilationUnit)node.Obj0!;
+                        if (_virtualUnits.Contains(unit)) state[unit.InliningDepth] = null;
+                    }
+                    else if (node.Unit is { IsInline: true } unit && node.Opcode != Opcode.HandleNoHeapWritesInterrupt &&
+                             _virtualUnits.Contains(unit) && NeedsFrame(node) && !IsDeadNode(node) && !IsElidedArguments(node))
+                    {
+                        for (MaglevCompilationUnit? c = unit; c is { IsInline: true }; c = c.Caller) state[c.InliningDepth] = c;
+                    }
+                }
+                if (exits.TryGetValue(block, out MaglevCompilationUnit?[]? old) && old.AsSpan().SequenceEqual(state)) continue;
+                exits[block] = state;
+                changed = true;
+            }
+        }
+        _filledAtEntry = entries;
+    }
+
+    /// <summary>Fills the activations of <paramref name="unit"/> and its inlined callers not in <paramref name="filled"/>, and links them.</summary>
+    void EmitFillInlinedActivations(MaglevCompilationUnit unit, MaglevCompilationUnit?[] filled)
+    {
+        if (ReferenceEquals(filled[unit.InliningDepth], unit)) return;
+        if (unit.Caller is { IsInline: true } caller) EmitFillInlinedActivations(caller, filled);
+        EmitFillInlinedActivation(unit);
+        LocalBuilder outer = unit.Caller is { IsInline: true } c ? InlinedActivation(c) : _activation!;
+        _il.Emit(OpCodes.Ldloca, outer);
+        _il.Emit(OpCodes.Ldloca, InlinedActivation(unit));
+        _il.Emit(OpCodes.Conv_U);
+        _il.Emit(OpCodes.Stfld, AF(outer, "Inner"));
+        filled[unit.InliningDepth] = unit;
+    }
+
+    /// <summary>The optimized function's activation is at bytecode <paramref name="offset"/> of an inlined unit.</summary>
+    void EmitStoreInlinedSite(MaglevCompilationUnit unit, int offset)
+    {
+        if (!_sites.TryGetValue((unit, offset), out int id))
+        {
+            var pcs = new int[unit.InliningDepth + 1];
+            var isConstruct = new bool[pcs.Length];
+            pcs[^1] = offset;
+            for (MaglevCompilationUnit u = unit; u.IsInline; u = u.Caller!)
+            {
+                pcs[u.InliningDepth - 1] = u.EntryNode!.BytecodeOffset;
+                isConstruct[u.InliningDepth] = u.EntryNode.Int1 != 0;
+            }
+            id = _info.Isolate.MaglevInlinedSites.Add(new MaglevInlinedSites.Site(pcs, isConstruct));
+            _sites.Add((unit, offset), id);
+        }
+        _il.Emit(OpCodes.Ldloca, _activation!);
+        _il.Emit(OpCodes.Ldc_I4, ~id);
+        _il.Emit(OpCodes.Stfld, AF(_activation!, "Pc"));
+    }
+
+    /// <summary>
+    /// Pushes the lazy frame record of an inlined unit: its activation (the
+    /// closure, receiver, arguments, argc) and MaglevCalls.EnterLazyInlinedFrame.
+    /// </summary>
+    void EmitPushLazyInlinedFrame(MaglevCompilationUnit unit)
+    {
+        Node node = unit.EntryNode!;
+        int formal = unit.ParameterCount - 1;
+        LocalBuilder activation = InlinedActivation(unit);
+        EmitFillInlinedActivation(unit);
         // EnterLazyInlinedFrame(isolate, formal, registers, &activation, isConstruct)
         _il.Emit(OpCodes.Ldarg_1);
         _il.Emit(OpCodes.Ldc_I4, formal);
@@ -3917,7 +4163,7 @@ internal sealed partial class MaglevCodeGenerator
     Delegate CreateFramelessDelegate()
     {
         Type type = BaselineCodeSpace.CreateType(_type);
-        foreach ((FieldBuilder field, object? value) in _staticConstants) type.GetField(field.Name)!.SetValue(null, value);
+        SetConstantFields(type);
         return type.GetMethod(_method.Name)!.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code);
     }
 
@@ -3996,7 +4242,6 @@ internal sealed partial class MaglevCodeGenerator
         }
         return false;
     }
-    readonly Dictionary<Type, LocalBuilder> _fastCallLocals = new();
 
     /// <summary>
     /// The direct call entry of the code (MaglevCalls, "Direct calls"): the
@@ -4176,106 +4421,39 @@ internal sealed partial class MaglevCodeGenerator
     }
 
     /// <summary>
-    /// CallKnownJSFunction: when the callee's feedback vector has Maglev code
-    /// with a direct entry, the receiver and the arguments go to it as values;
-    /// otherwise the Call builtin's path (MaglevCalls.Call).
+    /// CallKnownJSFunction: a call of the callee's entry (its optimized code's
+    /// direct entry, or the generic call: FeedbackVector.CallEntry) with the
+    /// receiver and one value per formal parameter.
     /// </summary>
     void EmitCallKnownJSFunction(Node node)
     {
         var info = (KnownCallInfo)node.Obj0!;
-        var v = (ValueNode)node;
-        _callResult ??= _il.DeclareLocal(typeof(JSValue));
-        _calleeCode ??= _il.DeclareLocal(typeof(MaglevCode));
-        Type delegateType = MaglevFastCalls.DelegateTypes[info.FormalCount];
-        if (!_fastCallLocals.TryGetValue(delegateType, out LocalBuilder? entry))
-        {
-            entry = _il.DeclareLocal(delegateType);
-            _fastCallLocals[delegateType] = entry;
-        }
-        Label slow = _il.DefineLabel(), done = _il.DefineLabel();
+        info.Vector.EnsureCallEntry(info.FormalCount);
         StoreBytecodeOffset(node);
-        // code = vector.MaglevCode; entry = code?.FastCall as MaglevFastCallN
         LoadConstantObject(info.Vector, typeof(FeedbackVector));
-        _il.Emit(OpCodes.Ldfld, s_vectorMaglevCode);
-        _il.Emit(OpCodes.Stloc, _calleeCode);
-        _il.Emit(OpCodes.Ldloc, _calleeCode);
-        _il.Emit(OpCodes.Brfalse, slow);
-        // The entry has the formal parameter count's delegate type when its
-        // arity is that count (an int compare instead of a type test).
-        _il.Emit(OpCodes.Ldloc, _calleeCode);
-        _il.Emit(OpCodes.Ldfld, s_codeFastCallArity);
-        _il.Emit(OpCodes.Ldc_I4, info.FormalCount);
-        _il.Emit(OpCodes.Bne_Un, slow);
-        _il.Emit(OpCodes.Ldloc, _calleeCode);
-        _il.Emit(OpCodes.Ldfld, s_codeFastCall);
-        _il.Emit(OpCodes.Call, s_unsafeAs.MakeGenericMethod(delegateType));
-        _il.Emit(OpCodes.Stloc, entry);
-        if (info.CheckReceiver)
-        {
-            Load(node.Inputs[0], ValueRepresentation.kTagged);
-            Call(nameof(MaglevBuiltins.IsJSReceiver));
-            _il.Emit(OpCodes.Brfalse, slow);
-        }
-        _il.Emit(OpCodes.Ldloc, entry);
+        // (A MaglevFastCall delegate of the callee's arity.)
+        _il.Emit(OpCodes.Ldfld, s_vectorCallEntry);
         _il.Emit(OpCodes.Ldarg_1);
         LoadCallTarget(node, info, typeof(JSFunction));
         _il.Emit(OpCodes.Ldc_I4, info.Argc);
-        Load(info.HasConvertedReceiver ? node.Inputs[info.ConvertedReceiverInput] : node.Inputs[0], ValueRepresentation.kTagged);
+        if (info.CheckReceiver)
+        {
+            _il.Emit(OpCodes.Ldarg_1);
+            LoadCallTarget(node, info, typeof(JSFunction));
+            Load(node.Inputs[0], ValueRepresentation.kTagged);
+            _il.Emit(OpCodes.Call, s_sloppyReceiver);
+        }
+        else
+        {
+            Load(info.HasConvertedReceiver ? node.Inputs[info.ConvertedReceiverInput] : node.Inputs[0], ValueRepresentation.kTagged);
+        }
         for (int i = 0; i < info.FormalCount; i++)
         {
             if (i < info.Argc) Load(node.Inputs[1 + i], ValueRepresentation.kTagged);
             else LoadUndefined();
         }
-        _il.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!);
-        _il.Emit(OpCodes.Stloc, _callResult);
-        _il.Emit(OpCodes.Br, done);
-        // The slow path: the arguments in the caller's registers (or as values).
-        _il.MarkLabel(slow);
-        if (info.ArgsFirst.IsValid && info.Argc >= s_callValues.Length && !(_frameless && info.Argc <= MaglevFastCalls.kMaxArity))
-        {
-            for (int i = 0; i < info.Argc; i++)
-            {
-                LoadFrameSlotAddress(node.Unit, info.ArgsFirst.Index + i);
-                EmitStoreTagged(node.Inputs[1 + i]);
-            }
-            _il.Emit(OpCodes.Ldarg_1);
-            LoadCallTarget(node, info, typeof(JSValue));
-            Load(node.Inputs[0], ValueRepresentation.kTagged);
-            LoadFp(node.Unit);
-            _il.Emit(OpCodes.Ldc_I4, info.ArgsFirst.Index);
-            _il.Emit(OpCodes.Add);
-            _il.Emit(OpCodes.Ldc_I4, info.Argc);
-            _il.Emit(OpCodes.Ldc_I4, (int)info.Mode);
-            _il.Emit(OpCodes.Call, s_callKnownSlow);
-        }
-        else if (info.Argc < s_callValues.Length)
-        {
-            _il.Emit(OpCodes.Ldarg_1);
-            LoadCallTarget(node, info, typeof(JSValue));
-            Load(node.Inputs[0], ValueRepresentation.kTagged);
-            for (int i = 0; i < info.Argc; i++) Load(node.Inputs[1 + i], ValueRepresentation.kTagged);
-            _il.Emit(OpCodes.Ldc_I4, (int)info.Mode);
-            _il.Emit(OpCodes.Call, s_callValues[info.Argc]);
-        }
-        else
-        {
-            // A lazy or frameless entry has no register window: up to six
-            // arguments as values (MaglevCalls.CallValuesN).
-            _il.Emit(OpCodes.Ldarg_1);
-            LoadCallTarget(node, info, typeof(JSValue));
-            Load(node.Inputs[0], ValueRepresentation.kTagged);
-            _il.Emit(OpCodes.Ldc_I4, info.Argc);
-            for (int i = 0; i < MaglevFastCalls.kMaxArity; i++)
-            {
-                if (i < info.Argc) Load(node.Inputs[1 + i], ValueRepresentation.kTagged);
-                else LoadUndefined();
-            }
-            _il.Emit(OpCodes.Ldc_I4, (int)info.Mode);
-            _il.Emit(OpCodes.Call, s_callValuesN);
-        }
-        _il.Emit(OpCodes.Stloc, _callResult);
-        _il.MarkLabel(done);
-        _il.Emit(OpCodes.Ldloc, _callResult);
+        _il.Emit(OpCodes.Callvirt, MaglevFastCalls.DelegateTypes[info.FormalCount].GetMethod("Invoke")!);
+        var v = (ValueNode)node;
         Store(v);
         if (node.LazyDeoptInfo is not null) EmitLazyDeoptCheck(node, v);
     }

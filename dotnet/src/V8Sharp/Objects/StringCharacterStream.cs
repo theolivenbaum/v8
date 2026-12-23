@@ -122,7 +122,7 @@ public sealed class ConsStringIterator
             {
                 // Target offset is in the left branch.
                 // Keep going if we're still in a ConString.
-                if (str is ConsString leftCons)
+                if (str.AsConsString() is { } leftCons)
                 {
                     consString = leftCons;
                     PushLeft(consString);
@@ -138,7 +138,7 @@ public sealed class ConsStringIterator
                 offset += length;
                 // Keep going if we're still in a ConString.
                 str = SecondOf(consString);
-                if (str is ConsString rightCons)
+                if (str.AsConsString() is { } rightCons)
                 {
                     consString = rightCons;
                     PushRight(consString);
@@ -186,7 +186,7 @@ public sealed class ConsStringIterator
             // Go right.
             ConsString consString = _frames[OffsetForDepth(_depth - 1)]!;
             JSString str = SecondOf(consString);
-            if (str is not ConsString rightCons)
+            if (str.AsConsString() is not { } rightCons)
             {
                 // Pop stack so next iteration is in correct place.
                 Pop();
@@ -204,7 +204,7 @@ public sealed class ConsStringIterator
             {
                 // Continue left.
                 str = consString.First;
-                if (str is not ConsString leftCons)
+                if (str.AsConsString() is not { } leftCons)
                 {
                     AdjustMaximumDepth();
                     int length = str.Length;

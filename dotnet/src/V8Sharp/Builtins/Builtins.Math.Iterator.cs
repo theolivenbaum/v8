@@ -35,7 +35,7 @@ public static class IterableForEach
         maxCountOut = 0;
 
         // Fast path for JSArray.
-        if (!allowJSExecution && items.HeapObjectOrNull is JSArray array && Protectors.IsArrayIteratorLookupChainIntact(isolate))
+        if (!allowJSExecution && items.HeapObjectOrNull.AsJSArray() is { } array && Protectors.IsArrayIteratorLookupChainIntact(isolate))
         {
             ElementsKind kind = array.GetElementsKind();
             if (ElementsKinds.IsFastElementsKind(kind) && array.HasArrayPrototype(isolate) &&
@@ -69,7 +69,7 @@ public static class IterableForEach
         // Medium fast path for JSArrayIterator.
         if (iterator is JSArrayIterator arrayIterator && Protectors.IsArrayIteratorLookupChainIntact(isolate) &&
             Protectors.IsNoElementsIntact(isolate) && arrayIterator.Kind == IterationKind.Values &&
-            arrayIterator.IteratedObject.HeapObjectOrNull is JSArray iterated)
+            arrayIterator.IteratedObject.HeapObjectOrNull.AsJSArray() is { } iterated)
         {
             ElementsKind kind = iterated.GetElementsKind();
             if (ElementsKinds.IsFastElementsKind(kind) &&

@@ -115,7 +115,7 @@ public sealed partial class Isolate
         // by checking for a prototype that is a JSPrimitiveWrapper. This is a
         // safe approximation. Using JSPrimitiveWrapper as prototype should be
         // sufficiently rare.
-        if (obj.Map.IsPrototypeMap && obj is JSPrimitiveWrapper)
+        if (obj.Map.IsPrototypeMap && obj.AsJSPrimitiveWrapper() is not null)
         {
             Protectors.InvalidateNumberStringNotRegexpLike(this);
         }

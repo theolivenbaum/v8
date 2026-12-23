@@ -26,14 +26,14 @@ sealed class KeyComparer : IEqualityComparer<JSValue>
     public bool Equals(JSValue x, JSValue y)
     {
         if (x.IsNumber) return y.IsNumber && x.Number == y.Number;
-        if (x.HeapObjectOrNull is JSString xs) return y.HeapObjectOrNull is JSString ys && JSString.Equals(xs, ys);
+        if (x.HeapObjectOrNull.AsJSString() is { } xs) return y.HeapObjectOrNull.AsJSString() is { } ys && JSString.Equals(xs, ys);
         return x.IsIdenticalTo(y);
     }
 
     public int GetHashCode(JSValue v)
     {
         if (v.IsNumber) return v.Number.GetHashCode();
-        if (v.HeapObjectOrNull is Name n) return (int)n.EnsureHash();
+        if (v.HeapObjectOrNull.AsName() is { } n) return (int)n.EnsureHash();
         return v.HeapObjectOrNull is null ? 0 : RuntimeHelpers.GetHashCode(v.Object);
     }
 }
@@ -98,10 +98,10 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
     {
         if (_filter == PropertyFilter.PRIVATE_NAMES_ONLY)
         {
-            if (key.HeapObjectOrNull is not Symbol s) return;
+            if (key.HeapObjectOrNull.AsSymbol() is not { } s) return;
             if (!s.IsAnyPrivateName) return;
         }
-        else if (key.HeapObjectOrNull is Symbol symbol)
+        else if (key.HeapObjectOrNull.AsSymbol() is { } symbol)
         {
             if ((_filter & PropertyFilter.SKIP_SYMBOLS) != 0) return;
             if (symbol.IsAnyPrivate) return;
@@ -117,7 +117,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
             _keys = new List<JSValue>(16);
             _keySet = new HashSet<JSValue>(16, KeyComparer.Instance);
         }
-        if (convert == AddKeyConversion.CONVERT_TO_ARRAY_INDEX && key.HeapObjectOrNull is JSString str &&
+        if (convert == AddKeyConversion.CONVERT_TO_ARRAY_INDEX && key.HeapObjectOrNull.AsJSString() is { } str &&
             str.AsArrayIndex(out uint index))
         {
             key = JSValue.FromNumber(index);
@@ -142,7 +142,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
     /// <summary>KeyAccumulator::AddKeys(JSObject array_like).</summary>
     public void AddKeys(JSObject arrayLike, AddKeyConversion convert)
     {
-        Debug.Assert(arrayLike is JSArray || arrayLike.HasSloppyArgumentsElements);
+        Debug.Assert(arrayLike.AsJSArray() is not null || arrayLike.HasSloppyArgumentsElements);
         ElementsAccessor accessor = arrayLike.GetElementsAccessor();
         accessor.AddElementsToKeyAccumulator(arrayLike, this, convert);
     }
@@ -202,7 +202,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
         // Proxies have no hidden prototype and we should not trigger the
         // [[GetPrototypeOf]] trap on the last iteration when using
         // AdvanceFollowingProxies.
-        if (_mode == KeyCollectionMode.OwnOnly && obj is JSProxy ownProxy)
+        if (_mode == KeyCollectionMode.OwnOnly && obj.AsJSProxy() is { } ownProxy)
         {
             CollectOwnJSProxyKeys(receiver, ownProxy);
             return;
@@ -218,7 +218,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
             if (HasShadowingKeys()) _skipShadowCheck = false;
             JSReceiver current = iter.GetCurrent()!;
             bool result;
-            if (current is JSProxy proxy)
+            if (current.AsJSProxy() is { } proxy)
             {
                 result = CollectOwnJSProxyKeys(receiver, proxy);
             }
@@ -283,7 +283,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
             }
 
             Name key = descs.GetKey(idx);
-            if (skipSymbols == key is Symbol)
+            if (skipSymbols == key.AsSymbol() is not null)
             {
                 if (firstSkipped == -1) firstSkipped = i;
                 continue;
@@ -328,7 +328,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
         for (int i = 0; i < arraySize; i++)
         {
             Name key = dictionary.NameAt(new InternalIndex(array[i]));
-            if (key is Symbol)
+            if (key.AsSymbol() is not null)
             {
                 hasSeenSymbol = true;
                 continue;
@@ -340,7 +340,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
             for (int i = 0; i < arraySize; i++)
             {
                 Name key = dictionary.NameAt(new InternalIndex(array[i]));
-                if (key is not Symbol) continue;
+                if (key.AsSymbol() is null) continue;
                 AddKey(key, AddKeyConversion.DO_NOT_CONVERT);
             }
         }
@@ -370,7 +370,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
         for (int i = 0; i < arraySize; i++)
         {
             Name key = dictionary.NameAt(new InternalIndex(array[i]));
-            if (key is Symbol)
+            if (key.AsSymbol() is not null)
             {
                 hasSeenSymbol = true;
                 continue;
@@ -382,7 +382,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
             for (int i = 0; i < arraySize; i++)
             {
                 Name key = dictionary.NameAt(new InternalIndex(array[i]));
-                if (key is not Symbol) continue;
+                if (key.AsSymbol() is null) continue;
                 AddKey(key, AddKeyConversion.DO_NOT_CONVERT);
             }
         }
@@ -415,7 +415,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
                     }
                 }
             }
-            else if (obj is JSGlobalObject global)
+            else if (obj.AsJSGlobalObject() is { } global)
             {
                 enumKeys = GetOwnEnumPropertyDictionaryKeys(_isolate, _mode, this, global.GlobalDictionary);
             }
@@ -445,7 +445,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
                 // then the symbols.
                 if (firstSymbol != -1) CollectOwnPropertyNamesInternal(false, descs, firstSymbol, limit);
             }
-            else if (obj is JSGlobalObject global)
+            else if (obj.AsJSGlobalObject() is { } global)
             {
                 CollectKeysFromDictionary(global.GlobalDictionary);
             }
@@ -465,7 +465,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
             int limit = obj.Map.NumberOfOwnDescriptors;
             CollectOwnPropertyNamesInternal(false, obj.Map.InstanceDescriptors, 0, limit);
         }
-        else if (obj is JSGlobalObject global)
+        else if (obj.AsJSGlobalObject() is { } global)
         {
             CollectKeysFromDictionary(global.GlobalDictionary);
         }
@@ -507,7 +507,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
     public static FixedArray GetOwnEnumPropertyKeys(Isolate isolate, JSObject obj)
     {
         if (obj.HasFastProperties) return FastKeyAccumulator.GetFastEnumPropertyKeys(isolate, obj);
-        if (obj is JSGlobalObject global)
+        if (obj.AsJSGlobalObject() is { } global)
         {
             return GetOwnEnumPropertyDictionaryKeys(isolate, KeyCollectionMode.OwnOnly, null, global.GlobalDictionary);
         }
@@ -568,7 +568,7 @@ public sealed class KeyAccumulator(Isolate isolate, KeyCollectionMode mode, Prop
             var entry = new InternalIndex(i);
             Name key = dictionary.NameAt(entry);
             bool isShadowingKey = false;
-            if (key is Symbol) continue;
+            if (key.AsSymbol() is not null) continue;
             PropertyDetails details = dictionary.DetailsAt(entry);
             if (details.IsDontEnum)
             {
@@ -808,14 +808,14 @@ public sealed class FastKeyAccumulator
                     _onlyOwnHasSimpleElements = false;
                 }
             }
-            bool hasNoProperties = current is JSObject && CheckAndInitializeEmptyEnumCache(current);
+            bool hasNoProperties = current.AsJSObject() is not null && CheckAndInitializeEmptyEnumCache(current);
             if (hasNoProperties) continue;
             lastPrototype = current;
             _hasEmptyPrototype = false;
         }
         if (_hasEmptyPrototype)
         {
-            _isReceiverSimpleEnum = _receiver is JSObject receiverObj &&
+            _isReceiverSimpleEnum = _receiver.AsJSObject() is { } receiverObj &&
                                     _receiver.Map.EnumLength != Map.kInvalidEnumCacheSentinel &&
                                     !receiverObj.HasEnumerableElements();
         }
@@ -879,7 +879,7 @@ public sealed class FastKeyAccumulator
             PropertyDetails details = descriptors.GetDetails(idx);
             if (details.IsDontEnum) continue;
             Name key = descriptors.GetKey(idx);
-            if (key is Symbol) continue;
+            if (key.AsSymbol() is not null) continue;
             keys.Set(index, key);
             if (details.Location != PropertyLocation.Field) fieldsOnly = false;
             index++;
@@ -897,7 +897,7 @@ public sealed class FastKeyAccumulator
                 PropertyDetails details = descriptors.GetDetails(idx);
                 if (details.IsDontEnum) continue;
                 Name key = descriptors.GetKey(idx);
-                if (key is Symbol) continue;
+                if (key.AsSymbol() is not null) continue;
                 FieldIndex fieldIndex = FieldIndex.ForDetails(map, details);
                 indices.Set(index, JSValue.FromInt(fieldIndex.GetLoadByFieldIndex()));
                 index++;
@@ -1030,7 +1030,7 @@ public sealed class FastKeyAccumulator
 
     static bool MayHaveElements(JSReceiver receiver)
     {
-        if (receiver is not JSObject obj) return true;
+        if (receiver.AsJSObject() is not { } obj) return true;
         if (obj.HasEnumerableElements()) return true;
         if (obj.Map.HasIndexedInterceptor) return true;
         return false;

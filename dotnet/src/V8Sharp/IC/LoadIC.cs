@@ -61,7 +61,7 @@ public sealed class LoadIC : IC
                 {
                     found = slots[slot + 1]._obj;
                 }
-                else if (feedback is FixedArray polymorphic)
+                else if (feedback.AsFixedArray() is { } polymorphic)
                 {
                     // AccessorAssembler::HandlePolymorphicCase: the (map, handler) pairs.
                     JSValue[] data = polymorphic.Data;
@@ -79,7 +79,7 @@ public sealed class LoadIC : IC
                     // LoadIC_Megamorphic: TryProbeStubCache.
                     found = icState.LoadStubCache.Get(name, map);
                 }
-                if (found is LoadHandler handler)
+                if (found.AsLoadHandler() is { } handler)
                 {
                     // The hits of AccessorAssembler::HandleLoadICHandlerCase handled
                     // here: an own field, and a constant on the prototype chain (methods).
@@ -106,7 +106,7 @@ public sealed class LoadIC : IC
                     // CallGetterIfAccessor for an accessor pair.
                     if (handler.HandlerKind == LoadHandler.Kind.kNormal && handler.IsValid &&
                         (handler.Holder is null ? map.IsDictionaryMap : !map.IsDictionaryMap) &&
-                        (handler.Holder ?? r) is JSObject { HasFastProperties: false } dictionaryHolder && dictionaryHolder is not JSGlobalObject)
+                        (handler.Holder ?? r).AsJSObject() is { HasFastProperties: false } dictionaryHolder && dictionaryHolder.AsJSGlobalObject() is null)
                     {
                         NameDictionary dictionary = dictionaryHolder.PropertyDictionary;
                         InternalIndex entry = dictionary.FindEntry(name);
@@ -114,7 +114,7 @@ public sealed class LoadIC : IC
                         {
                             JSValue value = dictionary.ValueAt(entry);
                             if (dictionary.DetailsAt(entry).Kind == PropertyKind.Data) return value;
-                            if (wantGetter && value._obj is AccessorPair pair && pair.Getter._obj is JSFunction dictionaryGetter)
+                            if (wantGetter && value._obj.AsAccessorPair() is { } pair && pair.Getter._obj.AsJSFunction() is { } dictionaryGetter)
                             {
                                 getter = dictionaryGetter;
                                 return default;
@@ -126,7 +126,7 @@ public sealed class LoadIC : IC
                     if (handler.HandlerKind == LoadHandler.Kind.kAccessorFromPrototype && handler.IsValid && !map.IsDictionaryMap)
                     {
                         if (BuiltinFastPaths.TryCall0(isolate, handler.Data, receiver, out JSValue getterResult)) return getterResult;
-                        if (wantGetter && handler.Data._obj is JSFunction prototypeGetter)
+                        if (wantGetter && handler.Data._obj.AsJSFunction() is { } prototypeGetter)
                         {
                             getter = prototypeGetter;
                             return default;
@@ -135,13 +135,13 @@ public sealed class LoadIC : IC
                     // An own accessor of a fast-mode receiver (the map check
                     // covers the descriptor, so the pair is the receiver's).
                     if (wantGetter && handler.HandlerKind == LoadHandler.Kind.kAccessorPair && handler.IsValid &&
-                        Unsafe.As<AccessorPair>(handler.Data._obj!).Getter._obj is JSFunction ownGetter)
+                        Unsafe.As<AccessorPair>(handler.Data._obj!).Getter._obj.AsJSFunction() is { } ownGetter)
                     {
                         getter = ownGetter;
                         return default;
                     }
                     // F.prototype (LoadHandler::LoadFunctionPrototype: LoadJSFunctionPrototype).
-                    if (handler.HandlerKind == LoadHandler.Kind.kFunctionPrototype && r is JSFunction function &&
+                    if (handler.HandlerKind == LoadHandler.Kind.kFunctionPrototype && r.AsJSFunction() is { } function &&
                         !function.PrototypeRequiresRuntimeLookup() && function.HasPrototype)
                     {
                         return function.Prototype;
@@ -155,7 +155,7 @@ public sealed class LoadIC : IC
                 // methods (LoadHandler::LoadStringLength and a constant on the
                 // prototype chain in HandleLoadICHandlerCase).
                 JSValue[] slots = vector.Slots;
-                if (slots[slot]._obj is Map feedbackMap && slots[slot + 1]._obj is LoadHandler handler &&
+                if (slots[slot]._obj.AsMap() is { } feedbackMap && slots[slot + 1]._obj.AsLoadHandler() is { } handler &&
                     ReferenceEquals(feedbackMap, isolate.Context?.NativeContext.ICPrimitiveMaps?.StringMap))
                 {
                     if (handler.HandlerKind == LoadHandler.Kind.kStringLength) return JSValue.FromInt(Unsafe.As<JSString>(o).Length);
@@ -180,7 +180,7 @@ public sealed class LoadIC : IC
                 {
                     handler = vector.Slots[slot + 1].HeapObjectOrNull;
                 }
-                else if (feedback._obj is FixedArray polymorphic)
+                else if (feedback._obj.AsFixedArray() is { } polymorphic)
                 {
                     handler = FindPolymorphicHandler(polymorphic, map);
                 }
@@ -188,7 +188,7 @@ public sealed class LoadIC : IC
                 {
                     handler = ICIsolateState.Get(isolate).LoadStubCache.Get(name, map);
                 }
-                if (handler is LoadHandler loadHandler && TryHandleLoad(isolate, loadHandler, receiver, name, out JSValue result))
+                if (handler.AsLoadHandler() is { } loadHandler && TryHandleLoad(isolate, loadHandler, receiver, name, out JSValue result))
                 {
                     return result;
                 }
@@ -198,7 +198,7 @@ public sealed class LoadIC : IC
         {
             // LoadIC_NoFeedback: probe the megamorphic cache, then the runtime.
             Map? map = ICMaps.MapOf(isolate, receiver);
-            if (map is not null && ICIsolateState.Get(isolate).LoadStubCache.Get(name, map) is LoadHandler cached &&
+            if (map is not null && ICIsolateState.Get(isolate).LoadStubCache.Get(name, map).AsLoadHandler() is { } cached &&
                 TryHandleLoad(isolate, cached, receiver, name, out JSValue result))
             {
                 return result;
@@ -256,11 +256,11 @@ public sealed class LoadIC : IC
         result = default;
         if (!handler.IsValid) return false;
         JSReceiver? holder = handler.Holder;
-        if (handler.LookupOnLookupStartObject && receiver.HeapObjectOrNull is JSObject startObject &&
+        if (handler.LookupOnLookupStartObject && receiver.HeapObjectOrNull.AsJSObject() is { } startObject &&
             !startObject.HasFastProperties)
         {
             // A dictionary-mode lookup start object may have the property itself.
-            if (startObject is JSGlobalObject global)
+            if (startObject.AsJSGlobalObject() is { } global)
             {
                 if (global.GlobalDictionary.FindEntry(name).IsFound) return false;
             }
@@ -306,7 +306,7 @@ public sealed class LoadIC : IC
             case LoadHandler.Kind.kNormal:
             {
                 JSReceiver target = holder ?? receiver.As<JSReceiver>();
-                if (target.HasFastProperties || target is JSGlobalObject) return false;
+                if (target.HasFastProperties || target.AsJSGlobalObject() is not null) return false;
                 NameDictionary dictionary = target.PropertyDictionary;
                 InternalIndex entry = dictionary.FindEntry(name);
                 if (!entry.IsFound) return false;
@@ -316,7 +316,7 @@ public sealed class LoadIC : IC
                 {
                     // CallGetterIfAccessor: a JavaScript getter is called with the
                     // receiver; anything else (AccessorInfo) takes the miss.
-                    if (result._obj is not AccessorPair pair) return false;
+                    if (result._obj.AsAccessorPair() is not { } pair) return false;
                     JSValue pairGetter = pair.Getter;
                     if (!pairGetter.IsJSReceiver)
                     {
@@ -336,20 +336,20 @@ public sealed class LoadIC : IC
                 return true;
             }
             case LoadHandler.Kind.kStringLength:
-                if (receiver.HeapObjectOrNull is not JSString s) return false;
+                if (receiver.HeapObjectOrNull.AsJSString() is not { } s) return false;
                 result = JSValue.FromInt(s.Length);
                 return true;
             case LoadHandler.Kind.kStringWrapperLength:
-                if (receiver.HeapObjectOrNull is not JSPrimitiveWrapper { Value.IsString: true } wrapper) return false;
+                if (receiver.HeapObjectOrNull.AsJSPrimitiveWrapper() is not { Value.IsString: true } wrapper) return false;
                 result = JSValue.FromInt(wrapper.Value.As<JSString>().Length);
                 return true;
             case LoadHandler.Kind.kArrayLength:
-                if (receiver.HeapObjectOrNull is not JSArray array) return false;
+                if (receiver.HeapObjectOrNull.AsJSArray() is not { } array) return false;
                 result = array.Length;
                 return true;
             case LoadHandler.Kind.kFunctionPrototype:
             {
-                if (receiver.HeapObjectOrNull is not JSFunction function || function.PrototypeRequiresRuntimeLookup()) return false;
+                if (receiver.HeapObjectOrNull.AsJSFunction() is not { } function || function.PrototypeRequiresRuntimeLookup()) return false;
                 // LoadJSFunctionPrototype: a prototype that is not allocated yet
                 // (V8's hole in prototype_or_initial_map) takes the runtime path,
                 // which allocates it.
@@ -362,7 +362,7 @@ public sealed class LoadIC : IC
                 // Call the AccessorInfo getter with the holder.
                 var info = handler.Data.As<AccessorInfo>();
                 JSReceiver target = holder ?? receiver.As<JSReceiver>();
-                if (!info.HasGetter || target is not JSObject targetObject) return false;
+                if (!info.HasGetter || target.AsJSObject() is not { } targetObject) return false;
                 result = info.Getter!(isolate, receiver, targetObject, name);
                 return true;
             }
@@ -375,7 +375,7 @@ public sealed class LoadIC : IC
             case LoadHandler.Kind.kProxy:
             {
                 JSReceiver target = holder ?? receiver.As<JSReceiver>();
-                if (target is not JSProxy proxy) return false;
+                if (target.AsJSProxy() is not { } proxy) return false;
                 result = JSProxy.GetProperty(isolate, proxy, name, receiver, out _);
                 return true;
             }
@@ -517,7 +517,7 @@ public sealed class LoadIC : IC
             {
                 if (lookup.State == LookupIterator.StateKind.DATA &&
                     ReferenceEquals(lookup.GetReceiver().HeapObjectOrNull, lookup.Holder) &&
-                    lookup.Holder is JSGlobalObject)
+                    lookup.Holder.AsJSGlobalObject() is not null)
                 {
                     // Now update the cell in the feedback vector.
                     _nexus.ConfigurePropertyCellMode(lookup.GetPropertyCell());
@@ -551,7 +551,7 @@ public sealed class LoadIC : IC
                 return LoadHandler.LoadStringWrapperLength;
             }
             // Use specialized code for getting prototype of functions.
-            if (lookupStartObject.HeapObjectOrNull is JSFunction function &&
+            if (lookupStartObject.HeapObjectOrNull.AsJSFunction() is { } function &&
                 ReferenceEquals(lookupName, ReadOnlyRoots.prototype_string) && !function.PrototypeRequiresRuntimeLookup())
             {
                 return LoadHandler.LoadFunctionPrototype;
@@ -568,7 +568,7 @@ public sealed class LoadIC : IC
 
             case LookupIterator.StateKind.ACCESSOR:
             {
-                if (lookup.Holder is not JSObject holder) return LoadHandler.LoadSlow(_isolate);
+                if (lookup.Holder.AsJSObject() is not { } holder) return LoadHandler.LoadSlow(_isolate);
                 // Use simple field loads for some well-known callback properties.
                 // The method will only return true for absolute truths based on the
                 // lookup start object maps.
@@ -587,10 +587,10 @@ public sealed class LoadIC : IC
                 }
 
                 HeapObject accessors = lookup.GetAccessors();
-                if (accessors is AccessorPair accessorPair)
+                if (accessors.AsAccessorPair() is { } accessorPair)
                 {
                     JSValue getter = accessorPair.Getter;
-                    if (!(getter.HeapObjectOrNull is JSFunction getterFunction && getterFunction.Map.IsCallable))
+                    if (!(getter.HeapObjectOrNull.AsJSFunction() is { } getterFunction && getterFunction.Map.IsCallable))
                     {
                         return LoadHandler.LoadSlow(_isolate);
                     }
@@ -604,12 +604,12 @@ public sealed class LoadIC : IC
                     // dictionaries): LoadHandler::LoadNormal, whose dictionary load
                     // calls the getter (CallGetterIfAccessor). Global objects keep
                     // the slow path (V8 uses LoadGlobal there).
-                    if (holder is JSGlobalObject) return LoadHandler.LoadSlow(_isolate);
+                    if (holder.AsJSGlobalObject() is not null) return LoadHandler.LoadSlow(_isolate);
                     if (holderIsLookupStartObject) return LoadHandler.LoadNormal(_isolate);
                     return LoadHandler.LoadFromPrototype(_isolate, map, holder, LoadHandler.Kind.kNormal);
                 }
 
-                if (accessors is AccessorInfo info)
+                if (accessors.AsAccessorInfo() is { } info)
                 {
                     if (info.ReplaceOnAccess || !info.HasGetter || !holder.HasFastProperties ||
                         !receiver.IsJSReceiver)
@@ -629,7 +629,7 @@ public sealed class LoadIC : IC
                 if (lookup.IsElement(holder)) return LoadHandler.LoadSlow(_isolate);
                 if (lookup.IsDictionaryHolder)
                 {
-                    if (holder is JSGlobalObject)
+                    if (holder.AsJSGlobalObject() is not null)
                     {
                         return LoadHandler.LoadFromPrototype(_isolate, map, holder, LoadHandler.Kind.kGlobal,
                             data: lookup.GetPropertyCell());
@@ -650,7 +650,7 @@ public sealed class LoadIC : IC
                     JSValue value = lookup.GetDataValue();
                     // Non internalized strings could turn into thin/cons strings
                     // when internalized.
-                    if (!(value.HeapObjectOrNull is JSString vs && !vs.IsInternalized) &&
+                    if (!(value.HeapObjectOrNull.AsJSString() is { } vs && !vs.IsInternalized) &&
                         !ReferenceEquals(value.HeapObjectOrNull, Oddball.Uninitialized))
                     {
                         return LoadHandler.LoadFromPrototype(_isolate, map, holder, LoadHandler.Kind.kConstantFromPrototype,
@@ -690,7 +690,7 @@ public static class LoadGlobalIC
         if (vector is not null)
         {
             JSValue feedback = vector.Slots[slot];
-            if (feedback._obj is PropertyCell cell)
+            if (feedback._obj.AsPropertyCell() is { } cell)
             {
                 JSValue value = cell.Value;
                 if (!value.IsTheHole && !ReferenceEquals(value.HeapObjectOrNull, Oddball.PropertyCellHole) &&
@@ -735,7 +735,7 @@ public static class LoadGlobalIC
         {
             NativeContext nativeContext = context.NativeContext;
             JSGlobalObject global = nativeContext.GlobalObject;
-            if (name is JSString strName)
+            if (name.AsJSString() is { } strName)
             {
                 // Look up in script context table.
                 ScriptContextTable scriptContexts = nativeContext.ScriptContextTable;
@@ -785,10 +785,10 @@ public sealed class KeyedLoadIC : IC
         // the element handler's map check, then the cached data. (The
         // polymorphic and String cases are LoadSlow's: more code here keeps
         // RyuJIT from inlining this path into the interpreter's handler.)
-        if (vector is not null && key.IsNumber && obj._obj is JSTypedArray typedArray)
+        if (vector is not null && key.IsNumber && obj._obj.AsJSTypedArray() is { } typedArray)
         {
             JSValue[] slots = vector.Slots;
-            if (ReferenceEquals(slots[slot]._obj, typedArray.Map) && slots[slot + 1]._obj is LoadHandler { HandlerKind: LoadHandler.Kind.kElement } typedHandler &&
+            if (ReferenceEquals(slots[slot]._obj, typedArray.Map) && slots[slot + 1]._obj.AsLoadHandler() is { HandlerKind: LoadHandler.Kind.kElement } typedHandler &&
                 (ElementAccess.TryLoadTypedElementFast(isolate, typedArray, key._num, out JSValue typedResult) ||
                  ElementAccess.TryLoadFastElement(isolate, typedArray, key._num, typedHandler, out typedResult)))
             {
@@ -798,7 +798,7 @@ public sealed class KeyedLoadIC : IC
         else if (vector is not null && key.IsNumber && ICMaps.AsJSObject(obj._obj) is { } jsObject)
         {
             JSValue[] slots = vector.Slots;
-            if (ReferenceEquals(slots[slot]._obj, jsObject.Map) && slots[slot + 1]._obj is LoadHandler handler &&
+            if (ReferenceEquals(slots[slot]._obj, jsObject.Map) && slots[slot + 1]._obj.AsLoadHandler() is { } handler &&
                 handler.HandlerKind == LoadHandler.Kind.kElement &&
                 ElementAccess.TryLoadFastElement(isolate, jsObject, key._num, handler, out JSValue result))
             {
@@ -817,8 +817,8 @@ public sealed class KeyedLoadIC : IC
             // KeyedLoadIC_Megamorphic.
             if (ReferenceEquals(feedback._obj, ReadOnlyRoots.megamorphic_symbol)) return LoadGeneric(isolate, vector, slot, obj, key);
             // A named key that matches the keyed IC's name: the handlers are named-load handlers.
-            Name? name = key.HeapObjectOrNull as Name;
-            if (name is JSString { IsInternalized: false } keyString)
+            Name? name = key.HeapObjectOrNull.AsName();
+            if (name.AsJSString() is { IsInternalized: false } keyString)
             {
                 // KeyedLoadIC_Megamorphic's TryInternalizeString: a key built at
                 // run time (a substring, a concatenation) probes with its
@@ -828,27 +828,27 @@ public sealed class KeyedLoadIC : IC
             }
             if (name is not null)
             {
-                if (ReferenceEquals(feedback._obj, name) && ICMaps.MapOf(isolate, obj) is Map map &&
-                    vector.Slots[slot + 1]._obj is FixedArray namedFeedback &&
-                    LoadIC.FindPolymorphicHandler(namedFeedback, map) is LoadHandler namedHandler &&
+                if (ReferenceEquals(feedback._obj, name) && ICMaps.MapOf(isolate, obj).AsMap() is { } map &&
+                    vector.Slots[slot + 1]._obj.AsFixedArray() is { } namedFeedback &&
+                    LoadIC.FindPolymorphicHandler(namedFeedback, map).AsLoadHandler() is { } namedHandler &&
                     LoadIC.TryHandleLoad(isolate, namedHandler, obj, name, out JSValue namedResult))
                 {
                     return namedResult;
                 }
                 if (ReferenceEquals(feedback._obj, ReadOnlyRoots.megamorphic_symbol) && name.IsUniqueName &&
-                    ICMaps.MapOf(isolate, obj) is Map megaMap &&
-                    ICIsolateState.Get(isolate).LoadStubCache.Get(name, megaMap) is LoadHandler cached &&
+                    ICMaps.MapOf(isolate, obj).AsMap() is { } megaMap &&
+                    ICIsolateState.Get(isolate).LoadStubCache.Get(name, megaMap).AsLoadHandler() is { } cached &&
                     LoadIC.TryHandleLoad(isolate, cached, obj, name, out JSValue cachedResult))
                 {
                     return cachedResult;
                 }
             }
-            else if (ICMaps.AsJSObject(obj._obj) is { } jsObject && key.IsNumber && feedback._obj is FixedArray polymorphic &&
-                     LoadIC.FindPolymorphicHandler(polymorphic, jsObject.Map) is LoadHandler { HandlerKind: LoadHandler.Kind.kElement or LoadHandler.Kind.kElementWithTransition } elementHandler)
+            else if (ICMaps.AsJSObject(obj._obj) is { } jsObject && key.IsNumber && feedback._obj.AsFixedArray() is { } polymorphic &&
+                     LoadIC.FindPolymorphicHandler(polymorphic, jsObject.Map).AsLoadHandler() is { HandlerKind: LoadHandler.Kind.kElement or LoadHandler.Kind.kElementWithTransition } elementHandler)
             {
                 // HandlePolymorphicCase: a typed array of one of several kinds
                 // (pdf.js's byte streams) reads its cached data first.
-                if (jsObject is JSTypedArray typedArray && elementHandler.HandlerKind == LoadHandler.Kind.kElement &&
+                if (jsObject.AsJSTypedArray() is { } typedArray && elementHandler.HandlerKind == LoadHandler.Kind.kElement &&
                     ElementAccess.TryLoadTypedElementFast(isolate, typedArray, key._num, out JSValue typedResult))
                 {
                     return typedResult;
@@ -885,7 +885,7 @@ public sealed class KeyedLoadIC : IC
         // Smis, null and undefined, and receivers requiring non-standard element
         // accesses (strings and string wrappers, proxies, interceptors, access
         // checks) are the runtime's.
-        if (obj._obj is not JSObject receiver || Map.IsCustomElementsReceiverMap(receiver.Map))
+        if (obj._obj.AsJSObject() is not { } receiver || Map.IsCustomElementsReceiverMap(receiver.Map))
         {
             return RuntimeLoad(isolate, obj, key);
         }
@@ -893,12 +893,12 @@ public sealed class KeyedLoadIC : IC
         {
             // GenericElementLoad: fast elements in bounds here; holes, typed
             // arrays and other kinds in the runtime.
-            if (receiver is not JSTypedArray && ElementAccess.TryLoadInBounds(receiver, key._num, out JSValue element)) return element;
+            if (receiver.AsJSTypedArray() is null && ElementAccess.TryLoadInBounds(receiver, key._num, out JSValue element)) return element;
             return RuntimeLoad(isolate, obj, key);
         }
-        if (key.HeapObjectOrNull is not Name name) return RuntimeLoad(isolate, obj, key);
+        if (key.HeapObjectOrNull.AsName() is not { } name) return RuntimeLoad(isolate, obj, key);
         bool useStubCache = true;
-        if (name is JSString { IsInternalized: false } keyString)
+        if (name.AsJSString() is { IsInternalized: false } keyString)
         {
             // TryInternalizeString: no internalized copy means the runtime (V8
             // returns through it, as named interceptors may still match); with
@@ -909,7 +909,7 @@ public sealed class KeyedLoadIC : IC
             useStubCache = false;
         }
         // TryToName: an array index string is an element key.
-        if (name is JSString nameString && nameString.AsArrayIndex(out _)) return RuntimeLoad(isolate, obj, key);
+        if (name.AsJSString() is { } nameString && nameString.AsArrayIndex(out _)) return RuntimeLoad(isolate, obj, key);
         return GenericPropertyLoad(isolate, vector, slot, receiver, name, key, useStubCache);
     }
 
@@ -932,8 +932,8 @@ public sealed class KeyedLoadIC : IC
             }
             if (useStubCache)
             {
-                if (name is Symbol { IsPrivate: true }) return RuntimeLoad(isolate, receiver, key);
-                if (ICIsolateState.Get(isolate).LoadStubCache.Get(name, map) is LoadHandler cached &&
+                if (name.AsSymbol() is { IsPrivate: true }) return RuntimeLoad(isolate, receiver, key);
+                if (ICIsolateState.Get(isolate).LoadStubCache.Get(name, map).AsLoadHandler() is { } cached &&
                     LoadIC.TryHandleLoad(isolate, cached, receiver, name, out JSValue cachedResult))
                 {
                     return cachedResult;
@@ -956,7 +956,7 @@ public sealed class KeyedLoadIC : IC
         }
 
         // lookup_prototype_chain.
-        if (name is Symbol { IsPrivate: true }) return name.IsAnyPrivateName ? RuntimeLoad(isolate, receiver, key) : JSValue.Undefined;
+        if (name.AsSymbol() is { IsPrivate: true }) return name.IsAnyPrivateName ? RuntimeLoad(isolate, receiver, key) : JSValue.Undefined;
         Map holderMap = map;
         while (true)
         {
@@ -966,7 +966,7 @@ public sealed class KeyedLoadIC : IC
             if (proto is null) return JSValue.Undefined;
             holderMap = proto.Map;
             // TryGetOwnProperty: special receivers and accessors are the runtime's.
-            if (proto is not JSObject holder || Map.IsSpecialReceiverMap(holderMap)) return RuntimeLoad(isolate, receiver, key);
+            if (proto.AsJSObject() is not { } holder || Map.IsSpecialReceiverMap(holderMap)) return RuntimeLoad(isolate, receiver, key);
             if (!holderMap.IsDictionaryMap)
             {
                 DescriptorArray descriptors = holderMap.InstanceDescriptors;
@@ -1022,7 +1022,7 @@ public sealed class KeyedLoadIC : IC
     public static JSValue LoadEnumerated(Isolate isolate, FeedbackVector? vector, int slot, JSValue obj, JSValue key,
         JSValue enumIndex, JSValue cacheType)
     {
-        if (obj.HeapObjectOrNull is JSObject jsObject && ReferenceEquals(jsObject.Map, cacheType.HeapObjectOrNull) &&
+        if (obj.HeapObjectOrNull.AsJSObject() is { } jsObject && ReferenceEquals(jsObject.Map, cacheType.HeapObjectOrNull) &&
             jsObject.HasFastProperties)
         {
             // The enum cache of the map lists the keys in descriptor order; the
@@ -1092,7 +1092,7 @@ public sealed class KeyedLoadIC : IC
             if (indexOut != num) return KeyType.kBailout;
             return KeyType.kIntPtr;
         }
-        if (key.HeapObjectOrNull is JSString str)
+        if (key.HeapObjectOrNull.AsJSString() is { } str)
         {
             JSString internalized = isolate.Factory.InternalizeString(str);
             if (internalized.AsArrayIndex(out uint maybeArrayIndex))
@@ -1109,7 +1109,7 @@ public sealed class KeyedLoadIC : IC
             nameOut = internalized;
             return KeyType.kName;
         }
-        if (key.HeapObjectOrNull is Symbol symbol)
+        if (key.HeapObjectOrNull.AsSymbol() is { } symbol)
         {
             nameOut = symbol;
             return KeyType.kName;
@@ -1121,7 +1121,7 @@ public sealed class KeyedLoadIC : IC
     {
         if (!isolate.Flags.use_ic || state == InlineCacheState.NO_FEEDBACK) return false;
         if (!receiver.IsJSReceiver && !receiver.IsString) return false;
-        return receiver.HeapObjectOrNull is not JSPrimitiveWrapper;
+        return receiver.HeapObjectOrNull.AsJSPrimitiveWrapper() is null;
     }
 
     JSValue RuntimeLoad(JSValue obj, JSValue key, out bool isFound)
@@ -1272,7 +1272,7 @@ public sealed class KeyedLoadIC : IC
         // The first time a receiver is seen that is a transitioned version of the
         // previous monomorphic receiver type, assume the new ElementsKind is the
         // monomorphic type.
-        if (_state == InlineCacheState.MONOMORPHIC && receiver.HeapObjectOrNull is JSObject jsObject &&
+        if (_state == InlineCacheState.MONOMORPHIC && receiver.HeapObjectOrNull.AsJSObject() is { } jsObject &&
             ElementsKinds.IsMoreGeneralElementsKindTransition(targetMapsAndHandlers[0].Map.ElementsKind,
                 jsObject.GetElementsKind()))
         {
@@ -1312,7 +1312,7 @@ public sealed class KeyedLoadIC : IC
         {
             // Filter out deprecated maps to ensure their instances get migrated.
             if (oldMap.IsDeprecated) continue;
-            KeyedAccessLoadMode oldMode = oldHandler.HeapObjectOrNull is LoadHandler lh ? LoadModeOf(lh) : KeyedAccessLoadMode.kInBounds;
+            KeyedAccessLoadMode oldMode = oldHandler.HeapObjectOrNull.AsLoadHandler() is { } lh ? LoadModeOf(lh) : KeyedAccessLoadMode.kInBounds;
             Map? tmap = oldMap.FindElementsKindTransitionedMap(_isolate, maps);
             // Mark all stable receiver maps that have elements kind transition map
             // among receiver_maps as unstable because the ICs and the optimizing
@@ -1342,7 +1342,7 @@ public sealed class KeyedLoadIC : IC
     KeyedAccessLoadMode GetKeyedAccessLoadModeFor(Map map)
     {
         JSValue handler = _nexus.FindHandlerForMap(map);
-        return handler.HeapObjectOrNull is LoadHandler lh ? LoadModeOf(lh) : KeyedAccessLoadMode.kInBounds;
+        return handler.HeapObjectOrNull.AsLoadHandler() is { } lh ? LoadModeOf(lh) : KeyedAccessLoadMode.kInBounds;
     }
 
     static bool AllowedHandlerChange(KeyedAccessLoadMode oldMode, KeyedAccessLoadMode newMode) =>

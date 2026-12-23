@@ -351,7 +351,7 @@ public static partial class CollectionsBuiltins
     /// </summary>
     static bool IsInitialAddFunctionUnmodified(Isolate isolate, Variant variant, NativeContext nativeContext, JSObject collection)
     {
-        if (collection.Map.Prototype is not JSObject prototype) return false;
+        if (collection.Map.Prototype.AsJSObject() is not { } prototype) return false;
         if (!ReferenceEquals(prototype.Map, GetInitialCollectionPrototype(variant, nativeContext))) return false;
         var it = new LookupIterator(isolate, prototype, GetAddFunctionName(variant), LookupIterator.Configuration.OWN_SKIP_INTERCEPTOR);
         return it.State == LookupIterator.StateKind.DATA &&
@@ -367,7 +367,7 @@ public static partial class CollectionsBuiltins
         // exhausting {initial_entries} if it is a JSSetIterator.
         if (IsInitialAddFunctionUnmodified(isolate, variant, nativeContext, collection))
         {
-            if (initialEntries.HeapObjectOrNull is JSArray array && IteratorBuiltins.IsFastJSArrayWithNoCustomIteration(isolate, array))
+            if (initialEntries.HeapObjectOrNull.AsJSArray() is { } array && IteratorBuiltins.IsFastJSArrayWithNoCustomIteration(isolate, array))
             {
                 int atLeastSpaceFor = variant is Variant.kWeakMap or Variant.kWeakSet
                     ? (int)array.Length.Number
@@ -377,7 +377,7 @@ public static partial class CollectionsBuiltins
                 // if_may_have_side_effects: an entry was not a fast [key, value]
                 // array. Start over on the slow path with a fresh table.
             }
-            else if (variant == Variant.kSet && initialEntries.HeapObjectOrNull is JSObject source &&
+            else if (variant == Variant.kSet && initialEntries.HeapObjectOrNull.AsJSObject() is { } source &&
                      IsIterableWithOriginalValueSetIterator(isolate, source))
             {
                 OrderedHashSet sourceTable = SetOrSetIteratorToSet(source);
@@ -540,7 +540,7 @@ public static partial class CollectionsBuiltins
     {
         key = JSValue.Undefined;
         value = JSValue.Undefined;
-        if (o.HeapObjectOrNull is not JSArray array || !IteratorBuiltins.IsFastJSArrayForRead(isolate, array)) return false;
+        if (o.HeapObjectOrNull.AsJSArray() is not { } array || !IteratorBuiltins.IsFastJSArrayForRead(isolate, array)) return false;
         int length = (int)array.Length.Number;
         switch (array.Elements)
         {
@@ -560,7 +560,7 @@ public static partial class CollectionsBuiltins
     public static void LoadKeyValuePair(Isolate isolate, JSValue o, out JSValue key, out JSValue value)
     {
         if (LoadKeyValuePairNoSideEffects(isolate, o, out key, out value)) return;
-        if (o.HeapObjectOrNull is not JSReceiver receiver)
+        if (o.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             isolate.ThrowTypeError(MessageTemplate.IteratorValueNotAnObject, o);
             return;
@@ -1074,7 +1074,7 @@ public static partial class CollectionsBuiltins
         // 3. Let groups be a new empty List.
         OrderedHashMap groups = isolate.Factory.NewOrderedHashMap();
 
-        if (items.HeapObjectOrNull is JSArray array && IteratorBuiltins.IsFastJSArrayWithNoCustomIteration(isolate, array))
+        if (items.HeapObjectOrNull.AsJSArray() is { } array && IteratorBuiltins.IsFastJSArrayWithNoCustomIteration(isolate, array))
         {
             // Per spec, the iterator and its next method are cached up front. This
             // means that we only need to check for no custom iteration once up

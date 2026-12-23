@@ -639,6 +639,7 @@ namespace V8Sharp
                 _foregroundTasks.Clear();
                 _delayedTasks.Clear();
             }
+            ReleaseMaglevConstantFields();
         }
     }
 }

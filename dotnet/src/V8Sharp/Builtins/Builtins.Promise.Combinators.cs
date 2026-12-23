@@ -171,7 +171,7 @@ public static partial class PromiseBuiltins
                 // PromiseHooks.
                 if (!promiseResolveFunction.IsUndefined || NeedsAnyPromiseHooks(isolate) ||
                     !Protectors.IsPromiseSpeciesLookupChainIntact(isolate) ||
-                    nextValue.HeapObjectOrNull is not JSReceiver nextReceiver ||
+                    nextValue.HeapObjectOrNull.AsJSReceiver() is not { } nextReceiver ||
                     !IsPromiseThenLookupChainIntact(isolate, nativeContext, nextReceiver.Map))
                 {
                     // Let nextPromise be ? Call(constructor, _promiseResolve_, «
@@ -252,7 +252,7 @@ public static partial class PromiseBuiltins
         NativeContext nativeContext = isolate.NativeContext;
         // Let C be the this value.
         // If Type(C) is not Object, throw a TypeError exception.
-        if (receiverValue.HeapObjectOrNull is not JSReceiver receiver)
+        if (receiverValue.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject, isolate.Factory.NewStringFromAsciiChecked(message));
         }
@@ -414,7 +414,7 @@ public static partial class PromiseBuiltins
         // element context (which is a FunctionContext) until it was called the
         // first time, in which case we make it point to the native context here
         // to mark this reject element closure as done.
-        if (context is NativeContext) return JSValue.Undefined;
+        if (context.AsNativeContext() is not null) return JSValue.Undefined;
 
         // 4. Set alreadyCalled.[[Value]] to true.
         NativeContext nativeContext = context.NativeContext;
@@ -592,7 +592,7 @@ public static partial class PromiseBuiltins
         NativeContext nativeContext = isolate.NativeContext;
 
         // 1. Let C be the this value.
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject, isolate.Factory.NewStringFromAsciiChecked("Promise.any"));
         }
@@ -636,7 +636,7 @@ public static partial class PromiseBuiltins
     /// <summary>Promise.race ( iterable ).</summary>
     public static JSValue PromiseRace(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.CalledOnNonObject, isolate.Factory.NewStringFromAsciiChecked("Promise.race"));
         }

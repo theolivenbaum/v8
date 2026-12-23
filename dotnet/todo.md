@@ -27,6 +27,10 @@ Legend: `[ ]` not started, `[~]` in progress, `[x]` done (tests green).
 - [x] Golden bytecode test harness (`bytecode_expectations/*.golden`): parser,
       printer, assembler; waits for the BytecodeGenerator to compile snippets
 
+- [x] The lumen engine's benchmarks in V8Sharp.Bench, against V8 only
+      (`tools/V8Sharp.Bench/lumen/README.md`): its scripts, Rust benches,
+      v8-v7, ARES-6, Web Tooling
+
 ## Phase 1: the unoptimized pipeline
 
 ### V8Sharp.Base
@@ -3140,6 +3144,97 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
       without the frame; a faster entry (the per-call transition is what
       keeps leaves in IL); code memory is never freed.
 - [ ] SIMD fast paths: elements accessors, string search, typed arrays
+- [ ] Maglev builtin reductions V8 has and V8Sharp does not: startsWith,
+  codePointAt, hasOwnProperty in for-in, Reflect.get/has/apply, Object.is,
+  Array.prototype.at/slice/map/forEach/sort, Date and DataView accessors.
+- [ ] Warm-up: .NET compiles about 3000 engine methods with
+  instrumentation, one at a time, before the optimized versions of the hot
+  ones (chai: a helper instrumented at 8.8 s, optimized at 15.9 s).
+  Turning TieredPGO off makes the first ten Web Tooling runs about 25%
+  faster but babel 25-80% slower once warm, so .NET's default stays.
+  Measured again over 98 passes (median of the last 20, on / off): babel
+  369 / 448 ms, chai 165 / 210, acorn 288 / 328, prepack 347 / 332. The
+  instrumented code takes up to 40% of the main thread for 25 to 60 passes.
+- [ ] Maglev compile time: on the compile threads, RyuJIT is 60%, the graph 6%,
+  Reflection.Emit about 20% (10% looking up type, field and method tokens,
+  5% creating a type per function). Faster compiles would help little: two
+  compile threads instead of one make babel's warm runs 13% faster, four
+  instead of two nothing (4 cores).
+- [ ] GC cost of the JavaScript parsers: about 500 of the 1,400 MB esprima and
+  espree allocate in 7 measured passes survive a collection (tokens and AST),
+  so pauses are 18 to 27% of their time (acorn: 3%). Removing an object per
+  array is not the lever. Measured by adding one instead: 32 more bytes in one
+  more object per FixedArray is 5% more bytes and 0 to 6% more time, 8 more
+  bytes per JSReceiver 5% more bytes and -1 to 4% time (40 passes, 3 runs).
+  By type (esprima): value arrays 30%, `JSObjectInObject*` 47% (80 bytes for
+  two fields: 16 per slot, 48 of header), FixedArray and JSArray 10%. What is
+  left is the 16-byte JSValue, which .NET's references force. Measure with
+  V8SHARP_BENCH_ALLOCPROFILE=1, which also lists the value arrays by length.
+- [ ] The JavaScript parsers of Web Tooling (40 passes, 3 runs, median ms per
+  pass, before / after array literals and megamorphic ICs, V8): espree
+  394 / 349, 55; esprima 315 / 288, 59; acorn 274 / 247, 60.
+  Per-function comparison with V8's machine code (perf on both, 2026-12-23):
+  no single function dominates; every small hot function (acorn's next,
+  readToken, readWord1, finishToken) costs 3 to 30 times V8's. V8 inlines most
+  of them into their callers, and one call here is about 100 instructions of
+  frame bookkeeping. Fixed: calls passing more arguments than the callee
+  declares built an interpreter frame (now the direct entry), and reads of a
+  flattened rope went through three virtual calls. Medians of 3
+  runs in two sessions: espree -4% and -8%, acorn -1% and -12% (runs overlap;
+  the second session's machine was slower and noisier); prettier unclear.
+  Measured without a gain: more inlining (depth 4 or 8, budget 920 or 2500):
+  RyuJIT's code for the larger methods is as slow or slower, acorn up to 25%.
+  Open: functions with more than 6 parameters have no direct entry
+  (espree's parsePropertyValue: 15 to 30% inclusive goes through it); GC write barriers are 7%
+  of espree, mostly arguments and frame data stored in the register stack;
+  the lazy frame's prologue (next item).
+- [ ] Cost of a lazy frame (samples by instruction, steady state, share of all
+  samples, before the prototype below): prologue and epilogue 9.8% of acorn,
+  9.8% of espree, 3.5% of prettier. That is the ceiling. By part (acorn): .NET
+  entry and zeroing of GC locals 2.9%, stack checks 2.5%, storing receiver and
+  arguments in the activation 2.4%, frame record 0.8%, context 0.2%,
+  epilogue 1.0%. Tried without a gain: comparing the frame's address
+  with the depth already checked, in place of the check every 8 frames, and
+  predicted branches for the three checks (prologue 8.8 -> 7.9% of acorn,
+  8.3 -> 8.2% of espree; fib 11.2 -> 11.4 ns per call, V8 2.6; passes: acorn
+  unchanged, espree -5% but within what two builds differ by). Dropped.
+  Where the samples are (acorn / espree / prettier): optimized JavaScript
+  51 / 50 / 33%, property ICs 9 / 6 / 15% (LoadICMegamorphic alone 5 / 3 / 10%),
+  call glue 5 / 6 / 6%, regexp 6 / 5 / 4%, write barriers 4 / 6 / 3%.
+- Megamorphic named loads, measured (counters and samples by instruction):
+  the stub cache does not miss in steady state (espree 100% own-field hits,
+  prettier no misses). 29% of prettier's loads hit a handler the fast path did not take:
+  strings (19%, `"text".type`) and missing properties (10%,
+  `node.comments`). Both are now answered from the cache as in V8: 36 -> 13 ns
+  and 16 -> 11 ns per read in a loop (V8 6 to 8 ns). No measurable change of
+  prettier (medians 263 to 325 ms before and after, four runs in rotating order), as what remains is
+  memory: 20% of LoadICMegamorphic's samples wait for the receiver, 9% for the
+  cache entry, 10% each for the handler and the field. Tried without a gain and
+  dropped: the field index in the cache entry instead of the handler.
+- Web Tooling, all 18 programs, warm, 3 interleaved rounds against V8's full
+  JIT (2026-12-23, at 14ade0cb): geometric mean 24.8% (rounds 26.4, 23.3, 25.7;
+  the previous single run: 25%); first pass 14.9%. espree 16.5, lebab 16.6,
+  source-map 19.2, esprima 19.9, prepack 20.2, babel 20.6, acorn 21.5,
+  coffeescript 23.3, chai 23.3, babel-minify 23.4, prettier 26.7, jshint 28.2,
+  babylon 29.7, uglify-js 30.7, typescript 30.9, postcss 33.0, terser 35.9,
+  buble 41.9. One program's median differs by up to 2x between rounds
+  (babylon 198 to 412 ms).
+- [ ] test262/staging/sm/Function/has-instance-jitted failed once in a full
+  run (2026-12-23, passed on the rerun, 12 of 12 alone and 48 of 48 under
+  load, on this and the previous build). Watch for a race of a concurrent compile
+  with a changed @@hasInstance.
+- [ ] `Array.prototype.shift` on a large array moves the whole backing store;
+      V8 left-trims it in constant time. A queue drained with shift() is
+      quadratic (jshint's token queue: 165 million element moves and about 14%
+      of its steady state). Needs an offset the elements accesses honour;
+      `JSObject.Elements` is a plain field read everywhere, also by generated code.
+      Not planned: over 300 accesses plus generated code, for one program.
+- [ ] Repeated Maglev compiles: V8Sharp now optimizes and invalidates as
+      often as V8 on acorn and prepack (IC changes delay the tier-up,
+      prototype dependencies end at the holder: prepack 1150 -> 816 compiles,
+      V8 824), but each compile costs far more (RyuJIT). Measured without a gain
+      beyond the noise: a higher --invocation-count-for-maglev, no OSR, and a
+      compile queue ordered by hotness over cost.
 - [ ] Benchmarks: test/js-perf-test, JetStream-like, against the oracle
 
 ## Merge cleanups
@@ -3173,6 +3268,12 @@ Stand-ins in the engine that go away when the component they wait for merges
   system's Module.
 
 
+- The lumen corpus (`tests/V8Sharp.Lumen.Tests`, 3954 sessions of JavaScript
+  from lumen's tests, against the oracle). Open, listed as `gap` in its
+  `corpus/expectations.tsv`: JSON.stringify of very deep nesting
+  (FastJsonStringifier), and V8Sharp.D8's ModuleLoader, which throws
+  KeyNotFoundException when a module whose graph failed to parse is imported
+  again (d8 has a CHECK there).
 - Engine-wide: replace `double.NaN` (0xFFF8..., sign bit set) with
   `JSValue.QuietNaN` (V8's 0x7FF8...) wherever a NaN constant can reach a
   Float64Array/DataView store (ToNumber of non-numeric strings, Math results,

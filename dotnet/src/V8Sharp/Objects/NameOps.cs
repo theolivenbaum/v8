@@ -6,7 +6,7 @@ public abstract partial class Name
     /// <summary>Name::ToFunctionName: ES6 section 9.2.11 SetFunctionName, step 4.</summary>
     public static JSString ToFunctionName(Isolate isolate, Name name)
     {
-        if (name is JSString s) return s;
+        if (name.AsJSString() is { } s) return s;
         // ES6 section 9.2.11 SetFunctionName, step 4.
         JSValue description = ((Symbol)name).Description;
         if (description.IsUndefined) return ReadOnlyRoots.empty_string;

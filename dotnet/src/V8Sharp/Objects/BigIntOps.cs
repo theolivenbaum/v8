@@ -186,7 +186,7 @@ public sealed partial class BigInt
     /// <summary>BigInt::FromObject: ES #sec-tobigint.</summary>
     public static BigInt FromObject(Isolate isolate, JSValue obj)
     {
-        if (obj.HeapObjectOrNull is JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             obj = JSReceiver.ToPrimitive(isolate, receiver, ToPrimitiveHint.Number);
         }
@@ -195,11 +195,11 @@ public sealed partial class BigInt
         {
             return FromInt(isolate, obj.BooleanValue ? 1 : 0);
         }
-        if (obj.HeapObjectOrNull is BigInt bigint)
+        if (obj.HeapObjectOrNull.AsBigInt() is { } bigint)
         {
             return bigint;
         }
-        if (obj.HeapObjectOrNull is JSString str)
+        if (obj.HeapObjectOrNull.AsJSString() is { } str)
         {
             BigInt? n = StringToBigInt(isolate, str);
             if (n is null)

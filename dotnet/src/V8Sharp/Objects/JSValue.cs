@@ -187,10 +187,10 @@ public readonly struct JSValue : IEquatable<JSValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => _obj is { } o && o.InstanceType <= InstanceTypeChecks.LastString ? Unsafe.As<JSString>(o) : null;
     }
-    public bool IsSymbol => _obj is Symbol;
-    public bool IsName => _obj is Name;
-    public bool IsBigInt => _obj is BigInt;
-    public bool IsOddball => _obj is Oddball;
+    public bool IsSymbol => _obj.AsSymbol() is not null;
+    public bool IsName => _obj.AsName() is not null;
+    public bool IsBigInt => _obj.AsBigInt() is not null;
+    public bool IsOddball => _obj.AsOddball() is not null;
 
     public bool IsJSReceiver
     {
@@ -225,7 +225,20 @@ public readonly struct JSValue : IEquatable<JSValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public T As<T>() where T : HeapObject => (T)_obj!;
+    public T As<T>() where T : HeapObject
+    {
+        // The exact type inline (every sealed class) before the cast helper: see HeapObjectCasts.
+        HeapObject? o = _obj;
+        if (typeof(T) == typeof(JSReceiver) || typeof(T) == typeof(JSObject) || typeof(T) == typeof(JSString) || typeof(T) == typeof(Name))
+        {
+            if (o is not null && HeapObjectCasts.HasAbstractType<T>(o)) return Unsafe.As<T>(o);
+        }
+        else if (o is not null && o.GetType() == typeof(T))
+        {
+            return Unsafe.As<T>(o);
+        }
+        return (T)o!;
+    }
 
     /// <summary>
     /// <see cref="As{T}"/> without the type check, for values whose type an
@@ -240,7 +253,15 @@ public readonly struct JSValue : IEquatable<JSValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public T? AsOrNull<T>() where T : HeapObject => _obj as T;
+    public T? AsOrNull<T>() where T : HeapObject
+    {
+        HeapObject? o = _obj;
+        if (typeof(T) == typeof(JSReceiver) || typeof(T) == typeof(JSObject) || typeof(T) == typeof(JSString) || typeof(T) == typeof(Name))
+        {
+            return o is not null && HeapObjectCasts.HasAbstractType<T>(o) ? Unsafe.As<T>(o) : null;
+        }
+        return o is not null && o.GetType() == typeof(T) ? Unsafe.As<T>(o) : o as T;
+    }
 
     public bool BooleanValue => ReferenceEquals(_obj, Oddball.True);
 

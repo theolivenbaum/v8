@@ -210,7 +210,7 @@ public partial class JSObject : JSReceiver
     /// and no in-object area outside slots, so the header is the map and the
     /// empty elements (V8 writes the same words with no checks).
     /// </summary>
-    private protected JSObject(Map map, FixedArray emptyElements) : base(map, fastMap: true)
+    private protected JSObject(Map map, FixedArrayBase emptyElements) : base(map, fastMap: true)
     {
         Debug.Assert(map.HasFastElements && (map.HasInObjectSlots || map.GetInObjectProperties() == 0));
         Elements = emptyElements;
@@ -228,7 +228,7 @@ public partial class JSObject : JSReceiver
     /// </summary>
     internal JSObject CloneShallow()
     {
-        if (this is JSArray array) return new JSArray(array);
+        if (this.AsJSArray() is { } array) return new JSArray(array);
         return CloneShallowCore();
     }
 
@@ -257,8 +257,17 @@ public partial class JSObject : JSReceiver
         obj.Elements = map.GetInitialElements();
     }
 
+    /// <summary>
+    /// JSObject::NewElementsCapacity: always more than <paramref name="oldCapacity"/>.
+    /// Deviation: below 8 the capacity is 4 or 8. V8 always adds 16, so the
+    /// first push allocates 17 slots; a slot is 16 bytes here (V8: 4) and most
+    /// small arrays stay small: these backing stores were 14% of the bytes
+    /// esprima allocates.
+    /// </summary>
     public static uint NewElementsCapacity(uint oldCapacity)
     {
+        if (oldCapacity < 4) return 4;
+        if (oldCapacity < 8) return 8;
         uint newCapacity = oldCapacity + (oldCapacity >> 1) + kMinAddedElementsCapacity;
         const uint kMaxFixedArrayCapacity = FixedArrayBase.kMaxLength;
         if (newCapacity > kMaxFixedArrayCapacity && oldCapacity + kMinAddedElementsCapacity <= kMaxFixedArrayCapacity)
@@ -356,7 +365,7 @@ public partial class JSObject : JSReceiver
     /// <summary>JSObject::DictionaryPropertyAt.</summary>
     public static JSValue DictionaryPropertyAt(Isolate isolate, JSObject obj, InternalIndex dictIndex)
     {
-        if (obj is JSGlobalObject global) return global.GlobalDictionary.ValueAt(dictIndex);
+        if (obj.AsJSGlobalObject() is { } global) return global.GlobalDictionary.ValueAt(dictIndex);
         return obj.PropertyDictionary.ValueAt(dictIndex);
     }
 
@@ -507,7 +516,7 @@ public struct PrototypeIterator
     /// <summary>PrototypeIterator::HasAccess: Isolate::MayAccess for access-checked objects.</summary>
     public readonly bool HasAccess()
     {
-        if (_object is not JSObject obj || !obj.Map.IsAccessCheckNeeded) return true;
+        if (_object.AsJSObject() is not { } obj || !obj.Map.IsAccessCheckNeeded) return true;
         Context? context = _isolate.Context;
         return context is null || _isolate.MayAccess(context.NativeContext, obj);
     }
@@ -548,7 +557,7 @@ public struct PrototypeIterator
 
     public bool AdvanceFollowingProxiesIgnoringAccessChecks()
     {
-        if (_object is JSProxy proxy)
+        if (_object.AsJSProxy() is { } proxy)
         {
             // Due to possible __proto__ recursion limit the number of Proxies
             // we visit to an arbitrarily chosen large number.

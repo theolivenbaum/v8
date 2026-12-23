@@ -104,7 +104,7 @@ public static partial class BuiltinsString
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static JSString ToThisString(Isolate isolate, JSValue receiver, string methodName)
     {
-        if (receiver.HeapObjectOrNull is JSString s) return s;
+        if (receiver.HeapObjectOrNull.AsJSString() is { } s) return s;
         RequireObjectCoercible(isolate, receiver, methodName);
         return ObjectOps.ToString(isolate, receiver);
     }
@@ -112,7 +112,7 @@ public static partial class BuiltinsString
     /// <summary>ToString_Inline.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static JSString ToStringInline(Isolate isolate, JSValue value) =>
-        value.HeapObjectOrNull is JSString s ? s : ObjectOps.ToString(isolate, value);
+        value.HeapObjectOrNull.AsJSString() is { } s ? s : ObjectOps.ToString(isolate, value);
 
     /// <summary>ToInteger_Inline as a double (ToIntegerOrInfinity; -0 becomes +0).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -193,7 +193,7 @@ public static partial class BuiltinsString
     {
         var builder = new IncrementalStringBuilder(isolate);
         builder.AppendCStringLiteral("Symbol(");
-        if (symbol.Description.HeapObjectOrNull is JSString description) builder.AppendString(description);
+        if (symbol.Description.HeapObjectOrNull.AsJSString() is { } description) builder.AppendString(description);
         builder.AppendCharacter(')');
         return builder.Finish();
     }
@@ -214,7 +214,7 @@ public static partial class BuiltinsString
             JSValue value = args.Arguments[0];
             // 2. a. If NewTarget is undefined and Type(value) is Symbol, return
             // SymbolDescriptiveString(value).
-            if (args.NewTarget.IsUndefined && value.HeapObjectOrNull is Symbol symbol)
+            if (args.NewTarget.IsUndefined && value.HeapObjectOrNull.AsSymbol() is { } symbol)
             {
                 return SymbolDescriptiveString(isolate, symbol);
             }
@@ -346,8 +346,8 @@ public static partial class BuiltinsString
         while (true)
         {
             HeapObject? obj = value.HeapObjectOrNull;
-            if (obj is JSString) return value;
-            if (obj is JSPrimitiveWrapper wrapper)
+            if (obj.AsJSString() is not null) return value;
+            if (obj.AsJSPrimitiveWrapper() is { } wrapper)
             {
                 value = wrapper.Value;
                 continue;

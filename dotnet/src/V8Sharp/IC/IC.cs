@@ -144,7 +144,7 @@ public abstract class IC
     /// <summary>MigrateDeprecated: migrates an object with a deprecated map.</summary>
     protected static bool MigrateDeprecated(Isolate isolate, JSValue obj)
     {
-        if (obj.HeapObjectOrNull is not JSObject receiver) return false;
+        if (obj.HeapObjectOrNull.AsJSObject() is not { } receiver) return false;
         if (!receiver.Map.IsDeprecated) return false;
         JSObject.MigrateInstance(isolate, receiver);
         return true;
@@ -185,8 +185,12 @@ public abstract class IC
         OnFeedbackChanged();
     }
 
-    /// <summary>IC::OnFeedbackChanged (TieringManager::NotifyICChanged).</summary>
-    protected void OnFeedbackChanged() => _vectorSet = true;
+    /// <summary>IC::OnFeedbackChanged: an IC change delays the function's tier-up.</summary>
+    protected void OnFeedbackChanged()
+    {
+        _vectorSet = true;
+        if (_nexus.Vector is { } vector) _isolate.TieringManager.NotifyICChanged(vector);
+    }
 
     // ---- Cache update -----------------------------------------------------------------------
 
@@ -399,7 +403,7 @@ public static class ICMaps
     public static Map? MapOf(Isolate isolate, in JSValue value)
     {
         HeapObject? o = value.HeapObjectOrNull;
-        if (o is JSReceiver receiver) return receiver.Map;
+        if (o.AsJSReceiver() is { } receiver) return receiver.Map;
         PrimitiveMaps maps = GetPrimitiveMaps(isolate, isolate.NativeContext);
         if (value.IsUndefined) return maps.UndefinedMap;
         if (value.IsNull) return maps.NullMap;

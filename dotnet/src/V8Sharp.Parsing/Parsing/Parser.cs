@@ -147,6 +147,7 @@ public sealed partial class Parser : ParserBaseOfParser
             reusable_preparser_ = new PreParser(scanner_, ast_value_factory(), pending_error_handler(), flags(),
                                                 v8_flags());
             reusable_preparser_.set_allow_eval_cache(allow_eval_cache());
+            reusable_preparser_.set_regexp_syntax_validator(regexp_syntax_validator());
         }
         return reusable_preparser_;
     }

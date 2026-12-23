@@ -55,7 +55,7 @@ public static partial class RuntimeTable
     public static void Register(FunctionId id, RuntimeFunctionImpl impl) => s_table[(int)id] = impl;
 
     static JSValue HasKind(JSValue obj, ElementsKind kind) =>
-        JSValue.FromBoolean(obj.HeapObjectOrNull is JSObject o && o.GetElementsKind() == kind);
+        JSValue.FromBoolean(obj.HeapObjectOrNull.AsJSObject() is { } o && o.GetElementsKind() == kind);
 
     public static void RegisterPair(FunctionId id, RuntimeFunctionPairImpl impl) => s_pairTable[(int)id] = impl;
 
@@ -166,7 +166,7 @@ public static partial class RuntimeTable
             static (i, a) => V8Sharp.IC.KeyedStoreIC.StoreOwnElement(i, a[1].As<JSArray>(), a[2], a[0]));
         // Runtime_FunctionGetInferredName (runtime-debug.cc).
         Register(FunctionId.FunctionGetInferredName, static (i, a) =>
-            a[0].HeapObjectOrNull is JSFunction f ? f.Shared.InferredName() : ReadOnlyRoots.empty_string);
+            a[0].HeapObjectOrNull.AsJSFunction() is { } f ? f.Shared.InferredName() : ReadOnlyRoots.empty_string);
         Register(FunctionId.SetFunctionName, static (i, a) => RuntimeObject.SetFunctionName(i, a[0], a[1]));
         Register(FunctionId.InternalSetPrototype, static (i, a) => RuntimeObject.InternalSetPrototype(i, a[0], a[1]));
         Register(FunctionId.DefineAccessorPropertyUnchecked,
@@ -177,7 +177,7 @@ public static partial class RuntimeTable
             static (i, a) => RuntimeObject.DefineAccessorComponentUnchecked(i, a[0], a[1], a[2], a[3], isGetter: false));
         Register(FunctionId.DefineKeyedOwnPropertyInLiteral,
             static (i, a) => RuntimeObject.DefineKeyedOwnPropertyInLiteral(i, a[0], a[1], a[2],
-                (Interpreter.DefineKeyedOwnPropertyInLiteralFlags)(int)a[3].Number, a[4].HeapObjectOrNull as FeedbackVector,
+                (Interpreter.DefineKeyedOwnPropertyInLiteralFlags)(int)a[3].Number, a[4].HeapObjectOrNull.AsFeedbackVector(),
                 (int)a[5].Number));
         Register(FunctionId.AddPrivateBrand, static (i, a) => RuntimeObject.AddPrivateBrand(i, a[0], a[1], a[2], a[3]));
         Register(FunctionId.GetPrivateMember, static (i, a) => RuntimeObject.GetPrivateMember(i, a[0], a[1]));
@@ -197,11 +197,11 @@ public static partial class RuntimeTable
         Register(FunctionId.ToString, static (i, a) => ObjectOps.ToString(i, a[0]));
         Register(FunctionId.ToName, static (i, a) => ObjectOps.ToName(i, a[0]));
         Register(FunctionId.HasFastPackedElements,
-            static (i, a) => JSValue.FromBoolean(a[0].HeapObjectOrNull is JSObject o &&
+            static (i, a) => JSValue.FromBoolean(a[0].HeapObjectOrNull.AsJSObject() is { } o &&
                                                  ElementsKinds.IsFastPackedElementsKind(o.GetElementsKind())));
         Register(FunctionId.IsJSReceiver, static (i, a) => JSValue.FromBoolean(a[0].IsJSReceiver));
         Register(FunctionId.HasInPrototypeChain,
-            static (i, a) => JSValue.FromBoolean(a[0].HeapObjectOrNull is JSReceiver r && JSReceiver.HasInPrototypeChain(i, r, a[1])));
+            static (i, a) => JSValue.FromBoolean(a[0].HeapObjectOrNull.AsJSReceiver() is { } r && JSReceiver.HasInPrototypeChain(i, r, a[1])));
         Register(FunctionId.ToFastProperties, static (i, a) => RuntimeTest.ToFastProperties(i, a[0]));
         Register(FunctionId.ObjectKeys, static (i, a) => i.Factory.NewJSArrayWithElements(
             KeyAccumulator.GetKeys(i, ObjectOps.ToObject(i, a[0]), KeyCollectionMode.OwnOnly, PropertyFilter.ENUMERABLE_STRINGS,
@@ -446,7 +446,7 @@ public static partial class RuntimeTable
         Register(FunctionId.InLargeObjectSpace, RuntimeTest.ReturnFalse);
         Register(FunctionId.IsInWritableSharedSpace, RuntimeTest.ReturnFalse);
         Register(FunctionId.IsSharedString, RuntimeTest.ReturnFalse);
-        Register(FunctionId.HasCowElements, static (i, a) => JSValue.FromBoolean(a[0].HeapObjectOrNull is JSObject { Elements.IsCowArray: true }));
+        Register(FunctionId.HasCowElements, static (i, a) => JSValue.FromBoolean(a[0].HeapObjectOrNull.AsJSObject() is { Elements.IsCowArray: true }));
         Register(FunctionId.AssertNotPeeled, RuntimeTest.ReturnUndefined);
         Register(FunctionId.BaselineOsr, static (i, a) => RuntimeTest.BaselineOsr(i));
         Register(FunctionId.DisableOptimizationFinalization, RuntimeTest.ReturnUndefined);
@@ -460,7 +460,7 @@ public static partial class RuntimeTable
             int properties = (int)a[1].Number;
             // Conservative upper limit to prevent fuzz tests from going OOM.
             if (properties > 100000) return i.ThrowIllegalOperation();
-            if (obj.HasFastProperties && obj is not JSGlobalProxy)
+            if (obj.HasFastProperties && obj.AsJSGlobalProxy() is null)
             {
                 JSObject.NormalizeProperties(i, obj, PropertyNormalizationMode.KEEP_INOBJECT_PROPERTIES, properties, "OptimizeForAdding");
             }

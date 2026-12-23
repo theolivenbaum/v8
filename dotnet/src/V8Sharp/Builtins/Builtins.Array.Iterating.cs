@@ -50,12 +50,12 @@ public static partial class BuiltinsArray
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryGetFastElement(Isolate isolate, JSReceiver o, double k, out JSValue value, out bool present)
     {
-        if (o is JSArray array && k < array.Elements.Length &&
+        if (o.AsJSArray() is { } array && k < array.Elements.Length &&
             array.Map.ElementsKind <= ElementsKind.LAST_ANY_NONEXTENSIBLE_ELEMENTS_KIND &&
             IsPrototypeInitialArrayPrototype(isolate, array.Map) && Protectors.IsNoElementsIntact(isolate))
         {
             int index = (int)k;
-            if (array.Elements is FixedDoubleArray d)
+            if (array.Elements.AsFixedDoubleArray() is { } d)
             {
                 present = !d.IsTheHole(index);
                 value = present ? JSValue.FromNumber(d.GetScalar(index)) : JSValue.Undefined;

@@ -59,7 +59,7 @@ public static class InterpreterIterators
                 InterpreterCalls.CollectCallFeedback(isolate, fv, callSlot, next);
             }
 
-            if (iteratedObject.HeapObjectOrNull is JSArray iteratedArray &&
+            if (iteratedObject.HeapObjectOrNull.AsJSArray() is { } iteratedArray &&
                 ElementsKinds.IsFastElementsKind(iteratedArray.Map.ElementsKind) &&
                 (!ElementsKinds.IsHoleyElementsKind(iteratedArray.Map.ElementsKind) ||
                  ReferenceEquals(iteratedArray.Map.Prototype, isolate.NativeContext.InitialArrayPrototype)))
@@ -79,7 +79,7 @@ public static class InterpreterIterators
                 else
                 {
                     FixedArrayBase elements = iteratedArray.Elements;
-                    if (elements is FixedDoubleArray doubleArray)
+                    if (elements.AsFixedDoubleArray() is { } doubleArray)
                     {
                         if (doubleArray.IsTheHole(index)) goto slowPath;
                         elementValue = JSValue.FromNumber(doubleArray._data[index]);
@@ -136,20 +136,20 @@ public static class InterpreterIterators
     public static void ArrayDestructure(Isolate isolate, JSValue receiver, Span<JSValue> registers)
     {
         int count = registers.Length;
-        if (receiver.HeapObjectOrNull is JSArray array && IteratorHelpers.IsFastJSArrayWithNoCustomIteration(isolate, array) &&
+        if (receiver.HeapObjectOrNull.AsJSArray() is { } array && IteratorHelpers.IsFastJSArrayWithNoCustomIteration(isolate, array) &&
             array.Length.IsSmi)
         {
             int length = (int)array.Length._num;
             int copyLen = count < length ? count : length;
             FixedArrayBase elements = array.Elements;
-            if (elements is FixedDoubleArray doubleArray)
+            if (elements.AsFixedDoubleArray() is { } doubleArray)
             {
                 for (int i = 0; i < copyLen; i++)
                 {
                     registers[i] = doubleArray.IsTheHole(i) ? JSValue.Undefined : JSValue.FromNumber(doubleArray._data[i]);
                 }
             }
-            else if (elements is FixedArray fixedArray)
+            else if (elements.AsFixedArray() is { } fixedArray)
             {
                 for (int i = 0; i < copyLen; i++)
                 {
@@ -210,12 +210,12 @@ public static class InterpreterIterators
     /// </summary>
     public static FixedArray IterableToList(Isolate isolate, JSValue spread)
     {
-        if (spread.HeapObjectOrNull is JSArray array && IteratorHelpers.IsFastJSArrayWithNoCustomIteration(isolate, array))
+        if (spread.HeapObjectOrNull.AsJSArray() is { } array && IteratorHelpers.IsFastJSArrayWithNoCustomIteration(isolate, array))
         {
             int length = (int)array.Length.Number;
             var values = new FixedArray(length);
             FixedArrayBase elements = array.Elements;
-            if (elements is FixedArray fixedArray)
+            if (elements.AsFixedArray() is { } fixedArray)
             {
                 for (int i = 0; i < length; i++)
                 {
@@ -224,7 +224,7 @@ public static class InterpreterIterators
                 }
                 return values;
             }
-            if (elements is FixedDoubleArray doubleArray)
+            if (elements.AsFixedDoubleArray() is { } doubleArray)
             {
                 for (int i = 0; i < length; i++)
                 {

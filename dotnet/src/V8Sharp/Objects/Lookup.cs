@@ -198,12 +198,12 @@ public struct LookupIterator
 
         if (IsElement())
         {
-            if (_index > JSObject.kMaxElementIndex && lookupStartObject.HeapObjectOrNull is not JSTypedArray)
+            if (_index > JSObject.kMaxElementIndex && lookupStartObject.HeapObjectOrNull.AsJSTypedArray() is null)
             {
                 _name ??= isolate.Factory.SizeToString(_index);
                 _name = isolate.Factory.InternalizeName(_name);
             }
-            else if (_name is not null && !(_name is JSString s && s.IsInternalized))
+            else if (_name is not null && !(_name.AsJSString() is { } s && s.IsInternalized))
             {
                 _name = null;
             }
@@ -276,7 +276,7 @@ public struct LookupIterator
     /// <summary>LookupIterator::GetStoreTarget: the global object behind a global proxy, else the receiver.</summary>
     public readonly T GetStoreTarget<T>() where T : JSReceiver
     {
-        if (_receiver.HeapObjectOrNull is JSGlobalProxy proxy && proxy.Map.Prototype is JSGlobalObject global)
+        if (_receiver.HeapObjectOrNull.AsJSGlobalProxy() is { } proxy && proxy.Map.Prototype.AsJSGlobalObject() is { } global)
         {
             return (T)(JSReceiver)global;
         }
@@ -293,7 +293,7 @@ public struct LookupIterator
 
     void Start(bool isElement)
     {
-        if (_lookupStartObject.HeapObjectOrNull is JSReceiver receiver)
+        if (_lookupStartObject.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             _holder = receiver;
         }
@@ -302,7 +302,7 @@ public struct LookupIterator
             // Strings are the only non-JSReceiver objects with properties (only
             // elements and 'length') directly on the wrapper. Inline the lookup
             // implementation here.
-            if (_lookupStartObject.HeapObjectOrNull is JSString str &&
+            if (_lookupStartObject.HeapObjectOrNull.AsJSString() is { } str &&
                 ((!isElement && ReferenceEquals(_name, ReadOnlyRoots.length_string)) ||
                  (isElement && _index < (ulong)str.Length)))
             {
@@ -453,9 +453,9 @@ public struct LookupIterator
 
     readonly StateKind NotFound(JSReceiver holder)
     {
-        if (holder is not JSTypedArray) return StateKind.NOT_FOUND;
+        if (holder.AsJSTypedArray() is null) return StateKind.NOT_FOUND;
         if (IsElement()) return StateKind.TYPED_ARRAY_INDEX_NOT_FOUND;
-        if (_name is not JSString s) return StateKind.NOT_FOUND;
+        if (_name.AsJSString() is not { } s) return StateKind.NOT_FOUND;
         return ObjectOps.IsSpecialIndex(s) ? StateKind.TYPED_ARRAY_INDEX_NOT_FOUND : StateKind.NOT_FOUND;
     }
 
@@ -523,7 +523,7 @@ public struct LookupIterator
             _number = accessor.GetEntryForIndex(_isolate, jsObject, jsObject.Elements, _index);
             if (_number.IsNotFound)
             {
-                return holder is JSTypedArray ? StateKind.TYPED_ARRAY_INDEX_NOT_FOUND : StateKind.NOT_FOUND;
+                return holder.AsJSTypedArray() is not null ? StateKind.TYPED_ARRAY_INDEX_NOT_FOUND : StateKind.NOT_FOUND;
             }
             _propertyDetails = accessor.GetDetails(jsObject, _number);
             if (map.HasFrozenElements)
@@ -582,7 +582,7 @@ public struct LookupIterator
         // Optimization that only works if configuration_ is not mutable.
         if (!CheckPrototypeChain) return true;
         if (ReferenceEquals(_receiver.HeapObjectOrNull, _holder)) return true;
-        if (_receiver.HeapObjectOrNull is not JSGlobalProxy proxy) return false;
+        if (_receiver.HeapObjectOrNull.AsJSGlobalProxy() is not { } proxy) return false;
         return ReferenceEquals(proxy.Map.Prototype, _holder);
     }
 
@@ -596,7 +596,7 @@ public struct LookupIterator
             ElementsAccessor accessor = holder.GetElementsAccessor();
             return accessor.Get(_isolate, holder, _number);
         }
-        if (_holder is JSGlobalObject global)
+        if (_holder.AsJSGlobalObject() is { } global)
         {
             return global.GlobalDictionary.ValueAt(_number);
         }
@@ -676,7 +676,7 @@ public struct LookupIterator
                 ((JSObject)holder).WriteToField(_number, _propertyDetails, value);
             }
         }
-        else if (holder is JSGlobalObject)
+        else if (holder.AsJSGlobalObject() is not null)
         {
             // PropertyCell::PrepareForAndSetValue already wrote the value into the
             // cell.
@@ -695,7 +695,7 @@ public struct LookupIterator
         JSReceiver holder = _holder!;
         // We are not interested in tracking constness of a JSProxy's direct
         // properties.
-        if (holder is JSProxy) return;
+        if (holder.AsJSProxy() is not null) return;
 
         if (IsElement(holder))
         {
@@ -716,7 +716,7 @@ public struct LookupIterator
             return;
         }
 
-        if (holder is JSGlobalObject global)
+        if (holder.AsJSGlobalObject() is { } global)
         {
             GlobalDictionary dictionary = global.GlobalDictionary;
             PropertyCell cell = dictionary.CellAt(_number);
@@ -771,7 +771,7 @@ public struct LookupIterator
         JSReceiver holder = _holder!;
 
         // Property details can never change for private properties.
-        if (holder is JSProxy) return;
+        if (holder.AsJSProxy() is not null) return;
 
         var holderObj = (JSObject)holder;
         if (IsElement(holder))
@@ -809,7 +809,7 @@ public struct LookupIterator
                 // enumerability to clear the prototype chain enum cache.
                 JSObject.InvalidatePrototypeChains(holder.Map);
             }
-            if (holderObj is JSGlobalObject global)
+            if (holderObj.AsJSGlobalObject() is { } global)
             {
                 var details = new PropertyDetails(PropertyKind.Data, attributes, PropertyCellType.Mutable);
                 GlobalDictionary dictionary = global.GlobalDictionary;
@@ -892,7 +892,7 @@ public struct LookupIterator
     public bool ApplyTransitionToDataProperty(JSReceiver receiver)
     {
         _holder = receiver;
-        if (receiver is JSGlobalObject global)
+        if (receiver.AsJSGlobalObject() is { } global)
         {
             JSObject.InvalidatePrototypeChains(receiver.Map);
 
@@ -921,7 +921,7 @@ public struct LookupIterator
             transition.PrototypeValidityCell = Map.GetOrCreatePrototypeChainValidityCell(transition, _isolate);
         }
 
-        if (receiver is JSObject receiverObject)
+        if (receiver.AsJSObject() is { } receiverObject)
         {
             JSObject.MigrateToMap(_isolate, receiverObject, transition);
         }
@@ -939,7 +939,7 @@ public struct LookupIterator
         }
         else if (receiver.Map.IsDictionaryMap)
         {
-            if (receiver.Map.IsPrototypeMap && receiver is JSObject)
+            if (receiver.Map.IsPrototypeMap && receiver.AsJSObject() is not null)
             {
                 JSObject.InvalidatePrototypeChains(receiver.Map);
             }
@@ -981,7 +981,7 @@ public struct LookupIterator
                 ReloadPropertyInformation(false);
             }
             JSReceiver.DeleteNormalizedProperty(_isolate, holder, _number);
-            if (holder is JSObject obj) JSObject.ReoptimizeIfPrototype(_isolate, obj);
+            if (holder.AsJSObject() is { } obj) JSObject.ReoptimizeIfPrototype(_isolate, obj);
         }
         _state = StateKind.NOT_FOUND;
     }
@@ -1029,7 +1029,7 @@ public struct LookupIterator
         }
 
         AccessorPair pair;
-        if (State == StateKind.ACCESSOR && GetAccessors() is AccessorPair existing)
+        if (State == StateKind.ACCESSOR && GetAccessors().AsAccessorPair() is { } existing)
         {
             pair = existing;
             // If the component and attributes are identical, nothing has to be done.
@@ -1119,11 +1119,11 @@ public struct LookupIterator
     /// <summary>LookupIterator::IsCacheableTransition.</summary>
     public readonly bool IsCacheableTransition()
     {
-        if (_transition is PropertyCell || (TransitionMap.IsDictionaryMap && !GetStoreTarget<JSReceiver>().HasFastProperties))
+        if (_transition.AsPropertyCell() is not null || (TransitionMap.IsDictionaryMap && !GetStoreTarget<JSReceiver>().HasFastProperties))
         {
             return true;
         }
-        return TransitionMap.GetBackPointer() is Map;
+        return TransitionMap.GetBackPointer().AsMap() is not null;
     }
 
     // --- protectors ------------------------------------------------------------------
@@ -1156,7 +1156,7 @@ public struct LookupIterator
     static void InternalUpdateProtector(Isolate isolate, JSValue receiverGeneric, Name name, JSValue? value, JSValue? oldValue)
     {
         if (isolate.BootstrapperActive) return;
-        if (receiverGeneric.HeapObjectOrNull is not JSObject receiver) return;
+        if (receiverGeneric.HeapObjectOrNull.AsJSObject() is not { } receiver) return;
         NativeContext? nc = receiver.GetCreationContext();
         // The checks read receiver.Map.InstanceType: HeapObject.InstanceType is
         // fixed at allocation, and Genesis retypes the Array, Promise and RegExp
@@ -1165,22 +1165,22 @@ public struct LookupIterator
         if (ReferenceEquals(name, ReadOnlyRoots.constructor_string))
         {
             // Setting the constructor property could change an instance's @@species
-            if (receiver is JSArray)
+            if (receiver.AsJSArray() is not null)
             {
                 if (Protectors.IsArraySpeciesLookupChainIntact(isolate)) Protectors.InvalidateArraySpeciesLookupChain(isolate);
                 return;
             }
-            if (receiver is JSPromise)
+            if (receiver.AsJSPromise() is not null)
             {
                 if (Protectors.IsPromiseSpeciesLookupChainIntact(isolate)) Protectors.InvalidatePromiseSpeciesLookupChain(isolate);
                 return;
             }
-            if (receiver is JSRegExp)
+            if (receiver.AsJSRegExp() is not null)
             {
                 if (Protectors.IsRegExpSpeciesLookupChainIntact(isolate)) Protectors.InvalidateRegExpSpeciesLookupChain(isolate);
                 return;
             }
-            if (receiver is JSTypedArray)
+            if (receiver.AsJSTypedArray() is not null)
             {
                 if (Protectors.IsTypedArraySpeciesLookupChainIntact(isolate)) Protectors.InvalidateTypedArraySpeciesLookupChain(isolate);
                 return;
@@ -1265,7 +1265,7 @@ public struct LookupIterator
         }
         else if (ReferenceEquals(name, ReadOnlyRoots.iterator_symbol))
         {
-            if (receiver is JSArray)
+            if (receiver.AsJSArray() is not null)
             {
                 if (!Protectors.IsArrayIteratorLookupChainIntact(isolate)) return;
                 // When the value of ArrayIterator is canonical, its behavior remains
@@ -1320,7 +1320,7 @@ public struct LookupIterator
             // to guard the fast-path in AsyncGeneratorResolve, where we can skip
             // the ResolvePromise step and go directly to FulfillPromise if we
             // know that the Object.prototype doesn't contain a "then" method.
-            if (receiver is JSPromise ||
+            if (receiver.AsJSPromise() is not null ||
                 (nc is not null && (IsInCreationContext(isolate, receiver, nc.Slots[(int)Context.Field.INITIAL_OBJECT_PROTOTYPE_INDEX]) ||
                                     IsInCreationContext(isolate, receiver, nc.Slots[(int)Context.Field.PROMISE_PROTOTYPE_INDEX]))))
             {
@@ -1338,7 +1338,7 @@ public struct LookupIterator
             // that is a JSPrimitiveWrapper. This is a safe approximation. Using
             // JSPrimitiveWrapper as prototype should be sufficiently rare.
             if (receiver.Map.IsPrototypeMap &&
-                (receiver is JSPrimitiveWrapper ||
+                (receiver.AsJSPrimitiveWrapper() is not null ||
                  (nc is not null && IsInCreationContext(isolate, receiver, nc.Slots[(int)Context.Field.INITIAL_OBJECT_PROTOTYPE_INDEX]))))
             {
                 Protectors.InvalidateNumberStringNotRegexpLike(isolate);

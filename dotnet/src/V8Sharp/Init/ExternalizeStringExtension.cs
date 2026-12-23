@@ -36,7 +36,7 @@ public static class ExternalizeStringExtension
 
     static JSString StringArgument(Isolate isolate, in BuiltinArguments args, string functionName)
     {
-        if (args.ArgcWithoutReceiver < 1 || args.AtOrUndefined(1).HeapObjectOrNull is not JSString s)
+        if (args.ArgcWithoutReceiver < 1 || args.AtOrUndefined(1).HeapObjectOrNull.AsJSString() is not { } s)
         {
             isolate.Throw(isolate.Factory.NewError(isolate.NativeContext.ErrorFunction,
                 isolate.Factory.NewStringFromAsciiChecked("First parameter to " + functionName + "() must be a string.")));

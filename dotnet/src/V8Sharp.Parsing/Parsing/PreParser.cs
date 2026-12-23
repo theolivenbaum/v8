@@ -430,7 +430,9 @@ public sealed class PreParser : ParserBaseOfPreParser
     public override bool AllowsLazyParsingWithoutUnresolvedVariables() => false;
     public override bool parse_lazily() => false;
 
-    public override IRegExpSyntaxValidator regexp_syntax_validator() => null;
+    public override IRegExpSyntaxValidator regexp_syntax_validator() => regexp_syntax_validator_;
+    public void set_regexp_syntax_validator(IRegExpSyntaxValidator validator) => regexp_syntax_validator_ = validator;
+    private IRegExpSyntaxValidator regexp_syntax_validator_;
 
     public override bool SkipFunction(int function_literal_id, AstRawString name, FunctionKind kind,
                                       FunctionSyntaxKind function_syntax_kind, DeclarationScope function_scope,

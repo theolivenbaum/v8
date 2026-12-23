@@ -254,7 +254,7 @@ public static class InterpreterOps
         JSValue l = ObjectOps.ToNumeric(isolate, lhs);
         JSValue r = ObjectOps.ToNumeric(isolate, rhs);
         if (l.IsNumber && r.IsNumber) return JSValue.FromNumber(NumberBinary(op, l.Number, r.Number));
-        if (l.HeapObjectOrNull is BigInt lb && r.HeapObjectOrNull is BigInt rb)
+        if (l.HeapObjectOrNull.AsBigInt() is { } lb && r.HeapObjectOrNull.AsBigInt() is { } rb)
         {
             return BigIntOperations.BinaryOp(isolate, op, lb, rb);
         }
@@ -292,7 +292,7 @@ public static class InterpreterOps
     /// <summary>Add with feedback for everything but two numbers (strings, BigInts, objects).</summary>
     public static JSValue AddSlow(Isolate isolate, JSValue lhs, JSValue rhs, ref byte feedback)
     {
-        if (lhs.StringOrNull is JSString ls && rhs.StringOrNull is JSString rs)
+        if (lhs.StringOrNull.AsJSString() is { } ls && rhs.StringOrNull.AsJSString() is { } rs)
         {
             UpdateBinaryFeedback(ref feedback, BOF.TypeIndex.String);
             return StringAdd(isolate, ls, rs);
@@ -302,18 +302,18 @@ public static class InterpreterOps
         // cache), with kAny feedback as BinaryOpAssembler records it.
         if (lhs._obj == NumberTag.Instance || rhs._obj == NumberTag.Instance)
         {
-            if (lhs.StringOrNull is JSString lstr && rhs._obj == NumberTag.Instance)
+            if (lhs.StringOrNull.AsJSString() is { } lstr && rhs._obj == NumberTag.Instance)
             {
                 UpdateBinaryFeedback(ref feedback, BOF.TypeIndex.Any);
                 return StringAdd(isolate, lstr, isolate.Factory.NumberToString(rhs));
             }
-            if (rhs.StringOrNull is JSString rstr && lhs._obj == NumberTag.Instance)
+            if (rhs.StringOrNull.AsJSString() is { } rstr && lhs._obj == NumberTag.Instance)
             {
                 UpdateBinaryFeedback(ref feedback, BOF.TypeIndex.Any);
                 return StringAdd(isolate, isolate.Factory.NumberToString(lhs), rstr);
             }
         }
-        if (lhs.HeapObjectOrNull is BigInt lb && rhs.HeapObjectOrNull is BigInt rb)
+        if (lhs.HeapObjectOrNull.AsBigInt() is { } lb && rhs.HeapObjectOrNull.AsBigInt() is { } rb)
         {
             UpdateBinaryFeedback(ref feedback,
                 BigIntOperations.FitsInInt64(lb) && BigIntOperations.FitsInInt64(rb) ? BOF.TypeIndex.BigInt64 : BOF.TypeIndex.BigInt);
@@ -338,13 +338,13 @@ public static class InterpreterOps
     }
 
     static bool IsStringWrapperWithOriginalToPrimitive(Isolate isolate, in JSValue value) =>
-        value.HeapObjectOrNull is JSPrimitiveWrapper w && w.Value.IsString;
+        value.HeapObjectOrNull.AsJSPrimitiveWrapper() is { } w && w.Value.IsString;
 
     /// <summary>The Add builtin: ToPrimitive, then string concatenation or numeric addition.</summary>
     public static JSValue Add(Isolate isolate, JSValue lhs, JSValue rhs)
     {
         if (lhs.IsNumber && rhs.IsNumber) return JSValue.FromNumber(lhs.Number + rhs.Number);
-        if (lhs.StringOrNull is JSString ls0 && rhs.StringOrNull is JSString rs0) return StringAdd(isolate, ls0, rs0);
+        if (lhs.StringOrNull.AsJSString() is { } ls0 && rhs.StringOrNull.AsJSString() is { } rs0) return StringAdd(isolate, ls0, rs0);
         JSValue l = ObjectOps.ToPrimitive(isolate, lhs);
         JSValue r = ObjectOps.ToPrimitive(isolate, rhs);
         if (l.IsString || r.IsString)
@@ -356,7 +356,7 @@ public static class InterpreterOps
         JSValue ln = ObjectOps.ToNumeric(isolate, l);
         JSValue rn = ObjectOps.ToNumeric(isolate, r);
         if (ln.IsNumber && rn.IsNumber) return JSValue.FromNumber(ln.Number + rn.Number);
-        if (ln.HeapObjectOrNull is BigInt lb && rn.HeapObjectOrNull is BigInt rb) return BigIntOperations.Add(isolate, lb, rb);
+        if (ln.HeapObjectOrNull.AsBigInt() is { } lb && rn.HeapObjectOrNull.AsBigInt() is { } rb) return BigIntOperations.Add(isolate, lb, rb);
         return isolate.ThrowTypeError(MessageTemplate.BigIntMixedTypes);
     }
 
@@ -379,7 +379,7 @@ public static class InterpreterOps
     {
         JSValue result;
         BOF.TypeIndex type;
-        if (lhs.StringOrNull is JSString ls && rhs.StringOrNull is JSString rs)
+        if (lhs.StringOrNull.AsJSString() is { } ls && rhs.StringOrNull.AsJSString() is { } rs)
         {
             result = isolate.Factory.InternalizeString(StringAdd(isolate, ls, rs).As<JSString>());
             type = BOF.TypeIndex.String;
@@ -389,7 +389,7 @@ public static class InterpreterOps
             byte dummy = 0;
             result = AddSlow(isolate, lhs, rhs, ref dummy);
             type = (BOF.TypeIndex)dummy;
-            if (result.StringOrNull is JSString s) result = isolate.Factory.InternalizeString(s);
+            if (result.StringOrNull.AsJSString() is { } s) result = isolate.Factory.InternalizeString(s);
         }
         if (fv is not null)
         {
@@ -453,7 +453,7 @@ public static class InterpreterOps
         JSValue l = ObjectOps.ToNumeric(isolate, lhs);
         JSValue r = ObjectOps.ToNumeric(isolate, rhs);
         if (l.IsNumber && r.IsNumber) return NumberBitwise(op, l.Number, r.Number);
-        if (l.HeapObjectOrNull is BigInt lb && r.HeapObjectOrNull is BigInt rb) return BigIntOperations.BinaryOp(isolate, op, lb, rb);
+        if (l.HeapObjectOrNull.AsBigInt() is { } lb && r.HeapObjectOrNull.AsBigInt() is { } rb) return BigIntOperations.BinaryOp(isolate, op, lb, rb);
         return isolate.ThrowTypeError(MessageTemplate.BigIntMixedTypes);
     }
 
@@ -738,7 +738,7 @@ public static class InterpreterOps
             TypeOfFeedbackResult type;
             if (value.IsNumber) type = IsSmiDouble(value.Number) ? TypeOfFeedbackResult.kSmi : TypeOfFeedbackResult.kHeapNumber;
             else if (value.IsString) type = TypeOfFeedbackResult.kString;
-            else if (value.HeapObjectOrNull is JSReceiver r && r.Map.IsCallable && !r.Map.IsUndetectable)
+            else if (value.HeapObjectOrNull.AsJSReceiver() is { } r && r.Map.IsCallable && !r.Map.IsUndetectable)
                 type = TypeOfFeedbackResult.kFunction;
             else type = TypeOfFeedbackResult.kAny;
             ref JSValue feedback = ref fv.Slots[slot];
@@ -751,7 +751,7 @@ public static class InterpreterOps
 
     /// <summary>TestUndetectable.</summary>
     public static bool IsUndetectable(in JSValue value) =>
-        value.IsNullOrUndefined || (value.HeapObjectOrNull is JSReceiver r && r.Map.IsUndetectable);
+        value.IsNullOrUndefined || (value.HeapObjectOrNull.AsJSReceiver() is { } r && r.Map.IsUndetectable);
 
     /// <summary>TestTypeOf.</summary>
     public static bool TestTypeOf(in JSValue value, TestTypeOfFlags.LiteralFlag literal)
@@ -770,12 +770,12 @@ public static class InterpreterOps
                 return value.IsBigInt;
             case TestTypeOfFlags.LiteralFlag.Undefined:
                 // Check it is not null and the map has the undetectable bit set.
-                return value.IsUndefined || (value.HeapObjectOrNull is JSReceiver ur && ur.Map.IsUndetectable);
+                return value.IsUndefined || (value.HeapObjectOrNull.AsJSReceiver() is { } ur && ur.Map.IsUndetectable);
             case TestTypeOfFlags.LiteralFlag.Function:
-                return value.HeapObjectOrNull is JSReceiver fr && fr.Map.IsCallable && !fr.Map.IsUndetectable;
+                return value.HeapObjectOrNull.AsJSReceiver() is { } fr && fr.Map.IsCallable && !fr.Map.IsUndetectable;
             case TestTypeOfFlags.LiteralFlag.Object:
                 if (value.IsNull) return true;
-                return value.HeapObjectOrNull is JSReceiver or_ && !or_.Map.IsCallable && !or_.Map.IsUndetectable;
+                return value.HeapObjectOrNull.AsJSReceiver() is { } or_ && !or_.Map.IsCallable && !or_.Map.IsUndetectable;
             default:
                 return false;
         }
@@ -843,7 +843,7 @@ public static class InterpreterOps
         {
             // If it's not a JSFunction, the error will be thrown by the
             // ThrowIfNotSuperConstructor which follows this bytecode.
-            if (constructor.HeapObjectOrNull is not JSFunction function ||
+            if (constructor.HeapObjectOrNull.AsJSFunction() is not { } function ||
                 // If there are class fields, bail out.
                 function.Shared.RequiresInstanceMembersInitializer ||
                 // If there are private methods, bail out.

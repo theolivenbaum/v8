@@ -27,13 +27,15 @@ sealed class OracleHost : IBenchHost
         Directory.SetCurrentDirectory(workDir);
         // --allow-natives-syntax for waitForCompilations (%WaitForBackgroundOptimization);
         // it only lets the parser accept %-calls.
-        ReferenceV8.EnsureFlags((flags + " --allow-natives-syntax").Trim());
+        // V8SHARP_BENCH_V8_FLAGS: more flags for the real V8 (e.g. --trace-deopt), the counterpart of V8SHARP_BENCH_FLAGS.
+        ReferenceV8.EnsureFlags((flags + " --allow-natives-syntax " + Environment.GetEnvironmentVariable("V8SHARP_BENCH_V8_FLAGS")).Trim());
         _engine = new V8ScriptEngine(V8ScriptEngineFlags.DisableGlobalMembers);
         // ClearScript only binds public types; delegates avoid exposing one.
         _engine.AddHostObject("__print", new Action<string>(Console.WriteLine));
         _engine.AddHostObject("__load", new Action<string>(f => LoadFile(Path.Combine(_workDir, f))));
         _engine.AddHostObject("__read", new Func<string, string>(f => File.ReadAllText(Path.Combine(_workDir, f))));
         _engine.AddHostObject("cpuTimeMs", new Func<double>(Program.ThreadCpuTimeMs));
+        _engine.AddHostObject("nowMs", new Func<double>(Program.NowMs));
         _engine.AddHostObject("settle", new Action(Program.Settle));
         _engine.Execute("""
             (function () {
@@ -89,6 +91,8 @@ sealed class V8SharpHost : IBenchHost
             // V8SHARP_TIER_PROFILE=1: sample the tiers in the measured runs of
             // octane-steady (tierProfile(on), called by the driver; TierProfiler).
             if (Environment.GetEnvironmentVariable("V8SHARP_TIER_PROFILE") == "1") _profiler = TierProfiler.Attach(_isolate);
+            Install(context, global, "nowMs",
+                static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(Program.NowMs()));
             Install(context, global, "settle",
                 static (Isolate i, in BuiltinArguments a) => { Program.Settle(); return JSValue.Undefined; });
             if (_profiler is not null)
@@ -101,6 +105,10 @@ sealed class V8SharpHost : IBenchHost
             }
             Install(context, global, "waitForCompilations",
                 static (Isolate i, in BuiltinArguments a) => { i.WaitForBackgroundCompilation(); return JSValue.Undefined; });
+            // The methods .NET has compiled, in any tier (lumen/suites.js: the
+            // warm-up ends when this stops growing).
+            Install(context, global, "compiledMethods",
+                static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(System.Runtime.JitInfo.GetCompiledMethodCount()));
             // Bytes the CLR allocated on this thread (micro/cpu.js prints bytes per iteration).
             Install(context, global, "allocatedBytes",
                 static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(GC.GetAllocatedBytesForCurrentThread()));

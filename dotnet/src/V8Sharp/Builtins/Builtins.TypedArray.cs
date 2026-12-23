@@ -44,7 +44,7 @@ public static partial class BuiltinsTypedArray
     /// <summary>ThrowIfNotJSTypedArray: TypeError "Method X called on incompatible receiver Y".</summary>
     static JSTypedArray ThrowIfNotJSTypedArray(Isolate isolate, JSValue receiver, string methodName)
     {
-        if (receiver.HeapObjectOrNull is JSTypedArray array) return array;
+        if (receiver.HeapObjectOrNull.AsJSTypedArray() is { } array) return array;
         isolate.ThrowTypeError(MessageTemplate.IncompatibleMethodReceiver, ArrayBuiltinsUtils.NewString(isolate, methodName),
             receiver);
         return null!;
@@ -207,7 +207,7 @@ public static partial class BuiltinsTypedArray
             isolate.ThrowRangeError(MessageTemplate.InvalidTypedArrayLength, JSValue.FromNumber(length));
         }
 
-        if (arrayLike is JSTypedArray src)
+        if (arrayLike.AsJSTypedArray() is { } src)
         {
             if (src.IsDetachedOrOutOfBounds)
             {
@@ -243,7 +243,7 @@ public static partial class BuiltinsTypedArray
     /// <summary>ConstructByIterable: the source values as an array-like (JSArray).</summary>
     static JSArray ConstructByIterable(Isolate isolate, JSReceiver iterable, JSValue iteratorFn)
     {
-        if (iterable is JSArray array)
+        if (iterable.AsJSArray() is { } array)
         {
             ElementsKind elementsKind = array.GetElementsKind();
             // Can only use the fast path for numeric fast elements arrays, since
@@ -265,7 +265,7 @@ public static partial class BuiltinsTypedArray
 
     /// <summary>True when <paramref name="fn"/> is a JSFunction running <paramref name="builtin"/>.</summary>
     internal static bool IsBuiltinFunction(JSValue fn, Builtin builtin) =>
-        fn.HeapObjectOrNull is JSFunction function && function.Shared.HasBuiltinId && function.Shared.BuiltinId == builtin;
+        fn.HeapObjectOrNull.AsJSFunction() is { } function && function.Shared.HasBuiltinId && function.Shared.BuiltinId == builtin;
 
     /// <summary>
     /// IterableToListConvertHoles: fast JSArrays without custom iteration are
@@ -273,7 +273,7 @@ public static partial class BuiltinsTypedArray
     /// </summary>
     internal static JSArray IterableToListConvertHoles(Isolate isolate, JSValue iterable, JSValue iteratorFn)
     {
-        if (iterable.HeapObjectOrNull is JSArray array && BuiltinsArray.IsFastJSArrayWithNoCustomIteration(isolate, array) &&
+        if (iterable.HeapObjectOrNull.AsJSArray() is { } array && BuiltinsArray.IsFastJSArrayWithNoCustomIteration(isolate, array) &&
             IsBuiltinFunction(iteratorFn, Builtin.ArrayPrototypeValues))
         {
             // CloneFastJSArrayFillingHoles
@@ -528,7 +528,7 @@ public static partial class BuiltinsTypedArray
     /// </summary>
     static bool IsPrototypeTypedArrayPrototype(Isolate isolate, Map map)
     {
-        if (map.Prototype is not JSObject prototype) return false;
+        if (map.Prototype.AsJSObject() is not { } prototype) return false;
         return ReferenceEquals(prototype.Map.Prototype, isolate.NativeContext.TypedArrayPrototype);
     }
 
@@ -567,7 +567,7 @@ public static partial class BuiltinsTypedArray
     /// <summary>ES6 section 22.2.3.1 get %TypedArray%.prototype.buffer.</summary>
     public static JSValue TypedArrayPrototypeBuffer(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSTypedArray typedArray)
+        if (args.Receiver.HeapObjectOrNull.AsJSTypedArray() is not { } typedArray)
         {
             return isolate.ThrowTypeError(MessageTemplate.IncompatibleMethodReceiver,
                 ArrayBuiltinsUtils.NewString(isolate, "get %TypedArray%.prototype.buffer"), args.Receiver);
@@ -614,7 +614,7 @@ public static partial class BuiltinsTypedArray
     /// <summary>ES #sec-get-%typedarray%.prototype-@@tostringtag.</summary>
     public static JSValue TypedArrayPrototypeToStringTag(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is JSObject obj && ElementsKinds.IsTypedArrayOrRabGsabTypedArrayElementsKind(obj.Map.ElementsKind))
+        if (args.Receiver.HeapObjectOrNull.AsJSObject() is { } obj && ElementsKinds.IsTypedArrayOrRabGsabTypedArrayElementsKind(obj.Map.ElementsKind))
         {
             return JSTypedArray.TypedArrayClassName(obj.Map.ElementsKind);
         }
@@ -626,7 +626,7 @@ public static partial class BuiltinsTypedArray
     static JSValue CreateIterator(Isolate isolate, JSValue receiver, IterationKind kind, string name,
         MessageTemplate detachedMessage)
     {
-        if (receiver.HeapObjectOrNull is not JSTypedArray array)
+        if (receiver.HeapObjectOrNull.AsJSTypedArray() is not { } array)
         {
             return isolate.ThrowTypeError(MessageTemplate.NotTypedArray, ArrayBuiltinsUtils.NewString(isolate, name));
         }

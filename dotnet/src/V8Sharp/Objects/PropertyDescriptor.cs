@@ -114,7 +114,7 @@ public struct PropertyDescriptor
     // the entire conversion!
     static bool ToPropertyDescriptorFastPath(Isolate isolate, JSReceiver obj, ref PropertyDescriptor desc)
     {
-        if (obj is not JSObject jsObject) return false;
+        if (obj.AsJSObject() is not { } jsObject) return false;
         Map map = jsObject.Map;
         if (map.InstanceType != InstanceType.JSObjectType) return false;
         if (map.IsAccessCheckNeeded) return false;
@@ -205,7 +205,7 @@ public struct PropertyDescriptor
     public static void ToPropertyDescriptor(Isolate isolate, JSValue obj, ref PropertyDescriptor desc)
     {
         // 2. If Type(Obj) is not Object, throw a TypeError exception.
-        if (obj.HeapObjectOrNull is not JSReceiver receiver)
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             isolate.ThrowTypeError(MessageTemplate.PropertyDescObject, obj);
             return;

@@ -88,7 +88,7 @@ public static class DependentCode
         if (invalidated is null) return;
         if (isolate.Flags.trace_deopt_verbose)
         {
-            Console.WriteLine($"[dependent code of {obj.GetType().Name} {(obj is Map m ? "map " + m.InstanceType + " stable=" + m.IsStable + " deprecated=" + m.IsDeprecated : "")} " +
+            Console.WriteLine($"[dependent code of {obj.GetType().Name} {(obj.AsMap() is { } m ? "map " + m.InstanceType + " stable=" + m.IsStable + " deprecated=" + m.IsDeprecated : "")} " +
                               $"invalidated: {groups}]");
         }
         foreach (MaglevCode code in invalidated)
@@ -133,6 +133,7 @@ public static class DependentCode
         if ((groups & DependencyGroups.FieldConst) != 0) return LazyDeoptimizeReason.kFieldTypeConstChange;
         if ((groups & DependencyGroups.FieldType) != 0) return LazyDeoptimizeReason.kFieldTypeChange;
         if ((groups & DependencyGroups.FieldRepresentation) != 0) return LazyDeoptimizeReason.kFieldRepresentationChange;
+        if ((groups & DependencyGroups.AllocationSiteTransitionChanged) != 0) return LazyDeoptimizeReason.kAllocationSiteTransitionChange;
         if ((groups & DependencyGroups.Transition) != 0) return LazyDeoptimizeReason.kMapDeprecated;
         return LazyDeoptimizeReason.kTesting;
     }

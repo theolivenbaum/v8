@@ -52,6 +52,17 @@ hour and every other agent waits. Work in two loops:
 - Never queue more than one session at a time per agent, and cancel queued
   sessions you no longer need: a waiting session still takes its turn.
 
+## Beyond Octane: the lumen suites
+
+`lumen` / `lumen-warm` (45 scripts of common application kernels),
+`lumen-engine`, `v8-v7`, `ares6`, `web-tooling` (18 real tools: parsers,
+compilers, linters). Fetch the inputs once per container with
+`tools/V8Sharp.Bench/lumen/fetch-lumen-inputs.sh`; see
+`tools/V8Sharp.Bench/lumen/README.md`. `compare` checks the results the
+scripts compute against V8's and prints `WRONG RESULT` for differences: treat
+one, or an ERROR on V8Sharp only, as an engine bug before looking at the
+numbers. `web-tooling` runs about a minute per target on V8Sharp; pick targets.
+
 ## Compile time is not scored (warm suites)
 
 V8 ships its builtins precompiled and compiles JavaScript on background
@@ -70,6 +81,11 @@ background re-compilation finishes. Scores use main-thread CPU time only.
 For any other measurement of generated code (micro-benchmarks, A/B of a
 tier), do the same: warm up, wait for the tiers, run the compiled code a few
 more times, then measure.
+`web-tooling-warm` also keeps running passes until .NET has compiled fewer
+than 60 methods in 5 passes (at most 50 more; the `@warmup` lines): until
+then instrumented engine code takes up to 40% of the main thread. Its scores
+from before 2026-12-22 stopped after 18 passes and are not comparable (chai
+scored 2.2 instead of 6.5). The `@load` line is the time to load the bundle.
 Cold `octane` still includes compilation: report it separately, as start-up.
 Warm numbers taken before this rule (2026-10-04) are not comparable.
 
@@ -98,7 +114,8 @@ Warm numbers taken before this rule (2026-10-04) are not comparable.
    repeat it. Report the fingerprint lines with the results.
 5. **Use the parity build for claims against V8.** V8 ships its builtins
    precompiled; the fair V8Sharp build is the ReadyToRun composite,
-   self-contained publish (TieredPGO off, CallCountingDelayMs=0), passed as
+   self-contained publish (.NET's default tiering, background server GC, no
+   `DOTNET_*` knobs: the port has to be fast without tuning the runtime), passed as
    `v8sharp@<publish dir>`. See `tools/V8Sharp.Bench/README.md`. A `bin/`
    build is fine for A/B of two V8Sharp revisions, as long as both are
    `bin/` builds.

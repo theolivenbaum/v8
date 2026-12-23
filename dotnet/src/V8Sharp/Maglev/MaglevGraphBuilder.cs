@@ -441,6 +441,8 @@ public sealed partial class MaglevGraphBuilder
         // feedback vector, which all closures of a CreateClosure site share.
         _unit.Closure = _unit.IsInline
             ? _inlinedClosure!
+            : _info.SpecializeToFunctionContext
+            ? GetConstant(_info.Function)
             : AddNewNode(new ValueNode(Opcode.InitialValue, ValueRepresentation.kTagged)
             {
                 Int0 = InterpreterRuntime.kClosureOffset,
@@ -465,13 +467,15 @@ public sealed partial class MaglevGraphBuilder
                 if (i == 0) value.Type = ReceiverType();
                 _frame.Set(r, value);
             }
-            ValueNode context = AddNewNode(new ValueNode(Opcode.InitialValue, ValueRepresentation.kTagged)
-            {
-                Int0 = InterpreterRuntime.kContextOffset,
-                Type = NodeType.kContext,
-            });
-            _frame.Context = context;
+            _frame.Context = _info.SpecializeToFunctionContext
+                ? GetConstant(_info.Function.Context)
+                : AddNewNode(new ValueNode(Opcode.InitialValue, ValueRepresentation.kTagged)
+                {
+                    Int0 = InterpreterRuntime.kContextOffset,
+                    Type = NodeType.kContext,
+                });
         }
+        _entryContext = _frame.Context;
         ValueNode undefined = GetRootConstant(RootIndex.kUndefinedValue);
         for (int r = 0; r < _unit.RegisterCount; r++) _frame.Set(new Register(r), undefined);
         Register incoming = _unit.Bytecode.IncomingNewTargetOrGeneratorRegister;
@@ -719,6 +723,8 @@ public sealed partial class MaglevGraphBuilder
         // The throwing nodes ran (and may have had side effects) after their frames merged.
         _frame.Known.ClearUnstableMaps();
         _frame.Known.ClearLoaded();
+        // (A slot whose hole threw may be initialized since.)
+        _frame.Known.LoadedContextConstants.Clear();
         _info.RecordLoopEffect(clearsAll: true);
         // Isolate::UnwindAndFindHandler sets the context from the context register.
         SetCurrentContext(_frame.Context);
@@ -1930,7 +1936,7 @@ public sealed partial class MaglevGraphBuilder
 
     // ---- Builtin calls (the generic nodes) --------------------------------------------------------------
 
-    static readonly Dictionary<string, MethodInfo> s_baselineBuiltins = LoadBuiltins(typeof(BaselineBuiltins));
+    static readonly Dictionary<string, MethodInfo> s_baselineBuiltins = LoadBaselineBuiltins();
     static readonly Dictionary<string, MethodInfo> s_maglevBuiltins = LoadBuiltins(typeof(MaglevBuiltins));
     static readonly Dictionary<string, MethodInfo> s_baselineCalls = LoadBuiltins(typeof(BaselineCalls));
 
@@ -1941,6 +1947,23 @@ public sealed partial class MaglevGraphBuilder
             : throw new MaglevBailoutException("no baseline call path " + name);
         for (int i = 0; i < inputs.Length; i++) inputs[i] = GetTaggedValue(inputs[i]);
         return BuildCallBuiltin(method, name, inputs, args, null, OpProperties.kGenericCall)!;
+    }
+
+    /// <summary>
+    /// BaselineBuiltins, with the property and global accesses out of line:
+    /// their entry points of the same name are the interpreter's, which inline
+    /// the IC's dispatch. V8's generic nodes call the LoadIC, KeyedLoadIC ...
+    /// builtins; a copy of the dispatch per site costs compile time and frame size.
+    /// </summary>
+    static Dictionary<string, MethodInfo> LoadBaselineBuiltins()
+    {
+        Dictionary<string, MethodInfo> result = LoadBuiltins(typeof(BaselineBuiltins));
+        foreach (string name in (ReadOnlySpan<string>)["GetNamedProperty", "SetNamedProperty", "GetKeyedProperty", "SetKeyedProperty",
+                     "LdaGlobal", "LdaGlobalInsideTypeof"])
+        {
+            result[name] = result[name + "Slow"];
+        }
+        return result;
     }
 
     static Dictionary<string, MethodInfo> LoadBuiltins(Type type)

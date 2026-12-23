@@ -18,7 +18,7 @@ public static class RuntimeLiterals
 {
     // AggregateLiteral::Flags and ObjectLiteral::Flags (src/ast/ast.h).
     const int kIsShallow = 1;
-    const int kDisableMementos = 1 << 1;
+    internal const int kDisableMementos = 1 << 1;
     const int kNeedsInitialAllocationSite = 1 << 2;
     const int kFastElements = 1 << 3;
     const int kHasNullPrototype = 1 << 4;
@@ -60,7 +60,7 @@ public static class RuntimeLiterals
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JSObject? TryCreateShallowObjectLiteral(FeedbackVector vector, int slot)
     {
-        if (vector.Slots[slot]._obj is not AllocationSite site) return null;
+        if (vector.Slots[slot]._obj.AsAllocationSite() is not { } site) return null;
         JSObject? boilerplate = site.Boilerplate;
         if (boilerplate is null || boilerplate.InstanceType != InstanceType.JSObjectType ||
             boilerplate._fields.Length != 0 || !ReferenceEquals(boilerplate.Elements, FixedArray.Empty))
@@ -126,7 +126,7 @@ public static class RuntimeLiterals
             site = new AllocationSite();
             DeepWalk(isolate, boilerplate, site);
             site.Boilerplate = boilerplate;
-            if (boilerplate is JSArray array) site.ElementsKind = array.GetElementsKind();
+            if (boilerplate.AsJSArray() is { } array) site.ElementsKind = array.GetElementsKind();
             vector.Slots[slot] = site;
         }
 
@@ -145,7 +145,7 @@ public static class RuntimeLiterals
         isolate.StackGuard.StackCheck(isolate);
         if (obj.Map.IsDeprecated) JSObject.MigrateInstance(isolate, obj);
 
-        if (obj is not JSArray)
+        if (obj.AsJSArray() is null)
         {
             if (obj.HasFastProperties)
             {
@@ -157,7 +157,7 @@ public static class RuntimeLiterals
                     PropertyDetails details = descriptors.GetDetails(new InternalIndex(i));
                     if (details.Location != PropertyLocation.Field) continue;
                     FieldIndex index = FieldIndex.ForDetails(map, details);
-                    if (obj.RawFastPropertyAt(index).HeapObjectOrNull is JSObject value)
+                    if (obj.RawFastPropertyAt(index).HeapObjectOrNull.AsJSObject() is { } value)
                     {
                         current = VisitForSites(isolate, value, current);
                     }
@@ -170,26 +170,26 @@ public static class RuntimeLiterals
                 {
                     if (!dict.IsKey(k)) continue;
                     var i = new InternalIndex(k);
-                    if (dict.ValueAt(i).HeapObjectOrNull is JSObject value) current = VisitForSites(isolate, value, current);
+                    if (dict.ValueAt(i).HeapObjectOrNull.AsJSObject() is { } value) current = VisitForSites(isolate, value, current);
                 }
             }
             if (obj.Elements.Length == 0) return;
         }
 
-        if (obj.Elements is FixedArray elements && !elements.IsCowArray)
+        if (obj.Elements.AsFixedArray() is { } elements && !elements.IsCowArray)
         {
             for (int i = 0; i < elements.Length; i++)
             {
-                if (elements._data[i].HeapObjectOrNull is JSObject value) current = VisitForSites(isolate, value, current);
+                if (elements._data[i].HeapObjectOrNull.AsJSObject() is { } value) current = VisitForSites(isolate, value, current);
             }
         }
-        else if (obj.Elements is NumberDictionary elementDictionary)
+        else if (obj.Elements.AsNumberDictionary() is { } elementDictionary)
         {
             for (int k = 0; k < elementDictionary.Capacity; k++)
             {
                 if (!elementDictionary.IsKey(k)) continue;
                 var i = new InternalIndex(k);
-                if (elementDictionary.ValueAt(i).HeapObjectOrNull is JSObject value) current = VisitForSites(isolate, value, current);
+                if (elementDictionary.ValueAt(i).HeapObjectOrNull.AsJSObject() is { } value) current = VisitForSites(isolate, value, current);
             }
         }
     }
@@ -197,7 +197,7 @@ public static class RuntimeLiterals
     static AllocationSite VisitForSites(Isolate isolate, JSObject value, AllocationSite current)
     {
         // Dont create allocation sites for nested object literals
-        if (value is not JSArray)
+        if (value.AsJSArray() is null)
         {
             DeepWalk(isolate, value, current);
             return current;
@@ -247,13 +247,13 @@ public static class RuntimeLiterals
 
         JSObject copy = isolate.Factory.CopyJSObject(obj);
         // CopyJSObjectWithAllocationSite: the memento of the copy.
-        if (copy is JSArray copyArray)
+        if (copy.AsJSArray() is { } copyArray)
         {
             copyArray.AllocationMementoSite = site is not null && siteContext.ShouldCreateMemento(obj) ? site : null;
         }
 
         // Deep copy own properties. Arrays only have 1 property "length".
-        if (copy is not JSArray)
+        if (copy.AsJSArray() is null)
         {
             if (copy.HasFastProperties)
             {
@@ -265,7 +265,7 @@ public static class RuntimeLiterals
                     PropertyDetails details = descriptors.GetDetails(new InternalIndex(i));
                     if (details.Location != PropertyLocation.Field) continue;
                     FieldIndex index = FieldIndex.ForDetails(map, details);
-                    if (copy.RawFastPropertyAt(index).HeapObjectOrNull is JSObject value)
+                    if (copy.RawFastPropertyAt(index).HeapObjectOrNull.AsJSObject() is { } value)
                     {
                         copy.FastPropertyAtPut(index, VisitElementOrProperty(isolate, value, ref siteContext));
                     }
@@ -278,7 +278,7 @@ public static class RuntimeLiterals
                 {
                     if (!dict.IsKey(k)) continue;
                     var i = new InternalIndex(k);
-                    if (dict.ValueAt(i).HeapObjectOrNull is JSObject value)
+                    if (dict.ValueAt(i).HeapObjectOrNull.AsJSObject() is { } value)
                     {
                         dict.ValueAtPut(i, VisitElementOrProperty(isolate, value, ref siteContext));
                     }
@@ -290,26 +290,26 @@ public static class RuntimeLiterals
         }
 
         // Deep copy own elements.
-        if (copy.Elements is FixedArray elements)
+        if (copy.Elements.AsFixedArray() is { } elements)
         {
             if (!elements.IsCowArray)
             {
                 for (int i = 0; i < elements.Length; i++)
                 {
-                    if (elements._data[i].HeapObjectOrNull is JSObject value)
+                    if (elements._data[i].HeapObjectOrNull.AsJSObject() is { } value)
                     {
                         elements._data[i] = VisitElementOrProperty(isolate, value, ref siteContext);
                     }
                 }
             }
         }
-        else if (copy.Elements is NumberDictionary elementDictionary)
+        else if (copy.Elements.AsNumberDictionary() is { } elementDictionary)
         {
             for (int k = 0; k < elementDictionary.Capacity; k++)
             {
                 if (!elementDictionary.IsKey(k)) continue;
                 var i = new InternalIndex(k);
-                if (elementDictionary.ValueAt(i).HeapObjectOrNull is JSObject value)
+                if (elementDictionary.ValueAt(i).HeapObjectOrNull.AsJSObject() is { } value)
                 {
                     elementDictionary.ValueAtPut(i, VisitElementOrProperty(isolate, value, ref siteContext));
                 }
@@ -458,7 +458,7 @@ public static class RuntimeLiterals
         {
             // Array literals always have a valid AllocationSite to properly track
             // elements transitions.
-            site = vector.Slots[slot].HeapObjectOrNull as AllocationSite;
+            site = vector.Slots[slot].HeapObjectOrNull.AsAllocationSite();
             if (site is null)
             {
                 site = new AllocationSite { ElementsKind = kind };
@@ -520,7 +520,7 @@ public static class RuntimeLiterals
     public static JSValue GetTemplateObject(Isolate isolate, SharedFunctionInfo sharedInfo, TemplateObjectDescription description,
         FeedbackVector? vector, int slot)
     {
-        if (vector is not null && vector.Slots[slot].HeapObjectOrNull is JSArray cached) return cached;
+        if (vector is not null && vector.Slots[slot].HeapObjectOrNull.AsJSArray() is { } cached) return cached;
 
         JSArray templateObject = GetTemplateObject(isolate, isolate.NativeContext, description, sharedInfo, slot);
         if (vector is not null) vector.Slots[slot] = templateObject;
@@ -577,7 +577,7 @@ public static class RuntimeLiterals
             JSValue proto = RuntimeObject.GetObjectProperty(isolate, obj, ReadOnlyRoots.prototype_string, obj, out _);
             JSValue key = description.Name(index);
             JSValue value = description.Value(index);
-            if (value.HeapObjectOrNull is SharedFunctionInfo shared)
+            if (value.HeapObjectOrNull.AsSharedFunctionInfo() is { } shared)
             {
                 value = RuntimeClosures.NewClosure(isolate, shared, context, feedbackCellArray.Get(currentSlot++));
             }
@@ -617,13 +617,13 @@ public static class RuntimeLiterals
         ObjectBoilerplateDescription description, ClosureFeedbackCellArray feedbackCellArray, int currentSlot)
     {
         // Proxy and any non-function not welcome
-        if (obj.HeapObjectOrNull is not JSFunction accFun || !accFun.HasPrototypeSlot)
+        if (obj.HeapObjectOrNull.AsJSFunction() is not { } accFun || !accFun.HasPrototypeSlot)
         {
             return SetPrototypePropertiesSlow(isolate, context, obj, description, feedbackCellArray, ref currentSlot);
         }
 
         JSValue prototype = JSFunction.GetFunctionPrototype(isolate, accFun);
-        if (prototype.HeapObjectOrNull is not JSObject jsProto || Map.IsSpecialReceiverMap(jsProto.Map) ||
+        if (prototype.HeapObjectOrNull.AsJSObject() is not { } jsProto || Map.IsSpecialReceiverMap(jsProto.Map) ||
             !JSObject.IsExtensible(isolate, jsProto))
         {
             return SetPrototypePropertiesSlow(isolate, context, obj, description, feedbackCellArray, ref currentSlot);
@@ -640,7 +640,7 @@ public static class RuntimeLiterals
             {
                 var name = description.Name(index).As<Name>();
                 JSValue value = description.Value(index);
-                if (value.HeapObjectOrNull is SharedFunctionInfo shared)
+                if (value.HeapObjectOrNull.AsSharedFunctionInfo() is { } shared)
                 {
                     value = RuntimeClosures.NewClosure(isolate, shared, context, feedbackCellArray.Get(currentSlot++));
                 }
@@ -668,7 +668,7 @@ public static class RuntimeLiterals
                         index);
                 }
 
-                if (value.HeapObjectOrNull is SharedFunctionInfo shared)
+                if (value.HeapObjectOrNull.AsSharedFunctionInfo() is { } shared)
                 {
                     value = RuntimeClosures.NewClosure(isolate, shared, context, feedbackCellArray.Get(currentSlot++));
                 }

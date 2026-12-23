@@ -63,7 +63,7 @@ public static partial class BaselineBuiltins
     [MethodImpl(Helper)]
     public static JSValue LoadPolymorphicOwnField(HeapObject? feedback, HeapObject? receiver)
     {
-        if (feedback is FixedArray polymorphic && ICMaps.AsJSObject(receiver) is { } obj)
+        if (feedback.AsFixedArray() is { } polymorphic && ICMaps.AsJSObject(receiver) is { } obj)
         {
             Map map = obj.Map;
             JSValue[] data = polymorphic.Data;
@@ -85,7 +85,7 @@ public static partial class BaselineBuiltins
     [MethodImpl(Helper)]
     public static bool TryStorePolymorphicOwnField(HeapObject? feedback, HeapObject? receiver, JSValue value)
     {
-        if (feedback is FixedArray polymorphic && ICMaps.AsJSObject(receiver) is { } obj)
+        if (feedback.AsFixedArray() is { } polymorphic && ICMaps.AsJSObject(receiver) is { } obj)
         {
             Map map = obj.Map;
             JSValue[] data = polymorphic.Data;
@@ -93,7 +93,7 @@ public static partial class BaselineBuiltins
             {
                 if (!ReferenceEquals(data[i]._obj, map)) continue;
                 long encoded = data[i + 1]._bits;
-                return encoded != 0 && data[i + 1]._obj is StoreHandler && StoreIC.TryStoreEncodedField(obj, encoded, value);
+                return encoded != 0 && data[i + 1]._obj.AsStoreHandler() is not null && StoreIC.TryStoreEncodedField(obj, encoded, value);
             }
         }
         return false;
@@ -117,7 +117,7 @@ public static partial class BaselineBuiltins
     [MethodImpl(Helper)]
     public static long LoadTypedElementBits(Isolate isolate, HeapObject? handler, HeapObject receiver, int index, int kind)
     {
-        if (handler is not LoadHandler { HandlerKind: LoadHandler.Kind.kElement }) return kTypedMissBits;
+        if (handler.AsLoadHandler() is not { HandlerKind: LoadHandler.Kind.kElement }) return kTypedMissBits;
         var array = Unsafe.As<JSTypedArray>(receiver);
         byte[]? data = array.FastData;
         // The kind is a compile-time constant of the calling code, which other
@@ -170,14 +170,14 @@ public static partial class BaselineBuiltins
     /// </summary>
     [MethodImpl(Outline)]
     public static long LoadTypedElementBitsAnyKind(Isolate isolate, HeapObject? handler, HeapObject receiver, int index) =>
-        receiver is JSTypedArray array && IsNumberTypedKind(array.Map.ElementsKind)
+        receiver.AsJSTypedArray() is { } array && IsNumberTypedKind(array.Map.ElementsKind)
             ? LoadTypedElementBits(isolate, handler, receiver, index, (int)array.Map.ElementsKind)
             : kTypedMissBits;
 
     /// <summary><see cref="TryStoreTypedElement"/> with the receiver's kind read at run time (see <see cref="LoadTypedElementBitsAnyKind"/>).</summary>
     [MethodImpl(Outline)]
     public static bool TryStoreTypedElementAnyKind(Isolate isolate, HeapObject? handler, HeapObject receiver, double key, JSValue value) =>
-        receiver is JSTypedArray array && IsNumberTypedKind(array.Map.ElementsKind) && JSValue.TryGetIndex(key, out int index) &&
+        receiver.AsJSTypedArray() is { } array && IsNumberTypedKind(array.Map.ElementsKind) && JSValue.TryGetIndex(key, out int index) &&
         TryStoreTypedElement(isolate, handler, receiver, index, value, (int)array.Map.ElementsKind);
 
     /// <summary>A typed array kind whose elements are Numbers (not BigInt, not Float16; not length-tracking).</summary>
@@ -193,7 +193,7 @@ public static partial class BaselineBuiltins
     [MethodImpl(Helper)]
     public static bool TryStoreTypedElement(Isolate isolate, HeapObject? handler, HeapObject receiver, int index, JSValue value, int kind)
     {
-        if (handler is not StoreHandler { HandlerKind: StoreHandler.Kind.kElement, ElementsTransitionMap: null } storeHandler ||
+        if (handler.AsStoreHandler() is not { HandlerKind: StoreHandler.Kind.kElement, ElementsTransitionMap: null } storeHandler ||
             !ReferenceEquals(value._obj, NumberTag.Instance))
         {
             return false;
@@ -324,7 +324,9 @@ public static partial class BaselineBuiltins
     /// (AccessorAssembler::HandlePolymorphicCase, then the field load of the
     /// Smi handler): the field index is in the payload of the handler half of
     /// the matching pair (FeedbackNexus.EncodeHandler), so the hit reads the
-    /// feedback and the receiver only, not the handler object.
+    /// feedback and the receiver only, not the handler object. A constant on the
+    /// prototype chain (a method) is next; everything else is LoadNamedIC's, so
+    /// that the hits run in a small frame.
     /// </summary>
     [MethodImpl(Outline)]
     public static JSValue GetNamedPropertySlow(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, JSValue name)
@@ -338,8 +340,9 @@ public static partial class BaselineBuiltins
             {
                 int field = FeedbackNexus.DecodeOwnField(in slots[slot + 1]);
                 if (field >= 0) return obj.FieldAt(field);
+                if (slots[slot + 1]._obj.AsLoadHandler() is { IsPrototypeConstant: true, IsValid: true } handler) return handler.Data;
             }
-            else if (feedback is FixedArray polymorphic)
+            else if (feedback.AsFixedArray() is { } polymorphic)
             {
                 JSValue[] data = polymorphic.Data;
                 for (int i = 0; i + 1 < data.Length; i += 2)
@@ -347,12 +350,17 @@ public static partial class BaselineBuiltins
                     if (!ReferenceEquals(data[i]._obj, map)) continue;
                     int field = FeedbackNexus.DecodeOwnField(in data[i + 1]);
                     if (field >= 0) return obj.FieldAt(field);
+                    if (data[i + 1]._obj.AsLoadHandler() is { IsPrototypeConstant: true, IsValid: true } handler) return handler.Data;
                     break;
                 }
             }
         }
-        return LoadIC.LoadNamed(isolate, fv, slot, receiver, Unsafe.As<Name>(name._obj!));
+        return LoadNamedIC(isolate, fv, slot, receiver, name);
     }
+
+    [MethodImpl(Outline)]
+    static JSValue LoadNamedIC(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, JSValue name) =>
+        LoadIC.LoadNamed(isolate, fv, slot, receiver, Unsafe.As<Name>(name._obj!));
 
     [MethodImpl(Outline)]
     public static void SetNamedPropertySlow(Isolate isolate, FeedbackVector fv, int slot, JSValue obj, JSValue name, JSValue value) =>
@@ -374,14 +382,14 @@ public static partial class BaselineBuiltins
     public static JSValue GetKeyedPropertySlow(Isolate isolate, FeedbackVector fv, int slot, JSValue obj, JSValue key)
     {
         if (ReferenceEquals(key._obj, NumberTag.Instance) && ICMaps.AsJSObject(obj._obj) is { } jsObject &&
-            fv.Slots[slot]._obj is FixedArray polymorphic)
+            fv.Slots[slot]._obj.AsFixedArray() is { } polymorphic)
         {
             Map map = jsObject.Map;
             JSValue[] data = polymorphic.Data;
             for (int i = 0; i + 1 < data.Length; i += 2)
             {
                 if (!ReferenceEquals(data[i]._obj, map)) continue;
-                if (data[i + 1]._obj is LoadHandler { HandlerKind: LoadHandler.Kind.kElement } handler &&
+                if (data[i + 1]._obj.AsLoadHandler() is { HandlerKind: LoadHandler.Kind.kElement } handler &&
                     TryLoadFastElementInBounds(jsObject, key._num, handler, out JSValue value))
                 {
                     return value;
@@ -404,7 +412,7 @@ public static partial class BaselineBuiltins
         FixedArrayBase elements = obj.Elements;
         if (index == key && index >= 0 && (!handler.IsJSArray || index < Unsafe.As<JSArray>(obj)._length))
         {
-            if (handler.FastElementsMode == 1 && elements is FixedArray fixedArray)
+            if (handler.FastElementsMode == 1 && elements.AsFixedArray() is { } fixedArray)
             {
                 JSValue[] values = fixedArray._data;
                 if ((uint)index < (uint)values.Length)
@@ -413,7 +421,7 @@ public static partial class BaselineBuiltins
                     if (!ReferenceEquals(result._obj, Oddball.TheHole)) return true;
                 }
             }
-            else if (handler.FastElementsMode == 2 && elements is FixedDoubleArray doubleArray)
+            else if (handler.FastElementsMode == 2 && elements.AsFixedDoubleArray() is { } doubleArray)
             {
                 double[] values = doubleArray._data;
                 if ((uint)index < (uint)values.Length && !FixedDoubleArray.IsHoleBits(values[index]))

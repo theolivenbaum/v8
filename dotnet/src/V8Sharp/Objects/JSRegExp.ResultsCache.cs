@@ -140,7 +140,7 @@ public static class RegExpResultsCache
     public static void MatchGlobalAtomTryInsert(Isolate isolate, JSString subject, JSString pattern, uint numberOfMatches,
         int lastMatchIndex)
     {
-        if (subject is not SlicedString sliced) return;
+        if (subject.AsSlicedString() is not { } sliced) return;
         Caches caches = Get(isolate);
         caches.AtomSubject = sliced;
         caches.AtomPattern = pattern;
@@ -157,7 +157,7 @@ public static class RegExpResultsCache
     {
         numberOfMatches = 0;
         lastMatchIndex = -1;
-        if (subject is not SlicedString sliced) return false;
+        if (subject.AsSlicedString() is not { } sliced) return false;
         Caches caches = Get(isolate);
         if (!ReferenceEquals(pattern, caches.AtomPattern)) return false;
         SlicedString? cached = caches.AtomSubject;

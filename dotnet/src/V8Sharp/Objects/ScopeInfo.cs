@@ -244,8 +244,8 @@ public sealed partial class ScopeInfo : HeapObject
     {
         if (!HasFunctionName()) return Roots.ReadOnlyRoots.empty_string;
         JSValue name = FunctionName();
-        if (name.HeapObjectOrNull is JSString s && s.Length > 0) return s;
-        if (HasInferredFunctionName && InferredFunctionName().HeapObjectOrNull is JSString inferred) return inferred;
+        if (name.HeapObjectOrNull.AsJSString() is { } s && s.Length > 0) return s;
+        if (HasInferredFunctionName && InferredFunctionName().HeapObjectOrNull.AsJSString() is { } inferred) return inferred;
         return Roots.ReadOnlyRoots.empty_string;
     }
 

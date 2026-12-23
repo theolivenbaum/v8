@@ -289,8 +289,8 @@ public static class WasmObjects
 
     /// <summary>WasmExportedFunction::IsWasmExportedFunction.</summary>
     public static bool IsWasmExportedFunction(JSValue value) =>
-        value.HeapObjectOrNull is JSFunction f && f.Shared.FunctionData is WasmExportedFunctionData;
+        value.HeapObjectOrNull.AsJSFunction() is { } f && f.Shared.FunctionData is WasmExportedFunctionData;
 
     public static WasmExportedFunctionData? GetExportedFunctionData(JSValue value) =>
-        value.HeapObjectOrNull is JSFunction f ? f.Shared.FunctionData as WasmExportedFunctionData : null;
+        value.HeapObjectOrNull.AsJSFunction() is { } f ? f.Shared.FunctionData as WasmExportedFunctionData : null;
 }

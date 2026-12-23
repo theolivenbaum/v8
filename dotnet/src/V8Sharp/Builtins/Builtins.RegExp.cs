@@ -103,7 +103,7 @@ public static partial class BuiltinsRegExp
     /// <summary>HasInitialRegExpMap: the object has %RegExp%'s initial map.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool HasInitialRegExpMap(Isolate isolate, HeapObject? obj) =>
-        obj is JSRegExp regexp && ReferenceEquals(regexp.Map, isolate.NativeContext.RegExpFunction.InitialMap);
+        obj.AsJSRegExp() is { } regexp && ReferenceEquals(regexp.Map, isolate.NativeContext.RegExpFunction.InitialMap);
 
     /// <summary>TaggedIsPositiveSmi on the in-object lastIndex.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -120,7 +120,7 @@ public static partial class BuiltinsRegExp
     internal static bool IsFastRegExpNoPrototype(Isolate isolate, JSValue obj)
     {
         if (isolate.Flags.force_slow_path) return false;
-        return HasInitialRegExpMap(isolate, obj.HeapObjectOrNull) && LastIndexIsPositiveSmi((JSRegExp)obj.Object);
+        return HasInitialRegExpMap(isolate, obj.HeapObjectOrNull) && LastIndexIsPositiveSmi(obj.As<JSRegExp>());
     }
 
     /// <summary>
@@ -136,12 +136,12 @@ public static partial class BuiltinsRegExp
         // conservative here.
         if (!Protectors.IsRegExpSpeciesLookupChainIntact(isolate)) return false;
         if (!HasInitialRegExpMap(isolate, obj.HeapObjectOrNull)) return false;
-        var regexp = (JSRegExp)obj.Object;
+        var regexp = obj.As<JSRegExp>();
         // The smi check is required to omit ToLength(lastIndex) calls with possible
         // user-code execution on the fast path.
         if (!LastIndexIsPositiveSmi(regexp)) return false;
         // Verify the prototype.
-        if (regexp.Map.Prototype is not JSObject prototype) return false;
+        if (regexp.Map.Prototype.AsJSObject() is not { } prototype) return false;
         NativeContext nativeContext = isolate.NativeContext;
         return PrototypeCheckAndBranch(nativeContext, prototype, flags, kExecDescriptor, additionalPropertyToCheck);
     }
@@ -235,7 +235,7 @@ public static partial class BuiltinsRegExp
         if (!HasInitialRegExpMap(isolate, obj.HeapObjectOrNull)) return false;
         var regexp = (JSRegExp)obj.Object;
         // Check the receiver's prototype's map.
-        if (regexp.Map.Prototype is not JSObject proto) return false;
+        if (regexp.Map.Prototype.AsJSObject() is not { } proto) return false;
         Map protoMap = proto.Map;
         if (!ReferenceEquals(protoMap, isolate.NativeContext.RegExpPrototypeMap)) return false;
         // Check that the "exec" method is unmodified.
@@ -256,7 +256,7 @@ public static partial class BuiltinsRegExp
     /// <summary>BranchIfRegExpResult: the object has an initial JSRegExpResult map.</summary>
     static bool IsRegExpResult(Isolate isolate, JSValue obj)
     {
-        if (obj.HeapObjectOrNull is not JSReceiver receiver) return false;
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return false;
         NativeContext nc = isolate.NativeContext;
         return ReferenceEquals(receiver.Map, nc.RegExpResultMap) || ReferenceEquals(receiver.Map, nc.RegExpResultWithIndicesMap);
     }
@@ -266,18 +266,18 @@ public static partial class BuiltinsRegExp
     /// <summary>IsRegExp (ECMA-262 7.2.8).</summary>
     public static bool IsRegExp(Isolate isolate, JSValue obj)
     {
-        if (obj.HeapObjectOrNull is not JSReceiver receiver) return false;
+        if (obj.HeapObjectOrNull.AsJSReceiver() is not { } receiver) return false;
         // Check @match.
         JSValue value = JSReceiver.GetProperty(isolate, receiver, ReadOnlyRoots.match_symbol);
-        if (value.IsUndefined) return receiver is JSRegExp;
+        if (value.IsUndefined) return receiver.AsJSRegExp() is not null;
         // The common path. Symbol.match exists, equals the RegExpPrototypeMatch
         // function (and is thus trueish), and the receiver is a JSRegExp.
         if (ObjectOps.BooleanValue(value))
         {
-            if (receiver is not JSRegExp) isolate.CountUsage("kRegExpMatchIsTrueishOnNonJSRegExp");
+            if (receiver.AsJSRegExp() is null) isolate.CountUsage("kRegExpMatchIsTrueishOnNonJSRegExp");
             return true;
         }
-        if (receiver is JSRegExp) isolate.CountUsage("kRegExpMatchIsFalseishOnJSRegExp");
+        if (receiver.AsJSRegExp() is not null) isolate.CountUsage("kRegExpMatchIsFalseishOnJSRegExp");
         return false;
     }
 
@@ -382,7 +382,7 @@ public static partial class BuiltinsRegExp
             }
             return result;
         }
-        if (receiver is not JSRegExp regexp)
+        if (receiver.AsJSRegExp() is not { } regexp)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, "RegExp.prototype.exec",
                 receiver);
@@ -445,7 +445,7 @@ public static partial class BuiltinsRegExp
     public static JSValue RegExpPrototypeExec(Isolate isolate, in BuiltinArguments args)
     {
         // Ensure {receiver} is a JSRegExp.
-        if (args.Receiver.HeapObjectOrNull is not JSRegExp receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSRegExp() is not { } receiver)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, "RegExp.prototype.exec",
                 args.Receiver);
@@ -569,7 +569,7 @@ public static partial class BuiltinsRegExp
     public static JSValue RegExpPrototypeTest(Isolate isolate, in BuiltinArguments args)
     {
         const string methodName = "RegExp.prototype.test";
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver receiver)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, methodName, args.Receiver);
         }
@@ -587,7 +587,7 @@ public static partial class BuiltinsRegExp
     /// <summary>FlagGetter.</summary>
     static JSValue FlagGetter(Isolate isolate, JSValue receiver, RegExpFlags flag, string? counter, string methodName)
     {
-        if (receiver.HeapObjectOrNull is JSRegExp regexp) return JSValue.FromBoolean((regexp.Flags & flag) != 0);
+        if (receiver.HeapObjectOrNull.AsJSRegExp() is { } regexp) return JSValue.FromBoolean((regexp.Flags & flag) != 0);
         if (!IsReceiverInitialRegExpPrototype(isolate, receiver))
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.RegExpNonRegExp, methodName);
@@ -680,7 +680,7 @@ public static partial class BuiltinsRegExp
     public static JSValue RegExpPrototypeSourceGetter(Isolate isolate, in BuiltinArguments args)
     {
         JSValue receiver = args.Receiver;
-        if (receiver.HeapObjectOrNull is JSRegExp regexp) return regexp.Source;
+        if (receiver.HeapObjectOrNull.AsJSRegExp() is { } regexp) return regexp.Source;
         if (!IsReceiverInitialRegExpPrototype(isolate, receiver))
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.RegExpNonRegExp, "RegExp.prototype.source");
@@ -691,7 +691,7 @@ public static partial class BuiltinsRegExp
     /// <summary>RegExpPrototypeToString (builtins-regexp.cc).</summary>
     public static JSValue RegExpPrototypeToString(Isolate isolate, in BuiltinArguments args)
     {
-        if (args.Receiver.HeapObjectOrNull is not JSReceiver recv)
+        if (args.Receiver.HeapObjectOrNull.AsJSReceiver() is not { } recv)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, "RegExp.prototype.toString",
                 args.Receiver);
@@ -745,7 +745,7 @@ public static partial class BuiltinsRegExp
             }
         }
 
-        if (pattern.HeapObjectOrNull is JSRegExp patternRegExp)
+        if (pattern.HeapObjectOrNull.AsJSRegExp() is { } patternRegExp)
         {
             varPattern = patternRegExp.Data!.OriginalSource;
             if (flags.IsUndefined) varFlags = FlagsGetter(isolate, pattern, true);
@@ -777,7 +777,7 @@ public static partial class BuiltinsRegExp
         JSValue maybeReceiver = args.Receiver;
         JSValue maybePattern = args.AtOrUndefined(1);
         JSValue maybeFlags = args.AtOrUndefined(2);
-        if (maybeReceiver.HeapObjectOrNull is not JSRegExp receiver)
+        if (maybeReceiver.HeapObjectOrNull.AsJSRegExp() is not { } receiver)
         {
             return BuiltinsString.ThrowTypeError(isolate, MessageTemplate.IncompatibleMethodReceiver, "RegExp.prototype.compile",
                 maybeReceiver);
@@ -785,7 +785,7 @@ public static partial class BuiltinsRegExp
         JSValue varFlags = maybeFlags;
         JSValue varPattern = maybePattern;
         // Handle a JSRegExp pattern.
-        if (maybePattern.HeapObjectOrNull is JSRegExp pattern)
+        if (maybePattern.HeapObjectOrNull.AsJSRegExp() is { } pattern)
         {
             // {maybe_flags} must be undefined in this case, otherwise throw.
             if (!maybeFlags.IsUndefined) isolate.ThrowTypeError(MessageTemplate.RegExpFlags);
@@ -938,7 +938,7 @@ public static partial class BuiltinsRegExp
         JSValue value = args.AtOrUndefined(1);
         isolate.CountUsage("kRegExpEscape");
         // 1. If S is not a String, throw a TypeError exception.
-        if (value.HeapObjectOrNull is not JSString str)
+        if (value.HeapObjectOrNull.AsJSString() is not { } str)
         {
             return isolate.ThrowTypeError(MessageTemplate.ArgumentIsNonString, ReadOnlyRoots.input_string);
         }

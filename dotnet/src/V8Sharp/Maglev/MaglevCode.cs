@@ -67,6 +67,49 @@ public static class MaglevFastCalls
         typeof(MaglevFastCall0), typeof(MaglevFastCall1), typeof(MaglevFastCall2), typeof(MaglevFastCall3),
         typeof(MaglevFastCall4), typeof(MaglevFastCall5), typeof(MaglevFastCall6),
     ];
+
+    /// <summary>
+    /// The call entry of a function without optimized code, by arity: the Call
+    /// builtin with the arguments that were passed (FeedbackVector.CallEntry).
+    /// </summary>
+    public static readonly Delegate[] GenericEntries =
+    [
+        new MaglevFastCall0(static (isolate, f, argc, r) => Generic(isolate, f, argc, r, default, default, default, default, default, default)),
+        new MaglevFastCall1(static (isolate, f, argc, r, a0) => Generic(isolate, f, argc, r, a0, default, default, default, default, default)),
+        new MaglevFastCall2(static (isolate, f, argc, r, a0, a1) => Generic(isolate, f, argc, r, a0, a1, default, default, default, default)),
+        new MaglevFastCall3(static (isolate, f, argc, r, a0, a1, a2) => Generic(isolate, f, argc, r, a0, a1, a2, default, default, default)),
+        new MaglevFastCall4(static (isolate, f, argc, r, a0, a1, a2, a3) => Generic(isolate, f, argc, r, a0, a1, a2, a3, default, default)),
+        new MaglevFastCall5(static (isolate, f, argc, r, a0, a1, a2, a3, a4) => Generic(isolate, f, argc, r, a0, a1, a2, a3, a4, default)),
+        new MaglevFastCall6(Generic),
+    ];
+
+    /// <summary>
+    /// Whether a function can be called without the arguments beyond its
+    /// formal parameters: its code does not read them, and it is not a sloppy
+    /// normal function, whose f.arguments does
+    /// (Builtins.FunctionPrototypeLegacyArgumentsGetter). Deviation: V8 always
+    /// pushes every argument, which costs it one store each.
+    /// </summary>
+    public static bool IgnoresExtraArguments(SharedFunctionInfo shared, BytecodeArray bytecode) =>
+        !(shared.Kind == FunctionKind.NormalFunction && shared.LanguageMode == LanguageMode.Sloppy) &&
+        !MaglevCodeGenerator.ReadsActualArguments(bytecode);
+
+    /// <summary>The generic entry with the arity of <paramref name="entry"/>.</summary>
+    public static Delegate GenericEntryLike(Delegate entry) => GenericEntries[Array.IndexOf(DelegateTypes, entry.GetType())];
+
+    static JSValue Generic(Isolate isolate, JSFunction function, int argc, JSValue receiver, JSValue a0, JSValue a1, JSValue a2, JSValue a3,
+        JSValue a4, JSValue a5)
+    {
+        const int mode = (int)ConvertReceiverMode.Any;
+        return argc switch
+        {
+            0 => MaglevCalls.CallWithValues0(isolate, function, receiver, mode),
+            1 => MaglevCalls.CallWithValues1(isolate, function, receiver, a0, mode),
+            2 => MaglevCalls.CallWithValues2(isolate, function, receiver, a0, a1, mode),
+            3 => MaglevCalls.CallWithValues3(isolate, function, receiver, a0, a1, a2, mode),
+            _ => MaglevCalls.CallValuesN(isolate, function, receiver, argc, a0, a1, a2, a3, a4, a5, mode),
+        };
+    }
 }
 
 /// <summary>A frame of a deopt translation.</summary>
@@ -77,7 +120,7 @@ public sealed class DeoptFrameData
     /// <summary>Inlined frames: the call's argument count and kind (for pushing the frame at a deopt).</summary>
     public int Argc;
     public bool IsConstruct;
-    /// <summary>The frame's function; null when the closure is a run-time value spilled at <see cref="ClosureScratchSlot"/>.</summary>
+    /// <summary>An inlined frame's function; null when the closure is a run-time value spilled at <see cref="ClosureScratchSlot"/>, and for the optimized function's own frame, which holds its closure.</summary>
     public JSFunction? Function;
     /// <summary>The scratch slot of the closure of an inlined closure of a feedback cell, or -1.</summary>
     public int ClosureScratchSlot = -1;
@@ -168,6 +211,30 @@ public sealed class MaglevCode
 
     public MaglevCodeEntry Entry { get; internal set; } = null!;
 
+    // The entry for a pushed interpreter frame is a second method beside a
+    // lazy or frameless direct entry, and only calls with more arguments than
+    // parameters use it. A concurrent compile leaves it to RyuJIT until such
+    // calls come (V8Sharp only: V8's code has one body for all calls); until
+    // it is compiled they run the function's lower tier.
+    internal enum FrameEntryState { kReady, kDeferred, kRequested }
+    internal volatile FrameEntryState FrameEntry;
+    int _frameEntryCalls;
+    const int kFrameEntryCallsForCompile = 16;
+
+    /// <summary>Whether <see cref="Entry"/> can run now (for a call about to push a frame for it).</summary>
+    internal bool IsFrameEntryReady(Isolate isolate) => FrameEntry == FrameEntryState.kReady || RequestFrameEntry(isolate);
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    bool RequestFrameEntry(Isolate isolate)
+    {
+        if (FrameEntry == FrameEntryState.kDeferred && ++_frameEntryCalls >= kFrameEntryCallsForCompile)
+        {
+            FrameEntry = FrameEntryState.kRequested;
+            isolate.MaglevConcurrentDispatcher.EnqueueFrameEntry(this);
+        }
+        return false;
+    }
+
     /// <summary>
     /// The direct call entry (a MaglevFastCall delegate of the function's
     /// formal parameter count), or null (OSR code, too many parameters).
@@ -175,12 +242,27 @@ public sealed class MaglevCode
     public Delegate? FastCall;
     /// <summary>The formal parameter count of <see cref="FastCall"/> (-1 without one).</summary>
     public int FastCallArity = -1;
+    /// <summary>
+    /// The most arguments a call through <see cref="FastCall"/> may pass:
+    /// FastCallArity, or any number when nothing can observe the extra ones
+    /// (<see cref="MaglevFastCalls.IgnoresExtraArguments"/>). The entry gets
+    /// at most FastCallArity of them (<see cref="PassedArgc"/>).
+    /// </summary>
+    public int MaxFastArgc = -1;
+
+    /// <summary>The argument count (a construct's sign bit kept) the direct entry gets for a call with <paramref name="argc"/> arguments.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public int PassedArgc(int argc) =>
+        (argc & int.MaxValue) > FastCallArity ? FastCallArity | (argc & int.MinValue) : argc;
 
     /// <summary>How <see cref="FastCall"/> builds the callee's frame (MaglevCodeGenerator).</summary>
     public MaglevDirectEntryKind DirectEntryKind { get; internal set; }
 
     /// <summary>Code::marked_for_deoptimization: activations deoptimize lazily when control returns to them.</summary>
     public bool MarkedForDeoptimization;
+
+    /// <summary>The closure and its context are constants of the code (Code::is_context_specialized).</summary>
+    public bool SpecializedToFunctionContext { get; internal set; }
 
     public DeoptPoint[] DeoptPoints { get; internal set; } = [];
     /// <summary>The code was generated and jitted on the background compile thread.</summary>

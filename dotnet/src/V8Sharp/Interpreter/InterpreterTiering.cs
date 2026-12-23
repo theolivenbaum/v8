@@ -24,15 +24,15 @@ public static class InterpreterTiering
         }
 
         FeedbackCell cell = function.RawFeedbackCell;
-        if (cell.InterruptBudget >= 0) return cell.Value as FeedbackVector;
+        if (cell.InterruptBudget >= 0) return cell.Value.AsFeedbackVector();
 
-        if (function.Shared.FunctionData is not BytecodeArray || ReferenceEquals(cell, FeedbackCell.ManyClosuresCell))
+        if (function.Shared.FunctionData.AsBytecodeArray() is null || ReferenceEquals(cell, FeedbackCell.ManyClosuresCell))
         {
             cell.InterruptBudget = JSFunctionFeedback.kMaxInterruptBudget;
-            return cell.Value as FeedbackVector;
+            return cell.Value.AsFeedbackVector();
         }
 
         isolate.TieringManager.OnInterruptTick(function, codeKind);
-        return function.RawFeedbackCell.Value as FeedbackVector;
+        return function.RawFeedbackCell.Value.AsFeedbackVector();
     }
 }

@@ -142,7 +142,7 @@ public static partial class TemporalBuiltins
     static JSReceiver GetOptionsObject(Isolate isolate, JSValue options, string methodName)
     {
         if (options.IsUndefined) return isolate.Factory.NewJSObjectWithNullProto();
-        if (options.HeapObjectOrNull is JSReceiver receiver) return receiver;
+        if (options.HeapObjectOrNull.AsJSReceiver() is { } receiver) return receiver;
         isolate.ThrowTypeError(MessageTemplate.InvalidArgument);
         return null!;
     }
@@ -176,7 +176,7 @@ public static partial class TemporalBuiltins
     static string ToMonthCode(Isolate isolate, JSValue argument)
     {
         const string kMonthCodeOutOfRange = "Month code out of range.";
-        JSValue mcPrim = argument.HeapObjectOrNull is JSReceiver r
+        JSValue mcPrim = argument.HeapObjectOrNull.AsJSReceiver() is { } r
             ? JSReceiver.ToPrimitive(isolate, r, ToPrimitiveHint.String)
             : argument;
         if (!mcPrim.IsString) ThrowTemporalTypeError(isolate, kMonthCodeOutOfRange);
@@ -198,7 +198,7 @@ public static partial class TemporalBuiltins
     static Overflow ToTemporalOverflowHandleUndefined(Isolate isolate, JSValue options, bool present, string methodName)
     {
         if (!present || options.IsUndefined) return Overflow.Constrain;
-        if (options.HeapObjectOrNull is not JSReceiver receiver)
+        if (options.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             ThrowTemporalTypeError(isolate, kOptionMustBeObject, ReadOnlyRoots.overflow_string);
             return default;
@@ -219,7 +219,7 @@ public static partial class TemporalBuiltins
     static Disambiguation GetTemporalDisambiguationOptionHandleUndefined(Isolate isolate, JSValue options, string methodName)
     {
         if (options.IsUndefined) return Disambiguation.Compatible;
-        if (options.HeapObjectOrNull is not JSReceiver receiver)
+        if (options.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             ThrowTemporalTypeError(isolate, kOptionMustBeObject, isolate.Factory.InternalizeString("disambiguation"));
             return default;
@@ -235,7 +235,7 @@ public static partial class TemporalBuiltins
         OffsetDisambiguation fallback, string methodName)
     {
         if (options.IsUndefined) return fallback;
-        if (options.HeapObjectOrNull is not JSReceiver receiver)
+        if (options.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             ThrowTemporalTypeError(isolate, kOptionMustBeObject, ReadOnlyRoots.offset_string);
             return default;
@@ -541,7 +541,7 @@ public static partial class TemporalBuiltins
     /// <summary>ToOffsetString.</summary>
     static string ToOffsetString(Isolate isolate, JSValue argument)
     {
-        JSValue offsetPrim = argument.HeapObjectOrNull is JSReceiver r
+        JSValue offsetPrim = argument.HeapObjectOrNull.AsJSReceiver() is { } r
             ? JSReceiver.ToPrimitive(isolate, r, ToPrimitiveHint.String)
             : argument;
         if (!offsetPrim.IsString) ThrowTemporalTypeError(isolate, "Offset must be string.");
@@ -561,7 +561,7 @@ public static partial class TemporalBuiltins
     /// <summary>ToTemporalPartialDurationRecord.</summary>
     static PartialDuration ToTemporalPartialDurationRecord(Isolate isolate, JSValue durationLikeObj)
     {
-        if (durationLikeObj.HeapObjectOrNull is not JSReceiver durationLike)
+        if (durationLikeObj.HeapObjectOrNull.AsJSReceiver() is not { } durationLike)
         {
             ThrowTemporalTypeError(isolate, "Must provide a duration.");
             return default;
@@ -601,7 +601,7 @@ public static partial class TemporalBuiltins
     /// <summary>IsPartialTemporalObject.</summary>
     static bool IsPartialTemporalObject(Isolate isolate, JSValue value)
     {
-        if (value.HeapObjectOrNull is not JSReceiver valueRecvr) return false;
+        if (value.HeapObjectOrNull.AsJSReceiver() is not { } valueRecvr) return false;
         if (valueRecvr is JSTemporalPlainDate or JSTemporalPlainDateTime or JSTemporalPlainMonthDay or JSTemporalPlainTime
             or JSTemporalPlainYearMonth or JSTemporalZonedDateTime)
         {
@@ -867,7 +867,7 @@ public static partial class TemporalBuiltins
     {
         if (item.HeapObjectOrNull is JSTemporalInstant instant) return instant.Value;
         if (item.HeapObjectOrNull is JSTemporalZonedDateTime zdt) return Instant.TryNew(zdt.Value.EpochNanoseconds);
-        JSValue itemPrim = item.HeapObjectOrNull is JSReceiver r ? JSReceiver.ToPrimitive(isolate, r, ToPrimitiveHint.String) : item;
+        JSValue itemPrim = item.HeapObjectOrNull.AsJSReceiver() is { } r ? JSReceiver.ToPrimitive(isolate, r, ToPrimitiveHint.String) : item;
         if (!itemPrim.IsString) ThrowTemporalTypeError(isolate, "Instant argument must be Instant or string.");
         return Instant.FromString(itemPrim.As<JSString>().FlatSpan());
     }
@@ -876,7 +876,7 @@ public static partial class TemporalBuiltins
     static PlainTime ToTemporalTime(Isolate isolate, JSValue item, JSValue options, bool hasOptions, string methodName)
     {
         if (!item.IsHeapObject) ThrowTemporalTypeError(isolate, "Time-like argument must be object or string");
-        if (item.HeapObjectOrNull is JSReceiver receiver)
+        if (item.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             PartialTime partial;
             if (receiver is JSTemporalPlainTime time)
@@ -919,7 +919,7 @@ public static partial class TemporalBuiltins
     static PlainDate ToTemporalDate(Isolate isolate, JSValue item, JSValue options, bool hasOptions, string methodName)
     {
         if (!item.IsHeapObject) ThrowTemporalTypeError(isolate, "Date argument must be object or string.");
-        if (item.HeapObjectOrNull is JSReceiver receiver)
+        if (item.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             PlainDate result;
             if (receiver is JSTemporalPlainDate date)
@@ -959,7 +959,7 @@ public static partial class TemporalBuiltins
     static PlainDateTime ToTemporalDateTime(Isolate isolate, JSValue item, JSValue options, bool hasOptions, string methodName)
     {
         if (!item.IsHeapObject) ThrowTemporalTypeError(isolate, "DateTime argument must be object or string.");
-        if (item.HeapObjectOrNull is JSReceiver receiver)
+        if (item.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             PartialDateTime partial;
             if (receiver is JSTemporalPlainDateTime dateTime)
@@ -1007,7 +1007,7 @@ public static partial class TemporalBuiltins
     static PlainYearMonth ToTemporalYearMonth(Isolate isolate, JSValue item, JSValue options, bool hasOptions, string methodName)
     {
         if (!item.IsHeapObject) ThrowTemporalTypeError(isolate, "YearMonth argument must be object or string.");
-        if (item.HeapObjectOrNull is JSReceiver receiver)
+        if (item.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             if (receiver is JSTemporalPlainYearMonth yearMonth)
             {
@@ -1049,7 +1049,7 @@ public static partial class TemporalBuiltins
         string methodName)
     {
         if (!item.IsHeapObject) ThrowTemporalTypeError(isolate, "ZonedDateTime argument must be object or string.");
-        if (item.HeapObjectOrNull is JSReceiver receiver)
+        if (item.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             if (receiver is JSTemporalZonedDateTime zoned)
             {
@@ -1077,7 +1077,7 @@ public static partial class TemporalBuiltins
     static PlainMonthDay ToTemporalMonthDay(Isolate isolate, JSValue item, JSValue options, bool hasOptions, string methodName)
     {
         if (!item.IsHeapObject) ThrowTemporalTypeError(isolate, "MonthDay argument must be object or string.");
-        if (item.HeapObjectOrNull is JSReceiver receiver)
+        if (item.HeapObjectOrNull.AsJSReceiver() is { } receiver)
         {
             if (receiver is JSTemporalPlainMonthDay monthDay)
             {
@@ -1105,7 +1105,7 @@ public static partial class TemporalBuiltins
     {
         if (options.IsUndefined) return default;
         JSString relativeToIdent = isolate.Factory.InternalizeString("relativeTo");
-        if (options.HeapObjectOrNull is not JSReceiver optionsReceiver)
+        if (options.HeapObjectOrNull.AsJSReceiver() is not { } optionsReceiver)
         {
             ThrowTemporalTypeError(isolate, kOptionMustBeObject, relativeToIdent);
             return default;
@@ -1113,7 +1113,7 @@ public static partial class TemporalBuiltins
         JSValue value = JSReceiver.GetProperty(isolate, optionsReceiver, relativeToIdent);
         if (value.IsUndefined) return default;
         if (!value.IsHeapObject) ThrowTemporalTypeError(isolate, "relativeTo must be object or string.");
-        if (value.HeapObjectOrNull is JSReceiver valueReceiver)
+        if (value.HeapObjectOrNull.AsJSReceiver() is { } valueReceiver)
         {
             if (valueReceiver is JSTemporalZonedDateTime zoned) return new RelativeTo(null, zoned.Value);
             if (valueReceiver is JSTemporalPlainDate date) return new RelativeTo(date.Value, null);
@@ -1197,7 +1197,7 @@ public static partial class TemporalBuiltins
             JSReceiver.CreateDataProperty(isolate, obj, isolate.Factory.InternalizeString(key), arg, ShouldThrow.ThrowOnError);
             return obj;
         }
-        if (arg.HeapObjectOrNull is not JSReceiver receiver)
+        if (arg.HeapObjectOrNull.AsJSReceiver() is not { } receiver)
         {
             ThrowTemporalTypeError(isolate, notObjectMessage);
             return null!;

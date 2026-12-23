@@ -21,10 +21,9 @@ public static class Execution
     public static JSValue Call(Isolate isolate, JSValue callable, JSValue receiver, ReadOnlySpan<JSValue> args)
     {
         isolate.StackGuard.StackCheck(isolate);
+        if (callable.HeapObjectOrNull.AsJSFunction() is { } jsFunction) return CallFunction(isolate, jsFunction, receiver, args);
         switch (callable.HeapObjectOrNull)
         {
-            case JSFunction function:
-                return CallFunction(isolate, function, receiver, args);
             case JSBoundFunction bound:
                 return CallBoundFunction(isolate, bound, args);
             case JSProxy proxy when proxy.Map.IsCallable:
@@ -137,7 +136,7 @@ public static class Execution
     public static JSValue New(Isolate isolate, JSValue constructor, JSValue newTarget, ReadOnlySpan<JSValue> args)
     {
         isolate.StackGuard.StackCheck(isolate);
-        if (constructor.HeapObjectOrNull is JSReceiver receiver && receiver.Map.IsConstructor)
+        if (constructor.HeapObjectOrNull.AsJSReceiver() is { } receiver && receiver.Map.IsConstructor)
         {
             switch (receiver)
             {

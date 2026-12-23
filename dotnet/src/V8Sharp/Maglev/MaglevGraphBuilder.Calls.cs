@@ -133,7 +133,7 @@ public sealed partial class MaglevGraphBuilder
             }
             // TryReduceBuiltin's Function.prototype.call (ReduceFunctionPrototypeCall).
             if (target.Shared.BuiltinId == Builtins.Builtin.FunctionPrototypeCall && mode != ConvertReceiverMode.NullOrUndefined &&
-                TryReduceFunctionPrototypeCall(receiver, args, nexus) is { } called)
+                TryReduceFunctionPrototypeCall(target, receiver, args, nexus) is { } called)
             {
                 SetAccumulator(called);
                 return;
@@ -289,7 +289,7 @@ public sealed partial class MaglevGraphBuilder
     /// inlined or called directly (ReduceCallForConstant), any other f takes
     /// the generic call with the arguments as values.
     /// </summary>
-    ValueNode? TryReduceFunctionPrototypeCall(ValueNode function, ValueNode[] args, FeedbackNexus nexus)
+    ValueNode? TryReduceFunctionPrototypeCall(JSFunction call, ValueNode function, ValueNode[] args, FeedbackNexus nexus)
     {
         ValueNode receiver = args.Length > 0 ? GetTaggedValue(args[0]) : GetRootConstant(RootIndex.kUndefinedValue);
         ConvertReceiverMode mode = args.Length > 0 ? ConvertReceiverMode.Any : ConvertReceiverMode.NullOrUndefined;
@@ -301,9 +301,8 @@ public sealed partial class MaglevGraphBuilder
             if (TryBuildDirectCall(f, receiver, rest, Register.InvalidValue(), mode) is { } direct) return direct;
             return BuildCallKnownJSFunction(f, receiver, rest, Register.InvalidValue(), mode);
         }
-        // (Another receiver of call only when it is known to be a function: the
-        // call builtin's TypeError for a receiver that is not callable is its own.)
-        if (function.Representation != ValueRepresentation.kTagged || !NodeTypes.Is(function.Type, NodeType.kJSFunction)) return null;
+        if (function.Representation != ValueRepresentation.kTagged) return null;
+        if (!NodeTypes.Is(function.Type, NodeType.kJSFunction)) return BuildFunctionPrototypeCall(call, function, receiver, rest);
         return BuildCall(function, receiver, rest, Register.InvalidValue(), mode);
     }
 
@@ -480,9 +479,12 @@ public sealed partial class MaglevGraphBuilder
         if (formal > MaglevFastCalls.kMaxArity) return null;
         // The direct entry's arity (MaglevCodeGenerator.DefineFastCallEntry).
         if (MaglevCodeGenerator.ReadsActualArguments(bytecode)) formal = MaglevFastCalls.kMaxArity;
-        if (args.Length > formal) return null;
-        // The slow path takes the arguments from consecutive registers or as values.
-        if (!argsFirst.IsValid && args.Length > 3) return null;
+        if (args.Length > formal)
+        {
+            // (The extra arguments are evaluated; nothing can observe them.)
+            if (!MaglevFastCalls.IgnoresExtraArguments(shared, bytecode)) return null;
+            args = args[..formal];
+        }
         var info = new KnownCallInfo
         {
             Target = target,
@@ -490,7 +492,6 @@ public sealed partial class MaglevGraphBuilder
             FormalCount = formal,
             Argc = args.Length,
             Mode = mode,
-            ArgsFirst = args.Length == 0 ? Register.InvalidValue() : argsFirst,
         };
         var inputs = new List<ValueNode>(args.Length + 2) { GetTaggedValue(receiver) };
         foreach (ValueNode arg in args) inputs.Add(GetTaggedValue(arg));
@@ -614,8 +615,28 @@ public sealed partial class MaglevGraphBuilder
                     if (args.Length != 1) return null;
                     return CallMaglev("StringFromCharCode", [GetTruncatedInt32ForToNumber(args[0], NodeType.kNumberOrOddball)],
                         [BuiltinArg.Isolate, BuiltinArg.In(0)], OpProperties.kNone, type: NodeType.kString);
+                case Builtin.StringPrototypeSlice:
+                    return TryReduceStringPrototypeSlice(receiver, args);
+                case Builtin.StringPrototypeSubstring:
+                    return TryReduceStringPrototypeSubstring(receiver, args);
+                case Builtin.StringPrototypeCharAt:
+                    return TryReduceStringPrototypeCharAt(receiver, args);
+                case Builtin.StringPrototypeIndexOf:
+                case Builtin.StringPrototypeIncludes:
+                    return TryReduceStringPrototypeIndexOfIncludes(receiver, args, id == Builtin.StringPrototypeIncludes);
+                case Builtin.ArrayIsArray:
+                    return TryReduceArrayIsArray(args);
+                case Builtin.ArrayIndexOf:
+                    return CallWithFastPath("ArrayIndexOf", target, receiver, args, NodeType.kUnknown);
+                case Builtin.ArrayIncludes:
+                    return CallWithFastPath("ArrayIncludes", target, receiver, args, NodeType.kUnknown);
+                case Builtin.RegExpPrototypeTest:
+                    return CallWithFastPath("RegExpPrototypeTest", target, receiver, args, NodeType.kUnknown);
                 case Builtin.ArrayPrototypePush:
-                    return TryReduceArrayPrototypePush(receiver, args);
+                    return TryReduceArrayPrototypePush(receiver, args) ?? CallWithFastPath("ArrayPush", target, receiver, args, NodeType.kUnknown);
+                case Builtin.ArrayPrototypeShift:
+                    if (receiver.Representation != ValueRepresentation.kTagged) return null;
+                    return CallReduced("ArrayShift", [GetConstant(target), receiver], NodeType.kUnknown, OpProperties.kGenericCall);
                 case Builtin.ArrayPrototypePop:
                     return TryReduceArrayPrototypePop(receiver);
                 case Builtin.MathPow:

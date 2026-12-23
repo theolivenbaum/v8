@@ -743,8 +743,8 @@ public static class TypedArrayElementsOps
         // Null prototypes are OK - we don't need to do prototype chain lookups on
         // them.
         if (sourceProto is null) return false;
-        if (sourceProto is JSProxy) return true;
-        if (sourceProto is JSObject && !ReferenceEquals(sourceProto, isolate.NativeContext.InitialArrayPrototype)) return true;
+        if (sourceProto.AsJSProxy() is not null) return true;
+        if (sourceProto.AsJSObject() is not null && !ReferenceEquals(sourceProto, isolate.NativeContext.InitialArrayPrototype)) return true;
         return !Protectors.IsNoElementsIntact(isolate);
     }
 
@@ -794,7 +794,7 @@ public static class TypedArrayElementsOps
             case ElementsKind.PACKED_DOUBLE_ELEMENTS:
             case ElementsKind.HOLEY_DOUBLE_ELEMENTS:
             {
-                if (source.Elements is not FixedDoubleArray sourceStore)
+                if (source.Elements.AsFixedDoubleArray() is not { } sourceStore)
                 {
                     // An empty double array has an empty FixedArray backing store.
                     return n == 0;
@@ -883,7 +883,7 @@ public static class TypedArrayElementsOps
         if (length == 0) return;
 
         // All conversions from TypedArrays can be done without allocation.
-        if (source.HeapObjectOrNull is JSTypedArray sourceTa)
+        if (source.HeapObjectOrNull.AsJSTypedArray() is { } sourceTa)
         {
             Debug.Assert(!destination.WasDetached);
             bool sourceIsBigInt = ElementsKinds.IsBigIntTypedArrayElementsKind(sourceTa.Kind);
@@ -896,7 +896,7 @@ public static class TypedArrayElementsOps
                 return;
             }
         }
-        else if (source.HeapObjectOrNull is JSArray sourceArray)
+        else if (source.HeapObjectOrNull.AsJSArray() is { } sourceArray)
         {
             Debug.Assert(!destination.WasDetached);
             // Fast cases for packed numbers kinds where we don't need to allocate.

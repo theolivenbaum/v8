@@ -48,7 +48,7 @@ public static class GCExtension
             // change what V8Sharp collects.
             ObjectOps.GetProperty(isolate, options, isolate.Factory.InternalizeString("type"));
             JSValue execution = ObjectOps.GetProperty(isolate, options, isolate.Factory.InternalizeString("execution"));
-            async = execution.HeapObjectOrNull is JSString s && s.ToString() == "async";
+            async = execution.HeapObjectOrNull.AsJSString() is { } s && s.ToString() == "async";
         }
         if (!async)
         {

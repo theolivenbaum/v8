@@ -88,6 +88,9 @@ public sealed class LoadHandler : HeapObject
     /// <summary>A kConstantFromPrototype handler that needs no lookup on the start object (the inline case for methods).</summary>
     public readonly bool IsPrototypeConstant;
 
+    /// <summary>A kNonExistent handler that needs no lookup on the start object: undefined while it is valid.</summary>
+    public readonly bool IsNonExistent;
+
     /// <summary>
     /// The field index of a kField handler for a holder on the prototype chain
     /// that needs no lookup on the start object, else -1 (methods of prototypes
@@ -118,6 +121,7 @@ public sealed class LoadHandler : HeapObject
         ElementsKind = elementsKind;
         OwnFieldIndex = kind == Kind.kField && holder is null ? fieldIndex : -1;
         IsPrototypeConstant = kind == Kind.kConstantFromPrototype && !lookupOnLookupStartObject;
+        IsNonExistent = kind == Kind.kNonExistent && !lookupOnLookupStartObject;
         PrototypeFieldIndex = kind == Kind.kField && holder is not null && !lookupOnLookupStartObject ? fieldIndex : -1;
         FastElementsMode = kind == Kind.kElement && ElementsKinds.IsFastElementsKind(elementsKind)
             ? ElementsKinds.IsDoubleElementsKind(elementsKind) ? (byte)2 : (byte)1

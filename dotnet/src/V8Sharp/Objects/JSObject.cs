@@ -18,7 +18,7 @@ public abstract partial class JSReceiver
     {
         // A wasm object is not a JSObject in V8: it takes the slow path,
         // whose PreventExtensions throws.
-        if (receiver is JSObject obj && !Map.IsWasmObjectMap(obj.Map))
+        if (receiver.AsJSObject() is { } obj && !Map.IsWasmObjectMap(obj.Map))
         {
             if (!obj.HasSloppyArgumentsElements && obj is not JSModuleNamespace)
             {
@@ -105,7 +105,7 @@ public abstract partial class JSReceiver
     /// <summary>JSReceiver::PreventExtensions.</summary>
     public static bool PreventExtensions(Isolate isolate, JSReceiver obj, ShouldThrow shouldThrow)
     {
-        if (obj is JSProxy proxy) return JSProxy.PreventExtensions(isolate, proxy, shouldThrow);
+        if (obj.AsJSProxy() is { } proxy) return JSProxy.PreventExtensions(isolate, proxy, shouldThrow);
         if (Map.IsWasmObjectMap(obj.Map))
         {
             return ObjectOps.ReturnFailure(isolate, ShouldThrow.ThrowOnError, MessageTemplate.WasmObjectsAreOpaque);
@@ -116,7 +116,7 @@ public abstract partial class JSReceiver
     /// <summary>JSReceiver::IsExtensible.</summary>
     public static bool IsExtensible(Isolate isolate, JSReceiver obj)
     {
-        if (obj is JSProxy proxy) return JSProxy.IsExtensible(isolate, proxy);
+        if (obj.AsJSProxy() is { } proxy) return JSProxy.IsExtensible(isolate, proxy);
         return JSObject.IsExtensible(isolate, (JSObject)obj);
     }
 
@@ -128,9 +128,10 @@ public abstract partial class JSReceiver
     /// <summary>JSReceiver::ToPrimitive (ES #sec-toprimitive, steps for an object input).</summary>
     public static JSValue ToPrimitive(Isolate isolate, JSReceiver receiver, ToPrimitiveHint hint = ToPrimitiveHint.Default)
     {
-        JSValue exoticToPrim = ObjectOps.GetMethod(isolate, receiver, ReadOnlyRoots.to_primitive_symbol);
-        if (!exoticToPrim.IsUndefined)
+        JSValue exoticToPrim = GetProperty(isolate, receiver, ReadOnlyRoots.to_primitive_symbol);
+        if (!exoticToPrim.IsNullOrUndefined)
         {
+            if (!ObjectOps.IsCallable(exoticToPrim)) ThrowToPrimitiveNotCallable(isolate, receiver, exoticToPrim);
             JSValue hintString = ToPrimitiveHintString(hint);
             JSValue result = Execution.Call(isolate, exoticToPrim, receiver, [hintString]);
             if (ObjectOps.IsPrimitive(result)) return result;
@@ -138,6 +139,25 @@ public abstract partial class JSReceiver
         }
         return OrdinaryToPrimitive(isolate, receiver,
             hint == ToPrimitiveHint.String ? OrdinaryToPrimitiveHint.String : OrdinaryToPrimitiveHint.Number);
+    }
+
+    /// <summary>
+    /// V8 has ToPrimitive twice: JSReceiver::ToPrimitive, which C++ builtins use,
+    /// fails in Object::GetMethod, and the Torque builtins NonPrimitiveToPrimitive_*,
+    /// which everything else uses, fail when they call the method.
+    /// </summary>
+    static void ThrowToPrimitiveNotCallable(Isolate isolate, JSReceiver receiver, JSValue method)
+    {
+        if (isolate.Frames is { } frames && frames.TryGetFrame(0, out JavaScriptFrameSummary top) &&
+            top.Function.Shared.HasBuiltinId &&
+            // The slow path of parseInt is the runtime function StringParseInt.
+            (Builtins.BuiltinRegistry.KindOf(top.Function.Shared.BuiltinId) == Builtins.BuiltinKind.CPP ||
+             top.Function.Shared.BuiltinId == Builtins.Builtin.NumberParseInt))
+        {
+            isolate.Throw(isolate.Factory.NewTypeError(MessageTemplate.PropertyNotFunction, method,
+                ReadOnlyRoots.to_primitive_symbol, receiver));
+        }
+        isolate.Throw(ErrorUtils.NewCalledNonCallableError(isolate, method));
     }
 
     /// <summary>Factory::ToPrimitiveHintString.</summary>
@@ -212,7 +232,7 @@ public abstract partial class JSReceiver
         {
             var index = new InternalIndex(i);
             Name nextKey = descriptors.GetKey(index);
-            if (nextKey is not JSString) continue;
+            if (nextKey.AsJSString() is null) continue;
             JSValue propValue;
 
             // Directly decode from the descriptor array if |from| did not change shape.
@@ -329,7 +349,7 @@ public abstract partial class JSReceiver
         {
             return ObjectOps.ReturnFailure(isolate, shouldThrow, MessageTemplate.WasmObjectsAreOpaque);
         }
-        if (obj is JSProxy proxy)
+        if (obj.AsJSProxy() is { } proxy)
         {
             if (!value.IsJSReceiver && !value.IsNull)
             {
@@ -359,7 +379,7 @@ public abstract partial class JSReceiver
         for (var iter = new PrototypeIterator(isolate, this, WhereToStart.StartAtReceiver); !iter.IsAtEnd;
              iter.AdvanceIgnoringProxies())
         {
-            if (iter.GetCurrent() is JSProxy) return true;
+            if (iter.GetCurrent().AsJSProxy() is not null) return true;
         }
         return false;
     }
@@ -682,7 +702,7 @@ public partial class JSObject
     {
         Debug.Assert(!obj.HasFastProperties);
 
-        if (obj is JSGlobalObject globalObj)
+        if (obj.AsJSGlobalObject() is { } globalObj)
         {
             GlobalDictionary dictionary = globalObj.GlobalDictionary;
             InternalIndex entry = dictionary.FindEntry(name);
@@ -890,9 +910,9 @@ public partial class JSObject
     static void MigrateFastToSlow(Isolate isolate, JSObject obj, Map newMap, int expectedAdditionalProperties)
     {
         // The global object is always normalized.
-        Debug.Assert(obj is not JSGlobalObject);
+        Debug.Assert(obj.AsJSGlobalObject() is null);
         // JSGlobalProxy must never be normalized
-        Debug.Assert(obj is not JSGlobalProxy);
+        Debug.Assert(obj.AsJSGlobalProxy() is null);
 
         Map map = obj.Map;
 
@@ -1160,7 +1180,7 @@ public partial class JSObject
 
                     // Special handling for AccessorInfo, which behaves like a data
                     // property.
-                    if (accessors is AccessorInfo && handling == AccessorInfoHandling.DONT_FORCE_FIELD)
+                    if (accessors.AsAccessorInfo() is not null && handling == AccessorInfoHandling.DONT_FORCE_FIELD)
                     {
                         PropertyAttributes currentAttributes = it.PropertyAttributes();
                         // Update the attributes before calling the setter. The setter may
@@ -1212,7 +1232,7 @@ public partial class JSObject
     /// <summary>JSObject::SetOwnElementIgnoreAttributes.</summary>
     public static JSValue SetOwnElementIgnoreAttributes(Isolate isolate, JSObject obj, ulong index, JSValue value, PropertyAttributes attributes)
     {
-        Debug.Assert(obj is not JSTypedArray);
+        Debug.Assert(obj.AsJSTypedArray() is null);
         var it = new LookupIterator(isolate, obj, index, obj, LookupIterator.Configuration.OWN);
         DefineOwnPropertyIgnoreAttributes(ref it, value, attributes, ShouldThrow.ThrowOnError);
         return value;
@@ -1249,7 +1269,7 @@ public partial class JSObject
     public static void MigrateSlowToFast(Isolate isolate, JSObject obj, int unusedPropertyFields, string reason)
     {
         if (obj.HasFastProperties) return;
-        Debug.Assert(obj is not JSGlobalObject);
+        Debug.Assert(obj.AsJSGlobalObject() is null);
 
         NameDictionary dictionary = obj.PropertyDictionary;
         int numberOfElements = dictionary.NumberOfElements;
@@ -1384,7 +1404,7 @@ public partial class JSObject
         {
             FixedArrayBase elements = obj.Elements;
             if (isSloppyArguments) elements = ((SloppyArgumentsElements)elements).Arguments;
-            if (elements is NumberDictionary existing) return existing;
+            if (elements.AsNumberDictionary() is { } existing) return existing;
         }
 
         NumberDictionary dictionary = obj.GetElementsAccessor().Normalize(isolate, obj);
@@ -1437,7 +1457,7 @@ public partial class JSObject
             PropertyDetails details = dict.DetailsAt(entry);
             if (details.IsConfigurable) return false;
             if (level == IntegrityLevel.FROZEN &&
-                (details.Kind == PropertyKind.Data || dict.ValueAt(entry).HeapObjectOrNull is AccessorInfo) &&
+                (details.Kind == PropertyKind.Data || dict.ValueAt(entry).HeapObjectOrNull.AsAccessorInfo() is not null) &&
                 !details.IsReadOnly)
             {
                 return false;
@@ -1457,7 +1477,7 @@ public partial class JSObject
             PropertyDetails details = dict.DetailsAt(entry);
             if (details.IsConfigurable) return false;
             if (level == IntegrityLevel.FROZEN &&
-                (details.Kind == PropertyKind.Data || dict.ValueAt(entry).HeapObjectOrNull is AccessorInfo) &&
+                (details.Kind == PropertyKind.Data || dict.ValueAt(entry).HeapObjectOrNull.AsAccessorInfo() is not null) &&
                 !details.IsReadOnly)
             {
                 return false;
@@ -1475,7 +1495,7 @@ public partial class JSObject
             PropertyDetails details = dict.DetailsAt(entry);
             if (details.IsConfigurable) return false;
             if (level == IntegrityLevel.FROZEN &&
-                (details.Kind == PropertyKind.Data || dict.ValueAt(entry).HeapObjectOrNull is AccessorInfo) &&
+                (details.Kind == PropertyKind.Data || dict.ValueAt(entry).HeapObjectOrNull.AsAccessorInfo() is not null) &&
                 !details.IsReadOnly)
             {
                 return false;
@@ -1497,7 +1517,7 @@ public partial class JSObject
             PropertyDetails details = descriptors.GetDetails(idx);
             if (details.IsConfigurable) return false;
             if (level == IntegrityLevel.FROZEN &&
-                (details.Kind == PropertyKind.Data || descriptors.GetStrongValue(idx).HeapObjectOrNull is AccessorInfo) &&
+                (details.Kind == PropertyKind.Data || descriptors.GetStrongValue(idx).HeapObjectOrNull.AsAccessorInfo() is not null) &&
                 !details.IsReadOnly)
             {
                 return false;
@@ -1509,7 +1529,7 @@ public partial class JSObject
     static bool TestPropertiesIntegrityLevel(JSObject obj, IntegrityLevel level)
     {
         if (obj.HasFastProperties) return TestFastPropertiesIntegrityLevel(obj.Map, level);
-        if (obj is JSGlobalObject global) return TestDictionaryPropertiesIntegrityLevel(global.GlobalDictionary, level);
+        if (obj.AsJSGlobalObject() is { } global) return TestDictionaryPropertiesIntegrityLevel(global.GlobalDictionary, level);
         return TestDictionaryPropertiesIntegrityLevel(obj.PropertyDictionary, level);
     }
 
@@ -1571,7 +1591,7 @@ public partial class JSObject
 
         if (!obj.Map.IsExtensible) return true;
 
-        if (obj is JSGlobalProxy)
+        if (obj.AsJSGlobalProxy() is not null)
         {
             var iter = new PrototypeIterator(isolate, obj);
             if (iter.IsAtEnd) return true;
@@ -1609,7 +1629,7 @@ public partial class JSObject
     public static bool IsExtensible(Isolate isolate, JSObject obj)
     {
         if (FailsAccessCheck(isolate, obj)) return true;
-        if (obj is JSGlobalProxy)
+        if (obj.AsJSGlobalProxy() is not null)
         {
             var iter = new PrototypeIterator(isolate, obj);
             if (iter.IsAtEnd) return false;
@@ -1621,7 +1641,7 @@ public partial class JSObject
     /// <summary>JSObject::ReadFromOptionsBag.</summary>
     public static JSValue ReadFromOptionsBag(JSValue options, JSString optionName, Isolate isolate)
     {
-        if (options.HeapObjectOrNull is JSReceiver jsOptions) return GetProperty(isolate, jsOptions, optionName);
+        if (options.HeapObjectOrNull.AsJSReceiver() is { } jsOptions) return GetProperty(isolate, jsOptions, optionName);
         return JSValue.Undefined;
     }
 
@@ -1631,7 +1651,7 @@ public partial class JSObject
         // READ_ONLY is an invalid attribute for JS setters/getters.
         if ((attributes & PropertyAttributes.READ_ONLY) != 0 && details.Kind == PropertyKind.Accessor)
         {
-            if (value.HeapObjectOrNull is AccessorPair) attrs &= ~PropertyAttributes.READ_ONLY;
+            if (value.HeapObjectOrNull.AsAccessorPair() is not null) attrs &= ~PropertyAttributes.READ_ONLY;
         }
         return details.CopyAddAttributes(attrs);
     }
@@ -1676,7 +1696,7 @@ public partial class JSObject
         NumberDictionary? newElementDictionary = null;
         if (!obj.HasTypedArrayOrRabGsabTypedArrayElements && !obj.HasDictionaryElements && !obj.HasSlowStringWrapperElements)
         {
-            uint length = obj is JSArray array ? (uint)array.Length.Number : (uint)obj.Elements.Length;
+            uint length = obj.AsJSArray() is { } array ? (uint)array.Length.Number : (uint)obj.Elements.Length;
             newElementDictionary = length == 0
                 ? ReadOnlyRoots.empty_slow_element_dictionary
                 : obj.GetElementsAccessor().Normalize(isolate, obj);
@@ -1708,7 +1728,7 @@ public partial class JSObject
             if (attrs != PropertyAttributes.FROZEN && ElementsKinds.IsSealedElementsKind(oldElementsKind)) return true;
         }
 
-        if (obj is JSGlobalProxy)
+        if (obj.AsJSGlobalProxy() is not null)
         {
             var iter = new PrototypeIterator(isolate, obj);
             if (iter.IsAtEnd) return true;
@@ -1793,7 +1813,7 @@ public partial class JSObject
 
             if (attrs != PropertyAttributes.NONE)
             {
-                if (obj is JSGlobalObject global)
+                if (obj.AsJSGlobalObject() is { } global)
                 {
                     ApplyAttributesToDictionary(isolate, global.GlobalDictionary, attrs);
                 }
@@ -1853,7 +1873,7 @@ public partial class JSObject
             case ElementsKind.PACKED_DOUBLE_ELEMENTS:
             case ElementsKind.SHARED_ARRAY_ELEMENTS:
             {
-                uint length = this is JSArray array ? (uint)array.Length.Number : (uint)Elements.Length;
+                uint length = this.AsJSArray() is { } array ? (uint)array.Length.Number : (uint)Elements.Length;
                 return length > 0;
             }
             case ElementsKind.HOLEY_SMI_ELEMENTS:
@@ -1863,7 +1883,7 @@ public partial class JSObject
             case ElementsKind.HOLEY_ELEMENTS:
             {
                 var elements = (FixedArray)Elements;
-                uint length = this is JSArray array ? (uint)array.Length.Number : (uint)elements.Length;
+                uint length = this.AsJSArray() is { } array ? (uint)array.Length.Number : (uint)elements.Length;
                 for (int i = 0; i < length; i++)
                 {
                     if (!elements.IsTheHole(i)) return true;
@@ -1872,7 +1892,7 @@ public partial class JSObject
             }
             case ElementsKind.HOLEY_DOUBLE_ELEMENTS:
             {
-                uint length = this is JSArray array ? (uint)array.Length.Number : (uint)Elements.Length;
+                uint length = this.AsJSArray() is { } array ? (uint)array.Length.Number : (uint)Elements.Length;
                 // Zero-length arrays would use the empty FixedArray...
                 if (length == 0) return false;
                 // ...so only cast to FixedDoubleArray otherwise.
@@ -2011,7 +2031,7 @@ public partial class JSObject
             }
             return JSValue.Undefined;
         }
-        if (this is JSGlobalObject global)
+        if (this.AsJSGlobalObject() is { } global)
         {
             GlobalDictionary dict = global.GlobalDictionary;
             for (int i = 0; i < dict.Capacity; i++)
@@ -2028,22 +2048,22 @@ public partial class JSObject
     // ---- Prototypes -----------------------------------------------------------------
 
     /// <summary>IsJSObjectThatCanBeTrackedAsPrototype (object-predicates-inl.h): no shared-space objects in V8Sharp.</summary>
-    public static bool IsJSObjectThatCanBeTrackedAsPrototype(JSValue obj) => obj.HeapObjectOrNull is JSObject;
+    public static bool IsJSObjectThatCanBeTrackedAsPrototype(JSValue obj) => obj.HeapObjectOrNull.AsJSObject() is not null;
 
-    public static bool IsJSObjectThatCanBeTrackedAsPrototype(HeapObject? obj) => obj is JSObject;
+    public static bool IsJSObjectThatCanBeTrackedAsPrototype(HeapObject? obj) => obj.AsJSObject() is not null;
 
     /// <summary>IsAnyObjectThatCanBeTrackedAsPrototype (no Wasm objects in V8Sharp).</summary>
-    public static bool IsAnyObjectThatCanBeTrackedAsPrototype(HeapObject? obj) => obj is JSObject;
+    public static bool IsAnyObjectThatCanBeTrackedAsPrototype(HeapObject? obj) => obj.AsJSObject() is not null;
 
     /// <summary>JSObject::MakePrototypesFast.</summary>
     public static void MakePrototypesFast(JSValue receiver, WhereToStart whereToStart, Isolate isolate)
     {
-        if (receiver.HeapObjectOrNull is not JSReceiver r) return;
+        if (receiver.HeapObjectOrNull.AsJSReceiver() is not { } r) return;
         for (var iter = new PrototypeIterator(isolate, r, whereToStart); !iter.IsAtEnd; iter.Advance())
         {
             JSReceiver? current = iter.GetCurrent();
             if (!IsJSObjectThatCanBeTrackedAsPrototype(current)) return;
-            var currentObj = (JSObject)current!;
+            JSObject currentObj = current.AsJSObject()!;
             Map currentMap = currentObj.Map;
             if (currentMap.IsPrototypeMap)
             {
@@ -2059,7 +2079,7 @@ public partial class JSObject
     static bool PrototypeBenefitsFromNormalization(Isolate isolate, JSObject obj)
     {
         if (!obj.HasFastProperties) return false;
-        if (obj is JSGlobalProxy) return false;
+        if (obj.AsJSGlobalProxy() is not null) return false;
         // TODO(v8:11248) make bootstrapper create dict mode prototypes, too?
         if (isolate.BootstrapperActive) return false;
         return !obj.Map.IsPrototypeMap || !obj.Map.ShouldBeFastPrototypeMap;
@@ -2068,7 +2088,7 @@ public partial class JSObject
     /// <summary>JSObject::OptimizeAsPrototype.</summary>
     public static void OptimizeAsPrototype(Isolate isolate, JSObject obj, bool enableSetupMode = true)
     {
-        if (obj is JSGlobalObject) return;
+        if (obj.AsJSGlobalObject() is not null) return;
 
         if (obj.Map.IsPrototypeMap)
         {
@@ -2106,7 +2126,7 @@ public partial class JSObject
             // from the same context if undetectable from JS. This is to avoid keeping
             // memory alive unnecessarily.
             HeapObject? maybeConstructor = newMap.GetConstructorRaw();
-            if (maybeConstructor is JSFunction constructor)
+            if (maybeConstructor.AsJSFunction() is { } constructor)
             {
                 NativeContext context = constructor.NativeContext;
                 newMap.SetConstructor(context.ObjectFunction);
@@ -2124,10 +2144,7 @@ public partial class JSObject
         OptimizeAsPrototype(isolate, obj);
     }
 
-    /// <summary>
-    /// JSObject::LazyRegisterPrototypeUser. Deviation: the registry holds the
-    /// user maps strongly (V8's WeakArrayList holds them weakly).
-    /// </summary>
+    /// <summary>JSObject::LazyRegisterPrototypeUser.</summary>
     public static void LazyRegisterPrototypeUser(Map user, Isolate isolate)
     {
         // Contract: In line with InvalidatePrototypeChains()'s requirements,
@@ -2146,18 +2163,14 @@ public partial class JSObject
             if (!IsAnyObjectThatCanBeTrackedAsPrototype(maybeProto)) continue;
             JSReceiver proto = maybeProto!;
             PrototypeInfo protoInfo = Map.GetOrCreatePrototypeInfo(proto, isolate);
-            List<Map?> registry = protoInfo.PrototypeUsers ??= [];
-            int slot = registry.IndexOf(null);
-            if (slot < 0)
+            PrototypeUsers registry = protoInfo.PrototypeUsers ??= new PrototypeUsers();
+            // (An info can move to another map of its object.)
+            if (currentUserInfo.UserReference is not { } reference || !reference.TryGetTarget(out Map? referenced) ||
+                !ReferenceEquals(referenced, currentUser))
             {
-                slot = registry.Count;
-                registry.Add(currentUser);
+                currentUserInfo.UserReference = reference = new WeakReference<Map>(currentUser);
             }
-            else
-            {
-                registry[slot] = currentUser;
-            }
-            currentUserInfo.RegistrySlot = slot;
+            currentUserInfo.RegistrySlot = registry.Add(reference);
 
             currentUser = proto.Map;
             currentUserInfo = protoInfo;
@@ -2186,8 +2199,7 @@ public partial class JSObject
         if (slot == PrototypeInfo.UNREGISTERED) return false;
         // User knows its registry slot, prototype info and user registry must exist.
         PrototypeInfo protoInfo = prototype.Map.PrototypeInfo!;
-        List<Map?> prototypeUsers = protoInfo.PrototypeUsers!;
-        prototypeUsers[slot] = null;  // PrototypeUsers::MarkSlotEmpty
+        protoInfo.PrototypeUsers!.MarkSlotEmpty(slot);
         return true;
     }
 
@@ -2234,12 +2246,12 @@ public partial class JSObject
             InvalidateOnePrototypeValidityCellInternal(map);
 
             if (!map.TryGetPrototypeInfo(out PrototypeInfo protoInfo)) return;
-            List<Map?>? prototypeUsers = protoInfo.PrototypeUsers;
+            PrototypeUsers? prototypeUsers = protoInfo.PrototypeUsers;
             if (prototypeUsers is null) return;
             // For now, only maps register themselves as users.
-            for (int i = 0; i < prototypeUsers.Count; ++i)
+            for (int i = PrototypeUsers.kFirstIndex; i < prototypeUsers.Length; ++i)
             {
-                Map? user = prototypeUsers[i];
+                Map? user = prototypeUsers.Get(i);
                 if (user is null) continue;
                 // Walk the prototype chain (backwards, towards leaf objects) if
                 // necessary.
@@ -2420,13 +2432,13 @@ public partial class JSObject
         // Adding a property with this index will require slow elements.
         if (index >= (uint)JSValue.SmiMaxValue) return false;
 
-        if (obj is JSArray array)
+        if (obj.AsJSArray() is { } array)
         {
             JSValue length = array.Length;
             if (!length.IsSmi) return false;
             newCapacity = (uint)length.Number;
         }
-        else if (obj is JSArgumentsObject)
+        else if (obj.AsJSArgumentsObject() is not null)
         {
             return false;
         }
@@ -2476,7 +2488,7 @@ public partial class JSObject
         uint oldLength = 0;
         uint newCapacity = 0;
 
-        if (obj is JSArray array)
+        if (obj.AsJSArray() is { } array)
         {
             if (!ObjectOps.ToArrayLength(array.Length, out oldLength)) throw new InvalidOperationException("invalid array length");
         }
@@ -2498,7 +2510,7 @@ public partial class JSObject
         {
             kind = dictionaryKind;
         }
-        else if (elements is NumberDictionary dict)
+        else if (elements.AsNumberDictionary() is { } dict)
         {
             kind = ShouldConvertToFastElements(obj, dict, index, out newCapacity)
                 ? BestFittingFastElementsKind(obj)
@@ -2510,7 +2522,7 @@ public partial class JSObject
         }
 
         ElementsKind to = ObjectOps.OptimalElementsKind(value);
-        if (ElementsKinds.IsHoleyElementsKind(kind) || obj is not JSArray || index > oldLength)
+        if (ElementsKinds.IsHoleyElementsKind(kind) || obj.AsJSArray() is null || index > oldLength)
         {
             to = ElementsKinds.GetHoleyElementsKind(to);
             kind = ElementsKinds.GetHoleyElementsKind(kind);
@@ -2519,7 +2531,7 @@ public partial class JSObject
         ElementsAccessor accessor = ElementsAccessor.ForKind(to);
         accessor.Add(isolate, obj, index, value, attributes, newCapacity);
 
-        if (obj is JSArray arr && index >= oldLength)
+        if (obj.AsJSArray() is { } arr && index >= oldLength)
         {
             arr.Length = isolate.Factory.NewNumberFromUint(index + 1);
         }
@@ -2533,7 +2545,7 @@ public partial class JSObject
     /// </summary>
     public static bool UpdateAllocationSite(Isolate isolate, JSObject obj, ElementsKind toKind, bool checkOnly = false)
     {
-        if (obj is not JSArray { AllocationMementoSite: { } site }) return false;
+        if (obj.AsJSArray() is not { AllocationMementoSite: { } site }) return false;
         return AllocationSite.DigestTransitionFeedback(isolate, site, toKind, checkOnly);
     }
 
@@ -2571,7 +2583,7 @@ public partial class JSObject
 
     static uint HoleyElementsUsage(JSObject obj, FixedArray store)
     {
-        uint limit = obj is JSArray array ? (uint)array.Length.Number : (uint)store.Length;
+        uint limit = obj.AsJSArray() is { } array ? (uint)array.Length.Number : (uint)store.Length;
         uint used = 0;
         for (int i = 0; i < limit; ++i)
         {
@@ -2582,7 +2594,7 @@ public partial class JSObject
 
     static uint HoleyElementsUsage(JSObject obj, FixedDoubleArray store)
     {
-        uint limit = obj is JSArray array ? (uint)array.Length.Number : (uint)store.Length;
+        uint limit = obj.AsJSArray() is { } array ? (uint)array.Length.Number : (uint)store.Length;
         uint used = 0;
         for (int i = 0; i < limit; ++i)
         {
@@ -2604,7 +2616,7 @@ public partial class JSObject
             case ElementsKind.PACKED_SEALED_ELEMENTS:
             case ElementsKind.PACKED_NONEXTENSIBLE_ELEMENTS:
             case ElementsKind.SHARED_ARRAY_ELEMENTS:
-                return this is JSArray array ? (uint)array.Length.Number : (uint)store.Length;
+                return this.AsJSArray() is { } array ? (uint)array.Length.Number : (uint)store.Length;
             case ElementsKind.FAST_SLOPPY_ARGUMENTS_ELEMENTS:
                 return HoleyElementsUsage(this, (FixedArray)((SloppyArgumentsElements)store).Arguments);
             case ElementsKind.HOLEY_SMI_ELEMENTS:
@@ -2626,7 +2638,7 @@ public partial class JSObject
     public static void EnsureWritableFastElements(Isolate isolate, JSObject obj)
     {
         Debug.Assert(obj.HasSmiOrObjectElements || obj.HasFastStringWrapperElements || obj.HasAnyNonextensibleElements);
-        if (obj.Elements is not FixedArray raw || !raw.IsCowArray) return;
+        if (obj.Elements.AsFixedArray() is not { } raw || !raw.IsCowArray) return;
         obj.Elements = raw.CopyAndResize(raw.Length, false);
     }
 
