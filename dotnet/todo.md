@@ -3160,12 +3160,16 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   5% creating a type per function). Faster compiles would help little: two
   compile threads instead of one make babel's warm runs 13% faster, four
   instead of two nothing (4 cores).
-- [ ] Object size: about 500 of the 1,400 MB esprima and espree allocate in 7
-  measured passes survive a collection (the token arrays and the AST), so GC
-  pauses are 20 to 27% of their time (acorn: 3%). One token with range and loc
-  is about 500 bytes: 48 bytes of header per object, 16 per slot, and three
-  .NET objects per array (JSArray, FixedArray, its JSValue[]). Merging the
-  backing store into FixedArray and dropping header words are the levers.
+- [ ] GC cost of the JavaScript parsers: about 500 of the 1,400 MB esprima and
+  espree allocate in 7 measured passes survive a collection (tokens and AST),
+  so pauses are 18 to 27% of their time (acorn: 3%). Removing an object per
+  array is not the lever. Measured by adding one instead: 32 more bytes in one
+  more object per FixedArray is 5% more bytes and 0 to 6% more time, 8 more
+  bytes per JSReceiver 5% more bytes and -1 to 4% time (40 passes, 3 runs).
+  By type (esprima): value arrays 30%, `JSObjectInObject*` 47% (80 bytes for
+  two fields: 16 per slot, 48 of header), FixedArray and JSArray 10%. What is
+  left is the 16-byte JSValue, which .NET's references force. Measure with
+  V8SHARP_BENCH_ALLOCPROFILE=1, which also lists the value arrays by length.
 - [ ] The JavaScript parsers of Web Tooling (40 passes, 3 runs, median ms per
   pass, before / after array literals and megamorphic ICs, V8): espree
   394 / 349, 55; esprima 315 / 288, 59; acorn 274 / 247, 60.

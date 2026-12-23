@@ -1151,6 +1151,9 @@ for now, to be revisited when the reason goes away.
 ## V8Sharp engine: objects and execution
 
 Heap and object model
+- `JSObject::NewElementsCapacity`: a backing store grows to 4, then 8 slots,
+  before V8's old + old / 2 + 16. V8's first push allocates 17 slots of 4
+  bytes; ours are 16 bytes each. Not observable to scripts.
 - Read-only roots are process-wide static objects (`ReadOnlyRoots`), shared by
   every isolate, instead of a per-isolate read-only space. Accessor infos
   (`Accessors`) are shared the same way.

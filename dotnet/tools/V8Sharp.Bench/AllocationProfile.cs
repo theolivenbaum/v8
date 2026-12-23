@@ -11,6 +11,8 @@ namespace V8Sharp.Bench;
 sealed class AllocationProfile : EventListener
 {
     readonly Dictionary<string, (long Bytes, long Samples)> _byType = new(StringComparer.Ordinal);
+    /// <summary>The bytes per object size of the engine's value arrays: which backing stores they are.</summary>
+    readonly Dictionary<long, long> _valueArraySizes = new();
     readonly object _lock = new();
 
     protected override void OnEventSourceCreated(EventSource source)
@@ -31,6 +33,12 @@ sealed class AllocationProfile : EventListener
         {
             _byType.TryGetValue(type, out var t);
             _byType[type] = (t.Bytes + amount, t.Samples + 1);
+            int sizeIndex = e.PayloadNames.IndexOf("ObjectSize");
+            if (sizeIndex >= 0 && type == "V8Sharp.Objects.JSValue[]")
+            {
+                long size = Convert.ToInt64(e.Payload[sizeIndex], CultureInfo.InvariantCulture);
+                _valueArraySizes[size] = _valueArraySizes.GetValueOrDefault(size) + amount;
+            }
         }
     }
 
@@ -43,6 +51,8 @@ sealed class AllocationProfile : EventListener
             output.WriteLine($"@alloc-profile total {total / 1048576.0:F1} MB sampled");
             foreach (var (type, t) in _byType.OrderByDescending(kv => kv.Value.Bytes).Take(top))
                 output.WriteLine($"@alloc {100.0 * t.Bytes / Math.Max(1, total),6:F1}% {t.Bytes / 1048576.0,9:F1} MB  {type}");
+            foreach (var (size, bytes) in _valueArraySizes.OrderByDescending(kv => kv.Value).Take(top / 2))
+                output.WriteLine($"@alloc-values {100.0 * bytes / Math.Max(1, total),6:F1}%  {(size - 24) / 16} slots");
         }
     }
 }

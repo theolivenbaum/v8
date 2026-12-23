@@ -257,8 +257,17 @@ public partial class JSObject : JSReceiver
         obj.Elements = map.GetInitialElements();
     }
 
+    /// <summary>
+    /// JSObject::NewElementsCapacity: always more than <paramref name="oldCapacity"/>.
+    /// Deviation: below 8 the capacity is 4 or 8. V8 always adds 16, so the
+    /// first push allocates 17 slots; a slot is 16 bytes here (V8: 4) and most
+    /// small arrays stay small: these backing stores were 14% of the bytes
+    /// esprima allocates.
+    /// </summary>
     public static uint NewElementsCapacity(uint oldCapacity)
     {
+        if (oldCapacity < 4) return 4;
+        if (oldCapacity < 8) return 8;
         uint newCapacity = oldCapacity + (oldCapacity >> 1) + kMinAddedElementsCapacity;
         const uint kMaxFixedArrayCapacity = FixedArrayBase.kMaxLength;
         if (newCapacity > kMaxFixedArrayCapacity && oldCapacity + kMinAddedElementsCapacity <= kMaxFixedArrayCapacity)
