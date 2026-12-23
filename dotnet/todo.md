@@ -3187,7 +3187,20 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   Open: functions with more than 6 parameters have no direct entry
   (espree's parsePropertyValue: 15 to 30% inclusive goes through it); GC write barriers are 7%
   of espree, mostly arguments and frame data stored in the register stack;
-  the lazy frame's prologue (MaglevCodeGenerator.EmitLazyPrologue).
+  the lazy frame's prologue (next item).
+- [ ] Cost of a lazy frame (samples by instruction, steady state, share of all
+  samples, before the prototype below): prologue and epilogue 9.8% of acorn,
+  9.8% of espree, 3.5% of prettier. That is the ceiling. By part (acorn): .NET
+  entry and zeroing of GC locals 2.9%, stack checks 2.5%, storing receiver and
+  arguments in the activation 2.4%, frame record 0.8%, context 0.2%,
+  epilogue 1.0%. Tried without a gain: comparing the frame's address
+  with the depth already checked, in place of the check every 8 frames, and
+  predicted branches for the three checks (prologue 8.8 -> 7.9% of acorn,
+  8.3 -> 8.2% of espree; fib 11.2 -> 11.4 ns per call, V8 2.6; passes: acorn
+  unchanged, espree -5% but within what two builds differ by). Dropped.
+  Where the samples are (acorn / espree / prettier): optimized JavaScript
+  51 / 50 / 33%, property ICs 9 / 6 / 15% (LoadICMegamorphic alone 5 / 3 / 10%),
+  call glue 5 / 6 / 6%, regexp 6 / 5 / 4%, write barriers 4 / 6 / 3%.
 - [ ] `Array.prototype.shift` on a large array moves the whole backing store;
       V8 left-trims it in constant time. A queue drained with shift() is
       quadratic (jshint's token queue: 165 million element moves and about 14%
