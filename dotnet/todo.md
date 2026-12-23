@@ -3179,8 +3179,9 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   of them into their callers, and one call here is about 100 instructions of
   frame bookkeeping. Fixed: calls passing more arguments than the callee
   declares built an interpreter frame (now the direct entry), and reads of a
-  flattened rope went through three virtual calls. Together 1 to 5% on acorn
-  and 4 to 8% on espree (median of each session's 3 runs, two sessions).
+  flattened rope went through three virtual calls. Medians of 3
+  runs in two sessions: espree -4% and -8%, acorn -1% and -12% (runs overlap;
+  the second session's machine was slower and noisier); prettier unclear.
   Measured without a gain: more inlining (depth 4 or 8, budget 920 or 2500):
   RyuJIT's code for the larger methods is as slow or slower, acorn up to 25%.
   Open: functions with more than 6 parameters have no direct entry
