@@ -434,8 +434,12 @@ public sealed partial class MaglevGraphBuilder
                 {
                     ValueNode obj = LoadRegister(0);
                     BuildCheckValue(GetAccumulator(), constructor, DeoptimizeReason.kWrongValue);
-                    if (obj.Representation != ValueRepresentation.kTagged || !NodeTypes.CanBe(GetType(obj), NodeType.kJSReceiver))
+                    // A primitive is no instance, unless the constructor has its own
+                    // @@hasInstance: the map check keeps it to Function.prototype's.
+                    if ((obj.Representation != ValueRepresentation.kTagged || !NodeTypes.CanBe(GetType(obj), NodeType.kJSReceiver)) &&
+                        ObjectOps.OrdinaryHasInstancePrototype(constructor) is not null)
                     {
+                        BuildCheckMaps(GetConstant(constructor), [constructor.Map]);
                         SetAccumulator(GetBooleanConstant(false));
                         break;
                     }

@@ -3219,10 +3219,64 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   babylon 29.7, uglify-js 30.7, typescript 30.9, postcss 33.0, terser 35.9,
   buble 41.9. One program's median differs by up to 2x between rounds
   (babylon 198 to 412 ms).
-- [ ] test262/staging/sm/Function/has-instance-jitted failed once in a full
-  run (2026-12-23, passed on the rerun, 12 of 12 alone and 48 of 48 under
-  load, on this and the previous build). Watch for a race of a concurrent compile
-  with a changed @@hasInstance.
+- .NET runtime in babel's first pass (2026-12-23): 10 to 14% of main-thread samples.
+  - The largest part, 5.3% plus about 2% of thread-local lookups, is TieredPGO's
+    block counter (a random step and an atomic add per branch while a method
+    is in its instrumented tier). As a diagnosis, DOTNET_TieredPGO=0 makes the first
+    pass 8% shorter in babel and 12% in acorn (medians of five runs), but the
+    steady state was measured slower without it, so the default stays.
+    A shorter DOTNET_TC_CallCountingDelayMs is slower with PGO.
+  - Done: the type-cast helpers, 5.1% of samples with their counters, half of it
+    JSReceiver.PropertyDictionary's two casts, then WeakMap's receiver and key
+    checks. These now compare the exact class or instance type inline: 0.9 and
+    2.1% left in two profiles. First pass 2% shorter in babel at the median of
+    eight runs and unchanged in acorn, both within noise.
+  - Tried without a gain: interpreting regexps longer before compiling them on
+    the main thread (2% of babel's first pass; the default is one
+    interpreted execution, JSRegExp.kDefaultTierUpTicks). 20 and 100
+    executions against 1, five or six paired rounds: first pass between 3%
+    shorter and 10% longer over babel, prettier, coffeescript and terser. A
+    first run of four rounds had shown 5 to 16% shorter for 100.
+- Keyed reads in babel's first pass (2026-12-23): 15% of main-thread samples were
+  megamorphic `obj[key]`, 5.3 million of them in load and first pass, 59% on
+  dictionary-mode objects. The path was right but ran through five methods, which
+  first-pass (ReadyToRun) code calls through stubs. The common case is now one
+  method (KeyedLoadIC.TryLoadGenericFast), entered straight from
+  GetKeyedPropertySlow: first pass 2.90 s to 2.71 s (medians of six alternating
+  runs). Micro-benchmark, own properties 30 to 22 ns (V8: 18), dictionary 32 to
+  27 (V8: 9); absent names and names on a prototype are unchanged.
+  acorn and prettier: first pass unchanged. prettier's passes 2 to 5 were 4%
+  slower (medians of 14 runs, overlapping); it makes only some 40,000 of these
+  loads, so this looks like variation between builds.
+- First pass of Web Tooling, where it goes (2026-12-23; acorn 1.4 s, babel 3.5 s,
+  prettier 1.5 s, V8 0.2, 0.7, 0.2 s):
+  - Compile time is not what limits it. With compiles that take no time (the
+    clock stopped while the main thread waits for each optimizing compile, its code installed at once;
+    two runs each) the first pass was about 25% shorter in acorn, 6% in prettier, not at
+    all in babel, and loading was unchanged. That is the ceiling for a cheaper
+    compiler, so extending the native backend into a quick first compile is
+    not planned.
+  - About a third is the engine's own code warming up in .NET: the same
+    program loaded again in one process (--no-compilation-cache) takes 0.86
+    to 1.04 s instead of 1.32 (acorn) and 2.3 instead of 3.5 (babel) by the
+    fourth load.
+  - Main thread in babel's first pass: engine code precompiled by ReadyToRun
+    32%, optimized JavaScript 23%, runtime (coreclr) 10%, its stubs 10%.
+    Baseline code runs for 0.8% of it (acorn 15%), after a background compile
+    as expensive as Maglev's.
+  - Done: concurrent Maglev compiles generated each function twice (the direct
+    entry, and the entry for a pushed frame, which 11 to 16 of 591 functions
+    in babel used). The second is now made when calls need it: babel 2.67 ->
+    1.88 MB of IL, frame entry emission and type creation 2.0 -> 0.3 s in the
+    background. First pass 1 to 8% shorter (medians of four runs, which overlap).
+  - Tried without a gain: --invocation-count-for-sparkplug 250, 400 and 800,
+    --no-sparkplug, one or three Maglev threads, --invocation-count-for-maglev
+    200 and 1000 (single runs for the last two).
+- [x] test262/staging/sm/Function/has-instance-jitted failed now and then: Maglev
+  folded `primitive instanceof C` to false whatever C's @@hasInstance, so a
+  hot `n instanceof Even` with its own @@hasInstance was wrong whenever the
+  left side was known to be a primitive. The fold now needs the ordinary
+  @@hasInstance and checks the constructor's map.
 - [ ] `Array.prototype.shift` on a large array moves the whole backing store;
       V8 left-trims it in constant time. A queue drained with shift() is
       quadratic (jshint's token queue: 165 million element moves and about 14%

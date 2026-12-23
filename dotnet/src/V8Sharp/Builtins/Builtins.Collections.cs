@@ -110,12 +110,8 @@ public static partial class CollectionsBuiltins
         key.IsNumber && key.Number == 0.0 ? JSValue.Zero : key;
 
     /// <summary>Object::CanBeHeldWeakly: a JSReceiver or a symbol that is not registered (Symbol.for).</summary>
-    public static bool CanBeHeldWeakly(JSValue obj) => obj.HeapObjectOrNull switch
-    {
-        JSReceiver => true,
-        Symbol symbol => !symbol.IsInPublicSymbolTable,
-        _ => false,
-    };
+    public static bool CanBeHeldWeakly(JSValue obj) =>
+        obj._obj is { } o && (o.InstanceType >= InstanceTypeChecks.FirstJSReceiver || o.AsSymbol() is { IsInPublicSymbolTable: false });
 
     // ---- Table operations ----------------------------------------------------------------------
 
@@ -1174,14 +1170,14 @@ public static partial class CollectionsBuiltins
 
     static JSWeakMap CheckWeakMap(Isolate isolate, JSValue receiver, string methodName)
     {
-        if (receiver.HeapObjectOrNull is JSWeakMap map) return map;
+        if (receiver._obj is { } o && o.GetType() == typeof(JSWeakMap)) return Unsafe.As<JSWeakMap>(o);
         ThrowIncompatibleMethodReceiver(isolate, methodName, receiver);
         return null!;
     }
 
     static JSWeakSet CheckWeakSet(Isolate isolate, JSValue receiver, string methodName)
     {
-        if (receiver.HeapObjectOrNull is JSWeakSet set) return set;
+        if (receiver._obj is { } o && o.GetType() == typeof(JSWeakSet)) return Unsafe.As<JSWeakSet>(o);
         ThrowIncompatibleMethodReceiver(isolate, methodName, receiver);
         return null!;
     }

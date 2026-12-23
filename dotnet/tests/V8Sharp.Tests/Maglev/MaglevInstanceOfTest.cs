@@ -63,6 +63,28 @@ public class MaglevInstanceOfTest
     }
 
     [Fact]
+    public void PrimitivesAndOwnHasInstance()
+    {
+        // Checked against V8 14.7: a primitive left side is false only while
+        // the constructor's @@hasInstance is Function.prototype's.
+        Assert.Equal("true,false,false,false,true,true", MaglevCompilerTest.Run("--maglev", """
+            class Even { static [Symbol.hasInstance](n) { return n % 2 === 0; } }
+            class Base {} class Derived extends Base {} function Plain() {}
+            function f(n) { return (n + 1) instanceof Even; }
+            function g(n) { return (n * 2) instanceof Derived; }
+            function h(n) { return (n | 0) instanceof Plain; }
+            for (var x of [f, g, h]) { %PrepareFunctionForOptimization(x); x(1); x(2); }
+            %OptimizeMaglevOnNextCall(f); %OptimizeMaglevOnNextCall(g); %OptimizeMaglevOnNextCall(h);
+            var r = [f(1), f(2), g(1), h(1)];
+            Object.defineProperty(Base, Symbol.hasInstance, { value: () => true });
+            r.push(g(1));
+            Object.defineProperty(Plain, Symbol.hasInstance, { value: () => true });
+            r.push(h(1));
+            r.join();
+            """));
+    }
+
+    [Fact]
     public void GlobalProxyOnTheChain()
     {
         // mjsunit/turbolev/has-in-prototype-chain-wasm puts a Wasm struct (a

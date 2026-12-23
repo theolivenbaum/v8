@@ -1024,6 +1024,14 @@ function without bound arguments dispatch in `CallBuiltinOrBound` without a
 register window. Generic property and global accesses call the baseline
 tier's out-of-line IC entry points (`GetNamedPropertySlow` ...).
 
+**Two entries, one compiled** (`MaglevCode.FrameEntry`). Code with a lazy or
+frameless direct entry also has an entry for a pushed interpreter frame, for
+calls with more arguments than the direct entry takes. A concurrent compile
+generates only the direct entry (`MaglevCodeGenerator.TryGenerateDirectEntryOnly`);
+after 16 calls that need the other, the function is compiled again with both,
+and the new code replaces the old, which stays valid. Those calls run the
+lower tier until then.
+
 **Inlined functions without frame records** (`MaglevInlinedSites`). An
 inlined function whose code only calls, throws or deoptimizes pushes no
 frame record: its activation is filled once per path, and each call stores

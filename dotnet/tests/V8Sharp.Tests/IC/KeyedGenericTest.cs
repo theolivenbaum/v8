@@ -43,6 +43,47 @@ public class KeyedGenericTest : TestWithContext
             """));
     }
 
+    // KeyedLoadIC.TryLoadGenericFast and what it leaves to GenericPropertyLoad:
+    // accessors, proxies, typed arrays and wrappers on the chain, index-like
+    // names, names built at run time, and properties that change between reads.
+    [Fact]
+    public void LoadsThroughEveryKindOfHolder()
+    {
+        Assert.Equal(
+            "own,g:d,undefined,undefined,6,fn,dictproto,dacc:dd,undefined,base,acc:fast,undefined,1,undefined,3,39,undefined,p,trap:zip:p,1,TypeError,0,undefined,undefined,3,b,seven,undefined,3,2,named,3,fn,TypeError,TypeError,fn," +
+            "own0,g:d,undefined,undefined,6,fn,dictproto,dacc:dd,np0,base0,acc:fast,np0,1,undefined,3,39,undefined,p,trap:zip:p,1,TypeError,0,undefined,undefined,3,b,seven,undefined,3,2,named,3,fn,TypeError,TypeError,fn," +
+            "own0,g:d,undefined,undefined,6,fn,dictproto,dacc:dd,np0,base0,acc:fast,np0,1,undefined,3,39,undefined,p,trap:zip:p,1,TypeError,0,undefined,undefined,3,b,seven,undefined,3,2,named,3,fn,TypeError,TypeError,fn," +
+            "own1,g:d,undefined,undefined,6,fn,dictproto,dacc:dd,np1,base1,acc:fast,np1,1,undefined,3,39,undefined,p,trap:zip:p,1,TypeError,0,undefined,undefined,3,b,seven,undefined,3,2,named,3,fn,TypeError,TypeError,fn",
+            RunString("""
+            function get(o, k) { return o[k]; }
+            var out = [];
+            function show(o, k) { var v; try { v = get(o, k); } catch (e) { v = e.name; } out.push(typeof v === 'function' ? 'fn' : String(v)); }
+            // Megamorphic: many maps and names, then strings and elements.
+            for (var i = 0; i < 20; i++) { var o = {}; o['m' + i] = i; get(o, 'm' + i); get(o, 'absent' + i); }
+            function dict(o) { o.gone = 1; delete o.gone; for (var i = 0; i < 1100; i++) o['f' + i] = i; delete o.f5; return o; }
+            var base = { inherited: 'base', get acc() { return 'acc:' + this.tag; } };
+            var d = dict({ own: 'own', get g() { return 'g:' + this.tag; }, tag: 'd', undef: undefined });
+            var dOnDict = Object.setPrototypeOf(dict({ tag: 'dd' }), dict({ inherited: 'dictproto', get acc() { return 'dacc:' + this.tag; } }));
+            var fast = Object.setPrototypeOf({ tag: 'fast' }, base), nul = Object.assign(Object.create(null), { a: 1 });
+            var many = {}; for (var i = 0; i < 40; i++) many['q' + i] = i;
+            var proxied = Object.setPrototypeOf(dict({ tag: 'p' }), new Proxy({}, { get: (t, k, r) => 'trap:' + String(k) + ':' + r.tag }));
+            var typed = Object.setPrototypeOf(dict({ own: 1 }), new Uint8Array(4)), wrapped = Object.setPrototypeOf({ x: 1 }, new String('abc'));
+            var numbered = dict({ 7: 'seven' }), arr = [1, 2, 3], fn = function named() {};
+            var rt = s => (s + '!').slice(0, -1);
+            for (var r = 0; r < 2; r++) for (var id of [x => x, rt]) {
+              for (var [o, k] of [[d, 'own'], [d, 'g'], [d, 'undef'], [d, 'f5'], [d, 'f6'], [d, 'toString'], [dOnDict, 'inherited'], [dOnDict, 'acc'],
+                [dOnDict, 'nope'], [fast, 'inherited'], [fast, 'acc'], [fast, 'nope'], [nul, 'a'], [nul, 'toString'], [many, 'q3'], [many, 'q39'], [many, 'q40'],
+                [proxied, 'tag'], [proxied, 'zip'], [typed, 'own'], [typed, 'length'], [typed, '1'], [typed, '-0'], [typed, '1.5'], [wrapped, 'length'],
+                [wrapped, '1'], [numbered, '7'], [numbered, '8'], [arr, 'length'], [arr, '1'], [fn, 'name'], ['str', 'length'], [5, 'toFixed'], [null, 'x'],
+                [undefined, 'own'], [globalThis, 'rt']]) show(o, id(k));
+              // A change is seen by the next read.
+              d.own = 'own' + r; base.inherited = 'base' + r; delete d.undef; Object.prototype.nope = 'np' + r; get(d, 'undef');
+            }
+            delete Object.prototype.nope;
+            out.join();
+            """));
+    }
+
     [Fact]
     public void StoresOverwriteAddAndRespectAttributes()
     {

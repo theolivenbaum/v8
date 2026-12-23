@@ -74,6 +74,8 @@ public sealed class MaglevCompilationJob
     /// <summary>The failure disables the function's optimization (AbortOptimization), rather than a retry later.</summary>
     public bool DisablesOptimization { get; private set; }
     public MaglevCode? Code { get; private set; }
+    /// <summary>The function gets calls that push an interpreter frame for its code (MaglevCode.FrameEntry).</summary>
+    public bool NeedsFrameEntry { get; private set; }
 
     MaglevCompilationInfo? _info;
     /// <summary>The position of the isolate's dependency log when the job was prepared.</summary>
@@ -134,6 +136,7 @@ public sealed class MaglevCompilationJob
         else
         {
             if (bytecode.ConstantPoolValues is null) InterpreterRuntime.MaterializeConstantPool(Isolate, bytecode);
+            NeedsFrameEntry = MaglevCompiler.NeedsFrameEntry(shared);
             _dependencyLogStart = Isolate.MaglevConcurrentDispatcher.BeginDependencyLog();
             _logOpen = true;
             CurrentState = State.kReadyToExecute;
@@ -173,27 +176,27 @@ public sealed class MaglevCompilationJob
                 CurrentState = State.kReadyToFinalize;
                 return CurrentState;
             }
-            var generator = new MaglevCodeGenerator(info, code, optimizeFully: IsConcurrent);
-            (MaglevCodeEntry entry, int ilSize) = generator.Generate();
+            bool noFramelessEntry = false;
+            int? directSize = IsConcurrent && !NeedsFrameEntry ? MaglevCodeGenerator.TryGenerateDirectEntryOnly(info, code, out noFramelessEntry) : null;
+            MaglevCodeEntry? entry = null;
+            if (directSize is not { } ilSize)
+            {
+                (entry, ilSize) = new MaglevCodeGenerator(info, code, optimizeFully: IsConcurrent, noFramelessEntry).Generate();
+            }
             // RyuJIT compiles the methods now, on this thread (the direct call
             // entry too: otherwise its first call compiles it on the main thread).
             if (IsConcurrent)
             {
+                long prepareStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 TimeSpan jitBefore = System.Runtime.JitInfo.GetCompilationTime(currentThread: true);
-                // (The frame entry on demand: MaglevCode.FrameEntry.)
-                if (code.DirectEntryKind is MaglevDirectEntryKind.LazyFrame or MaglevDirectEntryKind.Frameless)
-                {
-                    code.FrameEntry = MaglevCode.FrameEntryState.kDeferred;
-                }
-                else
-                {
-                    RuntimeHelpers.PrepareMethod(entry.Method.MethodHandle);
-                }
+                if (entry is not null) RuntimeHelpers.PrepareMethod(entry.Method.MethodHandle);
                 if (code.FastCall is { } fastCall) RuntimeHelpers.PrepareMethod(fastCall.Method.MethodHandle);
                 if (code.RegionMethods is { } regions) foreach (System.Reflection.MethodInfo region in regions) RuntimeHelpers.PrepareMethod(region.MethodHandle);
+                MaglevConcurrentDispatcher.PrepareWallMs += System.Diagnostics.Stopwatch.GetElapsedTime(prepareStart).TotalMilliseconds;
                 JitMs = (System.Runtime.JitInfo.GetCompilationTime(currentThread: true) - jitBefore).TotalMilliseconds;
             }
-            code.Entry = entry;
+            // (Null: the frame entry on demand, MaglevCode.FrameEntry.)
+            code.Entry = entry!;
             code.ILSize = ilSize;
             code.CompiledConcurrently = IsConcurrent;
             code.Dependencies = info.Dependencies.ToArray();
@@ -393,8 +396,6 @@ public sealed class MaglevConcurrentDispatcher
     // platform's): process-wide, so the workers serve every isolate, in order
     // except for the jobs Prioritize moved to the front.
     static readonly LinkedList<MaglevCompilationJob> s_incoming = [];
-    // Frame entries to compile (MaglevCode.FrameEntry), before the jobs: they are being called. Under s_incoming's lock.
-    static readonly Queue<(MaglevConcurrentDispatcher Dispatcher, MaglevCode Code)> s_frameEntries = [];
     static readonly SemaphoreSlim s_incomingCount = new(0);
     static readonly Lock s_threadsLock = new();
     static int s_threads;
@@ -427,16 +428,6 @@ public sealed class MaglevConcurrentDispatcher
         {
             s_incomingCount.Wait();
             MaglevCompilationJob job;
-            (MaglevConcurrentDispatcher Dispatcher, MaglevCode Code) frameEntry;
-            bool isFrameEntry;
-            lock (s_incoming) isFrameEntry = s_frameEntries.TryDequeue(out frameEntry);
-            if (isFrameEntry)
-            {
-                RuntimeHelpers.PrepareMethod(frameEntry.Code.Entry.Method.MethodHandle);
-                frameEntry.Code.FrameEntry = MaglevCode.FrameEntryState.kReady;
-                frameEntry.Dispatcher.JobDone();
-                continue;
-            }
             lock (s_incoming)
             {
                 job = s_incoming.First!.Value;
@@ -482,14 +473,9 @@ public sealed class MaglevConcurrentDispatcher
         s_incomingCount.Release();
     }
 
-    /// <summary>Has a worker compile the frame entry of <paramref name="code"/> (main thread).</summary>
-    internal void EnqueueFrameEntry(MaglevCode code)
-    {
-        EnsureWorkers(_isolate);
-        lock (_inFlightLock) _inFlight++;
-        lock (s_incoming) s_frameEntries.Enqueue((this, code));
-        s_incomingCount.Release();
-    }
+    /// <summary>Diagnostics (V8SHARP_JIT_STATS).</summary>
+    internal static double PrepareWallMs;
+    internal static int FrameEntryRequests;
 
     /// <summary>
     /// OptimizingCompileDispatcher::Prioritize (V8's
