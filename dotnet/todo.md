@@ -1185,6 +1185,14 @@ inlining limit (2026-12-23).
 - `octane-quick`, 2 runs, geomean of six +4.6% (Crypto +12%, Gameboy +10%,
   Richards +6%, RayTrace +3%, DeltaBlue 0%, Mandreel -2%). Identical runs on
   this VM differ by 25% or more, so single rows are rough.
+- Final session (`octane-quick`, 3 runs, default write barrier, zlib left
+  out): geomean of 14 +3.1%, 53.1% -> 54.8% of V8 --jitless. Crypto +16%,
+  Gameboy +12%, PdfJS +9%, Box2D +8%, RegExp +6%, Richards and DeltaBlue +4%,
+  Mandreel +3%, the rest within noise (CodeLoad's -12% did not repeat in 12
+  alternating runs: +4%). Furthest behind: CodeLoad 35%, Crypto 45%,
+  DeltaBlue, RayTrace and PdfJS 47%, Gameboy 48%, EarleyBoyer 49%.
+- mjsunit 8,380 of 8,902 as expected and test262 94,881 of 95,123: no new
+  failures.
 - Tried and dropped: one SIMD check for two Smis (Crypto -5%, NavierStokes
   -7%); one shared inlined site for wide-immediate bitwise operators (slower
   loop); the accessor cases of Get/SetNamedProperty out of line (no gain on
