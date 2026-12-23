@@ -3227,6 +3227,9 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   GetKeyedPropertySlow: first pass 2.90 s to 2.71 s (medians of six alternating
   runs). Micro-benchmark, own properties 30 to 22 ns (V8: 18), dictionary 32 to
   27 (V8: 9); absent names and names on a prototype are unchanged.
+  acorn and prettier: first pass unchanged. prettier's passes 2 to 5 were 4%
+  slower (medians of 14 runs, overlapping); it makes only some 40,000 of these
+  loads, so this looks like variation between builds.
 - First pass of Web Tooling, where it goes (2026-12-23; acorn 1.4 s, babel 3.5 s,
   prettier 1.5 s, V8 0.2, 0.7, 0.2 s):
   - Compile time is not what limits it. With compiles that take no time (the
