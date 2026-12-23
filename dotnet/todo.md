@@ -3243,10 +3243,11 @@ on by default since 2026-10-03; the optimizing tier (Maglev) since
   - Tried without a gain: --invocation-count-for-sparkplug 250, 400 and 800,
     --no-sparkplug, one or three Maglev threads, --invocation-count-for-maglev
     200 and 1000 (single runs for the last two).
-- [ ] test262/staging/sm/Function/has-instance-jitted failed once in a full
-  run (2026-12-23, passed on the rerun, 12 of 12 alone and 48 of 48 under
-  load, on this and the previous build). Watch for a race of a concurrent compile
-  with a changed @@hasInstance.
+- [x] test262/staging/sm/Function/has-instance-jitted failed now and then: Maglev
+  folded `primitive instanceof C` to false whatever C's @@hasInstance, so a
+  hot `n instanceof Even` with its own @@hasInstance was wrong whenever the
+  left side was known to be a primitive. The fold now needs the ordinary
+  @@hasInstance and checks the constructor's map.
 - [ ] `Array.prototype.shift` on a large array moves the whole backing store;
       V8 left-trims it in constant time. A queue drained with shift() is
       quadratic (jshint's token queue: 165 million element moves and about 14%
