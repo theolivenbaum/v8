@@ -289,6 +289,12 @@ public static partial class InterpreterExecution
         return acc;
     }
 
+    static void RunOne<TS>(Isolate isolate, ref InterpreterState st) where TS : struct, IOperandScale
+    {
+        if (InterpreterLoopTier.IsReadyOrStart<TS>()) Loop<TS>(isolate, ref st);
+        else StartupLoop<TS>(isolate, ref st);
+    }
+
     /// <summary>
     /// Wide / ExtraWide: runs the prefixed bytecode at st.Pc in the loop for its
     /// scale. True when it returned from the frame (the result in st.Accumulator).
@@ -298,8 +304,8 @@ public static partial class InterpreterExecution
     {
         bool wide = (Bytecode)st.Bytecode.Bytecodes[st.Pc - 1] == Bytecode.Wide;
         if (wide && TryRunWide(isolate, ref st)) return false;
-        if (wide) Loop<DoubleScale>(isolate, ref st);
-        else Loop<QuadrupleScale>(isolate, ref st);
+        if (wide) RunOne<DoubleScale>(isolate, ref st);
+        else RunOne<QuadrupleScale>(isolate, ref st);
         if (st.Done)
         {
             st.Done = false;

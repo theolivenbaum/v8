@@ -18,4 +18,13 @@
     <ProjectReference Include="../../src/V8Sharp.Codegen/V8Sharp.Codegen.csproj" />
   </ItemGroup>
 
+  <!-- The dispatch loop a second time, as StartupLoop (InterpreterLoop.cs). -->
+  <Target Name="GenerateStartupLoop" BeforeTargets="CoreCompile" Inputs="Interpreter/InterpreterLoop.cs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)StartupLoop.cs">
+    <WriteLinesToFile File="$(IntermediateOutputPath)StartupLoop.cs" Overwrite="true"
+        Lines="#define STARTUP_LOOP;$([MSBuild]::Escape($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/Interpreter/InterpreterLoop.cs'))))" />
+  </Target>
+  <Target Name="IncludeStartupLoop" BeforeTargets="CoreCompile" DependsOnTargets="GenerateStartupLoop">
+    <ItemGroup><Compile Include="$(IntermediateOutputPath)StartupLoop.cs" /></ItemGroup>
+  </Target>
+
 </Project>

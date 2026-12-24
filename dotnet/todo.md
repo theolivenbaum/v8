@@ -1172,6 +1172,28 @@ Conformance at the end of the pass (98e54502): V8Sharp.Tests 1061/1061
 newly passing; test262 95123 run, 0 newly failing, 0 newly passing (both
 under the shared lock, 2 jobs each, run side by side); bytecode goldens
 pass (bytecode generation untouched by the pass).
+
+Start-up: precompiled interpreter handlers and dispatch loop (2026-12-24).
+The ReadyToRun image lacked every handler instantiated per operand scale and
+the call paths per argument form (135 methods started in tier 0): only
+AggressiveOptimization methods call them, and crossgen skips those. They are
+now listed in `InterpreterPrecompilation.cs`. The loop itself (26 to 35 ms in
+RyuJIT on the main thread, per operand scale) compiles in the background while
+a precompiled copy runs. Median of 25: a one-line script 122 -> 81 ms, a short
+one (1500 objects, JSON, closures) 185 -> 133 ms. ms, median of 5:
+
+| | load | first pass |
+|---|---|---|
+| babel | 3374 -> 3031 | 2990 -> 2764 |
+| acorn | 2665 -> 2397 | 1212 -> 1145 |
+| prettier | 2640 -> 2432 | 1399 -> 1135 |
+
+Interpreter-only recursion and loops: unchanged. Without precompilation
+(`dotnet build`): 287 -> 274 ms and 570 -> 547 ms, within noise. Tried without gain:
+crossgen with `--instruction-set:x86-64-v3`. Left: 73 engine methods marked
+AggressiveOptimization (Baseline and Maglev helpers, 27 KB of IL) still
+compile on the main thread at first use.
+
 Object.keys, array searches, keyed adds; chai, prepack and coffeescript warm
 (2026-12-24). Micro-benchmarks (M/s, before -> after, V8's full JIT):
 Object.keys of 3 keys 10.6 -> 14.6 (83), of 12 keys 8.5 -> 15.5 (45),

@@ -205,7 +205,14 @@ public static partial class InterpreterExecution
         {
             try
             {
-                JSValue result = Loop<SingleScale>(isolate, ref state);
+                JSValue result = InterpreterLoopTier.IsReadyOrStart<SingleScale>()
+                    ? Loop<SingleScale>(isolate, ref state)
+                    : StartupLoop<SingleScale>(isolate, ref state);
+                if (state.SwitchLoop)
+                {
+                    state.SwitchLoop = false;
+                    continue;
+                }
                 if (state.OsrToMaglev)
                 {
                     // OSR to Maglev code at the loop header (state.Pc).

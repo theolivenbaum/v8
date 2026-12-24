@@ -42,8 +42,16 @@ public static partial class InterpreterExecution
     // compilation it would run as OSR code (tier-0 frame layout, no struct
     // promotion) and rarely reach tier 1, and its tier-0 instrumentation never
     // produces a profile for it anyway.
+    //
+    // This file is compiled twice (V8Sharp.csproj): with STARTUP_LOOP it is
+    // StartupLoop, the copy that runs while RyuJIT compiles Loop
+    // (InterpreterLoopTier).
+#if STARTUP_LOOP
+    static JSValue StartupLoop<TS>(Isolate isolate, ref InterpreterState st) where TS : struct, IOperandScale
+#else
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal static JSValue Loop<TS>(Isolate isolate, ref InterpreterState st) where TS : struct, IOperandScale
+#endif
     {
         int S = typeof(TS) == typeof(SingleScale) ? 1 : typeof(TS) == typeof(DoubleScale) ? 2 : 4;
         // The state that is not in these locals (the function, its bytecode,
@@ -593,6 +601,15 @@ public static partial class InterpreterExecution
                         if (typeof(TS) != typeof(SingleScale)) st.Done = true;
                         return acc;
                     }
+#if STARTUP_LOOP
+                    if (typeof(TS) == typeof(SingleScale) && InterpreterLoopTier.IsReady<TS>())
+                    {
+                        st.Pc = PcOf(ref fpSlot, ref ip);
+                        st.Accumulator = acc;
+                        st.SwitchLoop = true;
+                        return default;
+                    }
+#endif
                     continue;
                 }
                 case Bytecode.Jump:
@@ -690,6 +707,15 @@ public static partial class InterpreterExecution
                         // the accumulator is the result, unless a construct frame
                         // returned its receiver instead.
                         int returned = InterpreterInlineCalls.ReturnInline(st.Isolate, ref st, acc);
+#if STARTUP_LOOP
+                        if (returned != InterpreterInlineCalls.kReturnNotInline && InterpreterLoopTier.IsReady<TS>())
+                        {
+                            st.Pc = PcOf(ref st.ResumeFp, ref st.ResumeIp);
+                            if (returned == InterpreterInlineCalls.kReturnedAccumulator) st.Accumulator = acc;
+                            st.SwitchLoop = true;
+                            return default;
+                        }
+#endif
                         if (returned == InterpreterInlineCalls.kReturnedAccumulator)
                         {
                             // The caller usually stores the result (CallProperty .. Star).
@@ -1084,6 +1110,7 @@ public static partial class InterpreterExecution
         }
     }
 
+#if !STARTUP_LOOP
     const int kColdReload = -1;
     const int kColdReturn = -2;
 
@@ -1620,4 +1647,5 @@ public static partial class InterpreterExecution
         st.Accumulator = acc;
         return pc;
     }
+#endif
 }

@@ -68,7 +68,9 @@ function webToolingWarmRun(bundle, target) {
       for (var i = 0; i < n; i++) { var before = nowMs(); fn(); times.push(nowMs() - before); }
       return times;
     }
-    var warm = pass(10);
+    var warm = pass(3);
+    lumenPrint("@first " + warm.map(function (t) { return t.toFixed(0); }).join(" "));
+    warm = warm.concat(pass(7));
     waitForCompilations();
     warm = warm.concat(pass(8));
     // .NET runs the engine's methods with instrumentation until it has compiled
