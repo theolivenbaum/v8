@@ -1172,6 +1172,22 @@ Conformance at the end of the pass (98e54502): V8Sharp.Tests 1061/1061
 newly passing; test262 95123 run, 0 newly failing, 0 newly passing (both
 under the shared lock, 2 jobs each, run side by side); bytecode goldens
 pass (bytecode generation untouched by the pass).
+Polymorphic property reads and accessors in the interpreter, tried and
+dropped (2026-12-24). `GetNamedProperty`/`SetNamedProperty` split into a
+method without calls (fields, prototype constants) and one that enters
+accessor frames, so that a polymorphic read saves no six registers.
+
+- micro:polyprops PolyLoad 13.9 -> 15.6-16.7 M/s (V8 --jitless 35.7), but
+  Octane is flat (10 alternating runs, fastest half: DeltaBlue -0.1%,
+  RayTrace -0.7%, Richards +1.0%, EarleyBoyer +0.4%), and getters and setters
+  run at half speed (11.4 -> 5.7 M/s) for the first second or so, until .NET
+  has optimized the second method; the same once warm.
+- `IsValid` of the handlers as a test of the cell's payload alone: shrinks
+  the loop's code (12879 -> 12689 bytes) and costs Crypto 5% (slower in 14 of
+  14 runs). Restored, the loop's code and Crypto are as before.
+- Getters: the time is spread over the frame entry (20%), the property lookup
+  (17%), write barriers (11%), the return (10%) and the loop (39%).
+
 Parser pass: what runs while a program loads (2026-12-23). While loading, the
 engine still runs as precompiled (ReadyToRun) code, where a read of a `static
 readonly` array goes through a class initialization helper and a thread static
