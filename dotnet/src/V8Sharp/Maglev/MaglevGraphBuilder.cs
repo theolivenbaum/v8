@@ -258,6 +258,35 @@ public sealed partial class MaglevGraphBuilder
             if (it.NextOffset() >= loop.LoopEnd) continue;
             _peelLoop[header] = true;
             _info.PeeledBytecodeSize += size;
+            CountPeeledLoopExits(loop);
+        }
+    }
+
+    /// <summary>
+    /// The jumps out of a loop to peel leave it twice, from the peeled iteration
+    /// and from the loop (V8 keeps both in UpdatePredecessorCount). A loop header
+    /// they lead to needs the count: with one forward edge it has no pre-header,
+    /// and a second edge into it would replace the first.
+    /// </summary>
+    void CountPeeledLoopExits(LoopInfo loop)
+    {
+        var it = new BytecodeArrayIterator(_unit.Bytecode);
+        for (it.SetOffset(loop.LoopStart); !it.Done() && it.CurrentOffset() < loop.LoopEnd; it.Advance())
+        {
+            Bytecode bc = it.CurrentBytecode();
+            if (bc == Bytecode.JumpLoop) continue;
+            if (Bytecodes.IsJump(bc)) CountExit(BytecodeAnalysis.JumpTargetOffset(it, _constants));
+            else if (Bytecodes.IsSwitch(bc))
+            {
+                foreach ((int _, int target) in BytecodeAnalysis.JumpTableTargets(it, _constants)) CountExit(target);
+            }
+        }
+
+        void CountExit(int target)
+        {
+            if (target >= loop.LoopStart && target <= loop.JumpLoopOffset) return;
+            _predecessorCount[target]++;
+            _forwardPredecessorCount[target]++;
         }
     }
 

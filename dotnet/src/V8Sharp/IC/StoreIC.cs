@@ -169,11 +169,14 @@ public sealed class StoreIC : IC
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static bool FitsField(StoreHandler handler, in JSValue value)
+    static bool FitsField(StoreHandler handler, in JSValue value) => FitsField(handler.Representation, handler.FieldTypeClass, value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static bool FitsField(Representation representation, Map? fieldClass, in JSValue value)
     {
         // ObjectOps.FitsRepresentation (with coercion) by kind, inline: the
         // monomorphic store hit runs it for every field store.
-        switch (handler.Representation.kind)
+        switch (representation.kind)
         {
             case Representation.Kind.Tagged:
                 return true;
@@ -187,7 +190,6 @@ public sealed class StoreIC : IC
             case Representation.Kind.None:
                 return false;
         }
-        Map? fieldClass = handler.FieldTypeClass;
         if (fieldClass is not null)
         {
             // A field with a class field type accepts only objects with that map
@@ -211,7 +213,7 @@ public sealed class StoreIC : IC
         int index = handler.FieldIndex;
         if (index >= JSObject.kPropertyArrayStorageBase || handler.Representation.IsDouble)
         {
-            return StoreTransitionOutOfObject(obj, handler, transition, value);
+            return StoreTransitionOutOfObject(obj, index, handler.Representation, transition, value);
         }
         // An in-object field (the constructor's this.x = ... stores): the map
         // says the slot exists.
@@ -220,12 +222,46 @@ public sealed class StoreIC : IC
         return true;
     }
 
+    /// <summary>
+    /// EmitGenericPropertyStore's lookup_transition: FindCandidateStoreICTransitionMapHandler,
+    /// then HandleStoreICTransitionMapHandlerCase with kValidateTransitionHandler
+    /// and kCheckPrototypeValidity. The transition map's validity cell says no
+    /// prototype has a setter or a read-only property of the name; the first
+    /// store through the runtime installs it (LookupIterator::ApplyTransitionToDataProperty).
+    /// </summary>
+    internal static bool TryStoreGenericTransition(Isolate isolate, JSObject receiver, Map map, Name name, JSValue value)
+    {
+        if (name.AsSymbol() is { IsPrivate: true }) return false;
+        if (TransitionsAccessor.SearchTransition(isolate, map, name, PropertyKind.Data, PropertyAttributes.NONE) is not { } transition ||
+            transition.IsDeprecated || transition.IsDictionaryMap || transition.IsPrototypeMap || !transition.IsPrototypeValidityCellValid())
+        {
+            return false;
+        }
+        InternalIndex last = transition.LastAdded();
+        PropertyDetails details = transition.InstanceDescriptors.GetDetails(last);
+        if (details.Location != PropertyLocation.Field || !FitsDescriptor(transition.InstanceDescriptors, last, details, value)) return false;
+        return StoreTransitionOutOfObject(receiver, FieldIndex.ForDetails(transition, details).StorageIndex, details.Representation,
+            transition, value);
+    }
+
+    /// <summary>CheckFieldType for a field descriptor.</summary>
+    internal static bool FitsDescriptor(DescriptorArray descriptors, InternalIndex descriptor, PropertyDetails details, JSValue value)
+    {
+        Map? fieldClass = null;
+        if (details.Representation.IsHeapObject)
+        {
+            HeapObject type = descriptors.GetFieldType(descriptor);
+            if (FieldType.IsClass(type)) fieldClass = FieldType.AsClass(type);
+            else if (!FieldType.IsAny(type)) return false;
+        }
+        return FitsField(details.Representation, fieldClass, value);
+    }
+
     /// <summary>TryStoreTransition for a double field or a field in the property array.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static bool StoreTransitionOutOfObject(JSObject obj, StoreHandler handler, Map transition, JSValue value)
+    static bool StoreTransitionOutOfObject(JSObject obj, int index, Representation representation, Map transition, JSValue value)
     {
-        if (handler.Representation.IsDouble) value = CanonicalizeDouble(value);
-        int index = handler.FieldIndex;
+        if (representation.IsDouble) value = CanonicalizeDouble(value);
         if (index < JSObject.kPropertyArrayStorageBase)
         {
             obj.InObjectSlot(index) = value;
@@ -1014,10 +1050,11 @@ public sealed class KeyedStoreIC : IC
     /// a megamorphic keyed store overwrites an existing writable data property
     /// or an in-bounds fast element itself and leaves everything else to the
     /// runtime's SetKeyedProperty, not the IC miss (V8 probes the stub cache
-    /// only for API objects, which V8Sharp's hosts do not create). V8 also
-    /// adds transitions, dictionary properties and transitioned elements
-    /// inline (EmitGenericPropertyStore, EmitGenericElementStore); here those
-    /// are the runtime's.
+    /// only for API objects, which V8Sharp's hosts do not create). A property
+    /// added through an existing transition is stored here too; V8 also adds
+    /// dictionary properties and transitioned elements inline
+    /// (EmitGenericPropertyStore, EmitGenericElementStore), which here are the
+    /// runtime's.
     /// </summary>
     static void StoreGeneric(Isolate isolate, JSValue obj, JSValue key, JSValue value)
     {
@@ -1033,7 +1070,7 @@ public sealed class KeyedStoreIC : IC
         {
             if (name.AsJSString() is { IsInternalized: false } keyString) name = isolate.StringTable.TryLookupExisting(keyString)!;
             if (name is not null && !(name.AsJSString() is { } nameString && nameString.AsArrayIndex(out _)) &&
-                TryOverwriteExistingDataProperty(isolate, receiver, name, value))
+                TryStoreGenericProperty(isolate, receiver, name, value))
             {
                 return;
             }
@@ -1043,13 +1080,13 @@ public sealed class KeyedStoreIC : IC
     }
 
     /// <summary>
-    /// EmitGenericPropertyStore's overwrite of an existing own data property:
-    /// a mutable tagged field (OverwriteExistingFastDataProperty; fields of
-    /// other representations and const fields check the value first, which the
-    /// runtime does) or a dictionary entry. Names with an associated protector
-    /// and prototype objects are the runtime's.
+    /// EmitGenericPropertyStore: the overwrite of an existing own data property
+    /// (OverwriteExistingFastDataProperty of a mutable field the value fits;
+    /// const fields are the runtime's) or of a dictionary entry, or the
+    /// addition of a property by following the map's transition. Names with an
+    /// associated protector and prototype objects are the runtime's.
     /// </summary>
-    static bool TryOverwriteExistingDataProperty(Isolate isolate, JSObject receiver, Name name, JSValue value)
+    static bool TryStoreGenericProperty(Isolate isolate, JSObject receiver, Name name, JSValue value)
     {
         Map map = receiver.Map;
         if (map.IsPrototypeMap || LookupIterator.IsNameForProtector(name)) return false;
@@ -1057,10 +1094,10 @@ public sealed class KeyedStoreIC : IC
         {
             DescriptorArray descriptors = map.InstanceDescriptors;
             InternalIndex descriptor = descriptors.Search(name, map);
-            if (!descriptor.IsFound) return false;
+            if (!descriptor.IsFound) return StoreIC.TryStoreGenericTransition(isolate, receiver, map, name, value);
             PropertyDetails details = descriptors.GetDetails(descriptor);
             if (details.Kind != PropertyKind.Data || details.IsReadOnly || details.Location != PropertyLocation.Field ||
-                details.Constness != PropertyConstness.Mutable || !details.Representation.IsTagged)
+                details.Constness != PropertyConstness.Mutable || !StoreIC.FitsDescriptor(descriptors, descriptor, details, value))
             {
                 return false;
             }

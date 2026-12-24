@@ -81,6 +81,8 @@ public ref struct InterpreterState
     /// leaves the dispatch loop and continues in the Maglev code (OsrCode) at Pc.
     /// </summary>
     public bool OsrToMaglev;
+    /// <summary>Set by StartupLoop: the frame leaves it and continues in Loop at Pc.</summary>
+    public bool SwitchLoop;
     public Maglev.MaglevCode? OsrCode;
     /// <summary>
     /// The frame record index of the frame this loop was entered for; frames

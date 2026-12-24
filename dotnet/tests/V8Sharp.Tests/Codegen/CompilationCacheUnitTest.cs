@@ -59,6 +59,21 @@ public class CompilationCacheUnitTest : TestWithContext
         Assert.NotSame(a, module.GetSharedFunctionInfo());
     }
 
+    // Long sources are hashed by length, start and end only: sources that
+    // differ in the middle share a hash and must not share an entry.
+    [Fact]
+    public void LongSourcesThatDifferInTheMiddle()
+    {
+        string filler = new(' ', 10000);
+        SharedFunctionInfo a = CompileWithOrigin(filler + "'a'" + filler, "long.js").Shared;
+        SharedFunctionInfo b = CompileWithOrigin(filler + "'b'" + filler, "long.js").Shared;
+        Assert.NotSame(a, b);
+        Assert.Equal("a", RunToString(filler + "'a'" + filler, "long.js"));
+        Assert.Equal("b", RunToString(filler + "'b'" + filler, "long.js"));
+        Assert.Same(a, CompileWithOrigin(filler + "'a'" + filler, "long.js").Shared);
+        Assert.Same(b, CompileWithOrigin(filler + "'b'" + filler, "long.js").Shared);
+    }
+
     // heap-unittest.cc: RunCompilationCacheCachingBehaviorTest.
     [MethodImpl(MethodImplOptions.NoInlining)]
     void RunScriptOnce(string source) => Run(source, null);

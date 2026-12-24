@@ -760,6 +760,21 @@ public static class BaselineCalls
         return result;
     }
 
+    delegate JSValue FastCallInvoker<TArgs>(Isolate isolate, JSFunction function, MaglevCode code, JSValue receiver, TArgs args);
+    delegate bool TargetEntry<TArgs>(Isolate isolate, JSValue target, JSValue thisArg, TArgs args, out JSValue result);
+
+    /// <summary>
+    /// The call paths per argument form that only AggressiveOptimization methods
+    /// call (InterpreterExecution.PrecompiledHandlers says why they are listed).
+    /// </summary>
+    internal static Delegate[] PrecompiledCalls() =>
+    [
+        new FastCallInvoker<NoArguments>(InvokeFastCall), new FastCallInvoker<OneArgument>(InvokeFastCall),
+        new FastCallInvoker<TwoArguments>(InvokeFastCall), new FastCallInvoker<RegisterArguments>(InvokeFastCall),
+        new TargetEntry<NoArguments>(TryEnterTarget), new TargetEntry<OneArgument>(TryEnterTarget),
+        new TargetEntry<TwoArguments>(TryEnterTarget), new TargetEntry<RegisterArguments>(TryEnterTarget),
+    ];
+
     /// <summary>Calls the direct entry of <paramref name="code"/> with the arguments as values.</summary>
     static JSValue InvokeFastCall<TArgs>(Isolate isolate, JSFunction function, MaglevCode code, JSValue receiver, TArgs args)
         where TArgs : struct, ICallArguments

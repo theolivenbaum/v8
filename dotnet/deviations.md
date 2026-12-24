@@ -214,6 +214,12 @@ for now, to be revisited when the reason goes away.
 
 ## Interpreter (Ignition)
 
+- Two copies of the dispatch loop, both from `InterpreterLoop.cs`
+  (`V8Sharp.csproj` compiles it a second time as `StartupLoop`). V8's handlers
+  are in the embedded builtins; RyuJIT needs about 30 ms for `Loop`, so a
+  background thread compiles it while the precompiled `StartupLoop` runs
+  (`InterpreterLoopTier.cs`). `InterpreterPrecompilation.cs` lists the generic
+  handlers so that ReadyToRun images contain them.
 - `Register` default value is r0, not V8's invalid register; use
   `Register.InvalidValue()`.
 - Bytecode verifier (sandbox) not ported; `Disassemble` prints offsets, not
@@ -1359,6 +1365,8 @@ d8 host in the TestRunner (tools/V8Sharp.TestRunner/Shell)
 
 ## Builtins: Object, Function, Reflect, Proxy, global, Error, Boolean, Symbol
 
+- `Object.keys` and `Object.getOwnPropertyNames` return an array that shares the
+  enum cache's keys copy-on-write when it needs all of them; V8 copies them.
 - `instanceof` with an ordinary JSFunction (original @@hasInstance, the
   prototype accessor) and a prototype chain without proxies or access checks
   is decided without the builtin frame of Function.prototype[@@hasInstance]

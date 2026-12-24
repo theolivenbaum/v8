@@ -378,10 +378,14 @@ public sealed class MaglevConcurrentDispatcher
     /// <summary>Jobs that failed with an exception on a worker (V8SHARP_JIT_STATS).</summary>
     internal static int BackgroundExceptions;
 
+    /// <summary>The first of them, for the benchmark tool's report.</summary>
+    internal static string? FirstBackgroundException;
+
     internal static void ReportBackgroundException(MaglevCompilationJob job, Exception e)
     {
         Interlocked.Increment(ref BackgroundExceptions);
         string message = $"[maglev: exception compiling {MaglevCompiler.DebugName(job.Function.Shared)} on the compile thread: {e}]";
+        Interlocked.CompareExchange(ref FirstBackgroundException, message, null);
         if (s_reportBackgroundExceptions is null or "1" || job.Isolate.Flags.trace_opt)
         {
             if (s_reportBackgroundExceptions is not null || job.Isolate.Flags.trace_opt) Console.Error.WriteLine(message);

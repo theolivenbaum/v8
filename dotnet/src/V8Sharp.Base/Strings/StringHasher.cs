@@ -27,16 +27,20 @@ public static class NameHashField
         kEmpty = 0b11,
     }
 
-    public static readonly BitField HashFieldTypeBits = new(0, 2);
-    public static readonly BitField HashBits = HashFieldTypeBits.Next(32 - 2);
+    public static BitField HashFieldTypeBits => new(0, 2);
+    public static BitField HashBits => HashFieldTypeBits.Next(32 - 2);
+
+    /// <summary>HashBits::kShift and HashBits::kMax.</summary>
+    public const int kHashShift = 2;
+    public const uint kHashBitsMax = (1u << 30) - 1;
 
     public const int kHashNotComputedMask = 1;
     /// <summary>Value of empty hash field indicating that the hash is not computed.</summary>
     public const uint kEmptyHashField = (uint)HashFieldType.kEmpty;
 
-    public static readonly BitField IsInternalizedForwardingIndexBit = HashFieldTypeBits.Next(1);
-    public static readonly BitField IsExternalForwardingIndexBit = IsInternalizedForwardingIndexBit.Next(1);
-    public static readonly BitField ForwardingIndexValueBits = IsExternalForwardingIndexBit.Next(32 - 2 - 1 - 1);
+    public static BitField IsInternalizedForwardingIndexBit => HashFieldTypeBits.Next(1);
+    public static BitField IsExternalForwardingIndexBit => IsInternalizedForwardingIndexBit.Next(1);
+    public static BitField ForwardingIndexValueBits => IsExternalForwardingIndexBit.Next(32 - 2 - 1 - 1);
 
     /// <summary>Array index strings this short can keep their index in the hash field.</summary>
     public const int kMaxCachedArrayIndexLength = 7;
@@ -55,8 +59,8 @@ public static class NameHashField
     public const uint kArrayIndexValueMask = (1u << kArrayIndexValueBits) - 1;
     public const int kArrayIndexLengthBits = 32 - kArrayIndexValueBits - 2;
 
-    public static readonly BitField ArrayIndexValueBits = HashFieldTypeBits.Next(kArrayIndexValueBits);
-    public static readonly BitField ArrayIndexLengthBits = ArrayIndexValueBits.Next(kArrayIndexLengthBits);
+    public static BitField ArrayIndexValueBits => HashFieldTypeBits.Next(kArrayIndexValueBits);
+    public static BitField ArrayIndexLengthBits => ArrayIndexValueBits.Next(kArrayIndexLengthBits);
 
     /// <summary>When any of these bits is set then the hash field does not
     /// contain a cached array index.</summary>
@@ -84,7 +88,9 @@ public static class NameHashField
     public static uint CreateHashFieldValue(uint hash, HashFieldType type)
     {
         Debug.Assert(type != HashFieldType.kForwardingIndex);
-        return HashBits.encode(hash & HashBits.kMax) | HashFieldTypeBits.encode((uint)type);
+        // HashBits.encode | HashFieldTypeBits.encode; written with constants, as
+        // precompiled code does not fold a BitField.
+        return ((hash & kHashBitsMax) << kHashShift) | (uint)type;
     }
 
     public static uint CreateInternalizedForwardingIndex(uint index) =>
@@ -485,7 +491,7 @@ public static class StringHasher
     internal static uint ConvertRawHashToUsableHash(ulong rawHash)
     {
         // Limit to the supported bits.
-        int hash = (int)(rawHash & NameHashField.HashBits.kMax);
+        int hash = (int)(rawHash & NameHashField.kHashBitsMax);
         // Ensure that the hash is kZeroHash, if the computed value is 0.
         return hash == 0 ? kZeroHash : (uint)hash;
     }
@@ -602,8 +608,17 @@ public static class StringHasher
     /// content is not scanned for it. Two-byte content is scanned, as V8 does
     /// for uint16_t strings, so that Latin-1 content hashes as one-byte.
     /// </summary>
-    public static uint HashSequentialString(ReadOnlySpan<char> chars, HashSeed seed, bool isOneByte) =>
-        HashSequentialString(chars, seed, isOneByte ? 1 : -1, out _);
+    public static uint HashSequentialString(ReadOnlySpan<char> chars, HashSeed seed, bool isOneByte)
+    {
+        // The parser's case, an identifier: what does not start with a digit
+        // is no index.
+        if (isOneByte && (uint)(chars.Length - 1) < NameHashField.kMaxHashCalcLength && (uint)(chars[0] - '0') > 9)
+        {
+            uint hash = (uint)RapidHash.HashConvertingTo8Bit(chars, seed.seed, seed.secret) & NameHashField.kHashBitsMax;
+            return ((hash == 0 ? kZeroHash : hash) << NameHashField.kHashShift) | (uint)NameHashField.HashFieldType.kHash;
+        }
+        return HashSequentialString(chars, seed, isOneByte ? 1 : -1, out _);
+    }
 
     static uint HashSequentialString(ReadOnlySpan<char> chars, HashSeed seed, int oneByteHint, out bool oneByteContent)
     {

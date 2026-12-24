@@ -99,4 +99,20 @@ public class StringHasherTest
         foreach (char c in "running") { a.AddCharacter(c); b.AddCharacter(c); }
         Assert.Equal(a.Finalize(), b.Finalize());
     }
+
+    // The overload for known one-byte content has a shortcut for identifiers.
+    [Fact]
+    public void KnownOneByteContentHashesTheSame()
+    {
+        string[] strings = ["", "a", "0", "7", "9a", "a9", "00", "12345678", "4294967295", "9007199254740991",
+            "9007199254740993", "/", ":", "length", "caf\u00e9", "\u00ff", new('x', 16), new('x', 17), new('1', 17),
+            new('x', NameHashField.kMaxHashCalcLength), new('x', NameHashField.kMaxHashCalcLength + 1)];
+        foreach (string s in strings)
+        {
+            foreach (HashSeed seed in new[] { HashSeed.Default, HashSeed.Create(42) })
+            {
+                Assert.Equal(StringHasher.HashSequentialString(s, seed), StringHasher.HashSequentialString(s, seed, true));
+            }
+        }
+    }
 }

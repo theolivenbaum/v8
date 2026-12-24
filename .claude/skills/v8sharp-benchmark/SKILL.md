@@ -146,3 +146,7 @@ Warm numbers taken before this rule (2026-10-04) are not comparable.
 Headline metric: the geomean of Octane scores as a share of the V8 column,
 with the suite (steady/cpu/wall), the build (bin/parity publish) and the
 number of runs stated.
+
+`@failed-compiles N` in a V8Sharp run's output (printed with the `@gc` lines)
+means optimizing compiles threw: those functions stay in a lower tier, and only
+the time shows it. Fix that before profiling anything else.

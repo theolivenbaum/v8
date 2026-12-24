@@ -239,8 +239,9 @@ public static partial class BuiltinsArray
             case FixedArray array:
             {
                 if (capacity == 0) return FixedArray.Empty;
-                FixedArray result = FixedArray.NewWithHoles(capacity);
-                Array.Copy(array.Data, start, result.Data, 0, count);
+                var result = new FixedArray(capacity);
+                Array.Copy(array._data, start, result._data, 0, count);
+                if (count < capacity) result._data.AsSpan(count).Fill(JSValue.TheHole);
                 return result;
             }
             default:

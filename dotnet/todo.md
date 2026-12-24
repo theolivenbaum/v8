@@ -1172,6 +1172,138 @@ Conformance at the end of the pass (98e54502): V8Sharp.Tests 1061/1061
 newly passing; test262 95123 run, 0 newly failing, 0 newly passing (both
 under the shared lock, 2 jobs each, run side by side); bytecode goldens
 pass (bytecode generation untouched by the pass).
+
+Start-up: precompiled interpreter handlers and dispatch loop (2026-12-24).
+The ReadyToRun image lacked every handler instantiated per operand scale and
+the call paths per argument form (135 methods started in tier 0): only
+AggressiveOptimization methods call them, and crossgen skips those. They are
+now listed in `InterpreterPrecompilation.cs`. The loop itself (26 to 35 ms in
+RyuJIT on the main thread, per operand scale) compiles in the background while
+a precompiled copy runs. Median of 25: a one-line script 122 -> 81 ms, a short
+one (1500 objects, JSON, closures) 185 -> 133 ms. ms, median of 5:
+
+| | load | first pass |
+|---|---|---|
+| babel | 3374 -> 3031 | 2990 -> 2764 |
+| acorn | 2665 -> 2397 | 1212 -> 1145 |
+| prettier | 2640 -> 2432 | 1399 -> 1135 |
+
+Interpreter-only recursion and loops: unchanged. Without precompilation
+(`dotnet build`): 287 -> 274 ms and 570 -> 547 ms, within noise. Tried without gain:
+crossgen with `--instruction-set:x86-64-v3`. Left: 73 engine methods marked
+AggressiveOptimization (Baseline and Maglev helpers, 27 KB of IL) still
+compile on the main thread at first use.
+
+Object.keys, array searches, keyed adds; chai, prepack and coffeescript warm
+(2026-12-24). Micro-benchmarks (M/s, before -> after, V8's full JIT):
+Object.keys of 3 keys 10.6 -> 14.6 (83), of 12 keys 8.5 -> 15.5 (45),
+`has.call(o, k)` 13.9 -> 42.3 (125), four keyed adds to a new object
+1.8 -> 4.6 (14.4), indexOf in strings 13.2 -> 16.7 (36),
+lastIndexOf 7.4 -> 13.2 (26), slice of 8 6.6 -> 8.0 (35).
+
+- Object.keys shares the enum cache's key array copy-on-write; slice() of a
+  copy-on-write array shares it, as V8. Only slice: toReversed and others
+  write to CloneFastJSArray's result in place (mjsunit found it).
+- KeyedStoreIC_Megamorphic adds a property through the map's transition
+  (FindCandidateStoreICTransitionMapHandler) and overwrites fields of every
+  representation. Still the runtime's: additions to dictionaries.
+- Whole programs: no difference beyond the noise (3-4 alternating rounds of
+  chai, prepack, coffeescript; lebab before the keyed adds).
+- The three run 91-94% of their samples in Maglev code, with no failed
+  compiles and no single large cost. chai: a string-distance function of its
+  own (13%), proxies (5%), exceptions (5%). prepack: generic keyed loads (13%),
+  a few functions recompiled every pass as prototypes change, as in V8.
+  coffeescript: builtin calls (25%), of them slice 8.5% and push's growth 6%.
+- `@failed-compiles` in the benchmark tool's output (with the @gc lines):
+  optimizing compiles that threw, and the first one's message.
+
+lebab and source-map warm (2026-12-24). ms per pass, median of 30, three
+alternating rounds: source-map 304/315/325 -> 235/262/258, lebab
+325/388/388 -> 281/306/299 (V8's full JIT 73 and 53). Two causes:
+
+- `key in obj` ran the IC miss every time, also at warm sites (source-map's
+  getArg and validateMapping, lodash's baseIsMatch). KeyedHasIC has V8's
+  megamorphic (HasProperty) and polymorphic-name cases now, and misses
+  update the IC state.
+- A peeled loop whose exit leads straight into another loop gives that
+  loop's header two forward edges, and only one was counted: no pre-header,
+  the second edge replaced the first, and the compile threw "not a
+  predecessor" (2,149 times in lebab, baseIsMatch never optimized; none in
+  the other 17 programs). SelectLoopsToPeel counts the exits twice, as V8.
+
+Polymorphic property reads and accessors in the interpreter, tried and
+dropped (2026-12-24). `GetNamedProperty`/`SetNamedProperty` split into a
+method without calls (fields, prototype constants) and one that enters
+accessor frames, so that a polymorphic read saves no six registers.
+
+- micro:polyprops PolyLoad 13.9 -> 15.6-16.7 M/s (V8 --jitless 35.7), but
+  Octane is flat (10 alternating runs, fastest half: DeltaBlue -0.1%,
+  RayTrace -0.7%, Richards +1.0%, EarleyBoyer +0.4%), and getters and setters
+  run at half speed (11.4 -> 5.7 M/s) for the first second or so, until .NET
+  has optimized the second method; the same once warm.
+- `IsValid` of the handlers as a test of the cell's payload alone: shrinks
+  the loop's code (12879 -> 12689 bytes) and costs Crypto 5% (slower in 14 of
+  14 runs). Restored, the loop's code and Crypto are as before.
+- Getters: the time is spread over the frame entry (20%), the property lookup
+  (17%), write barriers (11%), the return (10%) and the loop (39%).
+
+Parser pass: what runs while a program loads (2026-12-23). While loading, the
+engine still runs as precompiled (ReadyToRun) code, where a read of a `static
+readonly` array goes through a class initialization helper and a thread static
+through a slow lookup.
+
+- Scanner, token and character tables are constant data (`ParserTables`,
+  checked against their builders by `ParserTablesTest`); the preparser's list
+  pool is on the parser; the identifier loop is written out in the scanner;
+  `AstStringTable` keeps the hashes in its slots; a known one-byte string that
+  does not start with a digit skips the array-index parse; the script cache
+  samples sources over `kMaxHashCalcLength` instead of hashing all of them
+  (a hit still compares the whole source).
+- Pre-parsing the 32.7M character Web Tooling bundle in precompiled code:
+  763 -> 664 ms (mean of the faster half of 36 passes, call counting off). Loading the bundle
+  (12 loads each, alternating): median 2704 -> 2497 ms; V8 1288 ms. Default
+  pre-parse curve, ms: 927/1483/1675/1140/636/596/531 -> 940/1474/1659/1127/
+  681/570/522; V8 about 350 throughout. So with .NET's defaults the repeated
+  pre-parse did not get faster: its passes 2-4 run the instrumented tier.
+- mjsunit 8902 run, 0 newly failing; test262 95123 run, 94881 as expected,
+  0 newly failing.
+- Tried and dropped: `AggressiveOptimization` on the hot methods (compiled
+  optimized on first use: no precompiled and no instrumented version). On the
+  scanner's core (Next, ScanSingleToken, SkipWhiteSpace, identifiers, string
+  table lookup): bundle load 2666 -> 2539 ms, but a one-line script 123 ->
+  144 ms (40 more runs: 129 -> 140). With six more methods: 2569 ms and
+  152 ms. On the identifier loop and the table lookup only: no change in
+  either.
+- Left: the parser's profile is flat (largest: identifiers 8%, single tokens
+  7%, write barriers 7%, string table 6%, call thunks 5.5%).
+
+Tenth interpreter performance pass: the main loop back under RyuJIT's
+inlining limit (2026-12-23).
+
+- Cause: `Loop<TS>` had more than 512 locals (inlinee temps included), where
+  RyuJIT stops inlining. It inlines in IL order, so the helpers that came
+  last (the Star lookahead's `StoreRegister`, the bitwise handlers) were
+  calls. Now the lookahead comes first, the eight call handlers share one
+  tail (`called:`), and the rarer Wide forms are in `RunWide`. The frame went
+  from 488 to 344 bytes. Check the disassembly of `Loop` for unexpected calls
+  after any addition to it.
+- `octane-quick`, 2 runs, geomean of six +4.6% (Crypto +12%, Gameboy +10%,
+  Richards +6%, RayTrace +3%, DeltaBlue 0%, Mandreel -2%). Identical runs on
+  this VM differ by 25% or more, so single rows are rough.
+- Final session (`octane-quick`, 3 runs, default write barrier, zlib left
+  out): geomean of 14 +3.1%, 53.1% -> 54.8% of V8 --jitless. Crypto +16%,
+  Gameboy +12%, PdfJS +9%, Box2D +8%, RegExp +6%, Richards and DeltaBlue +4%,
+  Mandreel +3%, the rest within noise (CodeLoad's -12% did not repeat in 12
+  alternating runs: +4%). Furthest behind: CodeLoad 35%, Crypto 45%,
+  DeltaBlue, RayTrace and PdfJS 47%, Gameboy 48%, EarleyBoyer 49%.
+- mjsunit 8,380 of 8,902 as expected and test262 94,881 of 95,123: no new
+  failures.
+- Tried and dropped: one SIMD check for two Smis (Crypto -5%, NavierStokes
+  -7%); one shared inlined site for wide-immediate bitwise operators (slower
+  loop); the accessor cases of Get/SetNamedProperty out of line (no gain on
+  fields, getters about 25% slower, micro:polyprops); tail-call threaded
+  dispatch (1.94 ns per bytecode against the switch's 1.83).
+
 Ninth interpreter performance pass: construct, the regexp interpreter, Wide
 calls, the GC write barrier (2026-10-03; "before" is b376253d, "after"
 b04f4c35; `v8sharp:jitless` against V8 --jitless, regular expressions in

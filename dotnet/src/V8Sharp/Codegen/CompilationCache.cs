@@ -77,7 +77,10 @@ public sealed class CompilationCacheScript
     /// <summary>The key of a source and origin, or false when the origin cannot be cached (a non-string name).</summary>
     static bool TryKey(string source, in ScriptDetails details, out Key key)
     {
-        int hash = string.GetHashCode(source.AsSpan());
+        // V8 combines the string's own hash (source->EnsureHash()), which is
+        // the length alone above String::kMaxHashCalcLength characters.
+        int hash = source.Length <= JSString.kMaxHashCalcLength
+            ? string.GetHashCode(source.AsSpan()) : CompilationCacheEval.LongSourceHash(source);
         if (details.NameObj.IsUndefined)
         {
             key = new Key(hash, source.Length, null, 0, 0, 0);
@@ -308,7 +311,7 @@ public sealed class CompilationCacheEval
 
     const int kLongSourceHashChars = 2048;
 
-    static int LongSourceHash(string flat)
+    internal static int LongSourceHash(string flat)
     {
         ReadOnlySpan<char> span = flat.AsSpan();
         return HashCode.Combine(flat.Length, string.GetHashCode(span[..kLongSourceHashChars]),

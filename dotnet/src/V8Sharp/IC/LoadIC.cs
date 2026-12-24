@@ -1441,17 +1441,101 @@ public sealed class KeyedLoadIC : IC
 /// <summary>Package-private access to the LoadIC internals for the keyed IC's named path.</summary>
 public static class KeyedHasIC
 {
+    /// <summary>KeyedHasIC: KeyedLoadIC with LoadAccessMode::kHas.</summary>
     public static JSValue Has(Isolate isolate, FeedbackVector? vector, int slot, JSValue obj, JSValue key)
     {
         if (!obj.IsJSReceiver)
         {
             return isolate.ThrowTypeError(MessageTemplate.InvalidInOperatorUse, key, obj);
         }
-        if (vector is not null && isolate.Flags.use_ic)
+        if (vector is null || !isolate.Flags.use_ic) return RuntimeObject.HasProperty(isolate, obj, key);
+
+        HeapObject? feedback = vector.Slots[slot]._obj;
+        if (ReferenceEquals(feedback, ReadOnlyRoots.megamorphic_symbol))
         {
-            var ic = new KeyedLoadIC(isolate, vector, slot, FeedbackSlotKind.kHasKeyed);
-            return ic.Load(obj, key);
+            // KeyedHasIC_Megamorphic: HasProperty (CodeStubAssembler), which
+            // uses and updates no cache.
+            return TryHasGenericFast(isolate, obj, key, out bool found) ? JSValue.FromBoolean(found) : RuntimeObject.HasProperty(isolate, obj, key);
         }
-        return RuntimeObject.HasProperty(isolate, obj, key);
+        HeapObject? name = key._obj;
+        // TryInternalizeString: a key built at run time.
+        if (name.AsJSString() is { IsInternalized: false } keyString) name = isolate.StringTable.TryLookupExisting(keyString);
+        if (feedback is not null && ReferenceEquals(feedback, name))
+        {
+            // KeyedHasIC_PolymorphicName: the (map, handler) pairs of the name.
+            if (vector.Slots[slot + 1]._obj.AsFixedArray() is { } pairs &&
+                LoadIC.FindPolymorphicHandler(pairs, Unsafe.As<JSReceiver>(obj._obj!).Map).AsLoadHandler() is { } handler &&
+                TryHandleHas(handler, obj, out bool found))
+            {
+                return JSValue.FromBoolean(found);
+            }
+        }
+        else if (key.IsNumber && obj._obj.AsJSObject() is { } receiver &&
+                 (ReferenceEquals(feedback, receiver.Map) ||
+                  feedback.AsFixedArray() is { } maps && LoadIC.FindPolymorphicHandler(maps, receiver.Map).AsLoadHandler() is not null) &&
+                 !Map.IsCustomElementsReceiverMap(receiver.Map) && receiver.AsJSTypedArray() is null &&
+                 ElementAccess.TryLoadInBounds(receiver, key._num, out _))
+        {
+            // The element handlers' case that needs no load mode.
+            return JSValue.True;
+        }
+        return KeyedLoadIC.Miss(isolate, vector, slot, obj, key, FeedbackSlotKind.kHasKeyed);
+    }
+
+    /// <summary>
+    /// HandleLoadICHandlerCase with LoadAccessMode::kHas for the handlers whose
+    /// answer is known from the map and the validity cell alone; a dictionary
+    /// mode receiver or holder is looked up by the caller's miss.
+    /// </summary>
+    static bool TryHandleHas(LoadHandler handler, JSValue obj, out bool found)
+    {
+        found = handler.HandlerKind != LoadHandler.Kind.kNonExistent;
+        return handler.IsValid && Unsafe.As<JSReceiver>(obj._obj!).HasFastProperties &&
+               handler.HandlerKind is LoadHandler.Kind.kField or LoadHandler.Kind.kConstantFromPrototype or
+                   LoadHandler.Kind.kAccessorFromPrototype or LoadHandler.Kind.kAccessorPair or LoadHandler.Kind.kNonExistent;
+    }
+
+    /// <summary>
+    /// CodeStubAssembler::HasProperty for ordinary objects: a string or symbol
+    /// that is no array index looked up along a prototype chain of plain
+    /// descriptors and dictionaries, and an element in bounds. False for the rest.
+    /// </summary>
+    static bool TryHasGenericFast(Isolate isolate, JSValue obj, JSValue key, out bool found)
+    {
+        found = false;
+        if (obj._obj.AsJSObject() is not { } holder) return false;
+        if (key.IsNumber)
+        {
+            return found = !Map.IsCustomElementsReceiverMap(holder.Map) && holder.AsJSTypedArray() is null &&
+                           ElementAccess.TryLoadInBounds(holder, key._num, out _);
+        }
+        Name? name = key._obj.AsName();
+        if (name is null) return false;
+        if (name.AsJSString() is { IsInternalized: false } keyString)
+        {
+            name = isolate.StringTable.TryLookupExisting(keyString);
+            if (name is null) return false;
+        }
+        if (name.AsJSString() is { } text)
+        {
+            // TryToName: an array index string is an element key.
+            uint field = text.RawHashField;
+            if (!Name.IsHashFieldComputed(field) || Name.IsIntegerIndex(field)) return false;
+        }
+        else if (name.AsSymbol() is { IsPrivate: true }) return false;
+        while (true)
+        {
+            Map map = holder.Map;
+            if (!Map.HasOrdinaryNamedLookup(map)) return false;
+            if (map.IsDictionaryMap ? holder.PropertyDictionary.FindEntry(name).IsFound
+                                    : map.InstanceDescriptors.Search(name, map).IsFound)
+            {
+                return found = true;
+            }
+            JSReceiver? proto = map.Prototype;
+            if (proto is null) return true;
+            if (proto.AsJSObject() is not { } next) return false;
+            holder = next;
+        }
     }
 }

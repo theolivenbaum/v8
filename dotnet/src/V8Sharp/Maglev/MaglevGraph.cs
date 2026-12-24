@@ -34,7 +34,8 @@ public sealed class BasicBlock(int id)
     public int PredecessorIndexOf(BasicBlock predecessor)
     {
         int i = Predecessors.IndexOf(predecessor);
-        if (i < 0) throw new InvalidOperationException("not a predecessor");
+        if (i < 0) throw new InvalidOperationException(
+            $"b{predecessor.Id} (offset {predecessor.Offset}, {predecessor.Control?.Opcode}) is not a predecessor of b{Id} (offset {Offset}: {string.Join(", ", Predecessors)})");
         return i;
     }
 

@@ -73,7 +73,8 @@ public static partial class InterpreterExecution
     /// <summary>The register named by the register operand at <paramref name="offset"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static ref JSValue Reg<TS>(ref JSValue fp, ref byte ip, int offset) where TS : struct, IOperandScale =>
-        ref RegAt(ref fp, Signed<TS>(ref ip, offset));
+        ref Unsafe.Subtract(ref Unsafe.Subtract(ref fp, kRegBase), typeof(TS) == typeof(SingleScale)
+            ? (nint)(sbyte)Unsafe.Add(ref ip, offset) : (nint)Signed<TS>(ref ip, offset));
 
     /// <summary>
     /// A register store that skips the reference store (a GC write barrier)
@@ -144,6 +145,157 @@ public static partial class InterpreterExecution
     static void ThrowNestedPrefix() => throw new InvalidOperationException("V8Sharp: nested operand scale prefix");
 
     /// <summary>
+    /// The prefixed bytecode at <paramref name="ip"/> (its Wide or ExtraWide
+    /// prefix) for the forms that are frequent in huge functions, without
+    /// RunPrefixed's nested loop: returns the accumulator, with the next
+    /// bytecode in st.ResumeIp; InterpreterInlineCalls.FrameEntered when a
+    /// callee's frame was entered; or InterpreterInlineCalls.NotHandled, with
+    /// nothing done, for RunPrefixed.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static JSValue RunWide(Isolate isolate, ref InterpreterState st, ref JSValue fp, ref byte ip, JSValue acc)
+    {
+        bool isWide = (Bytecode)ip == Bytecode.Wide;
+        int immediate = isWide ? Signed<DoubleScale>(ref ip, 2) : Signed<QuadrupleScale>(ref ip, 2);
+        int immediateEnd = 2 + (isWide ? 2 : 4);
+        int next;
+        switch ((Bytecode)Unsafe.Add(ref ip, 1))
+        {
+            case Bytecode.LdaSmi:
+                acc = JSValue.FromInt(immediate);
+                next = immediateEnd;
+                break;
+            case Bytecode.Ldar:
+                acc = RegAt(ref fp, immediate);
+                next = immediateEnd;
+                break;
+            case Bytecode.Star:
+                StoreRegister(ref RegAt(ref fp, immediate), acc);
+                next = immediateEnd;
+                break;
+            case Bytecode.Mov:
+                StoreRegister(ref RegAt(ref fp, isWide ? Signed<DoubleScale>(ref ip, 4) : Signed<QuadrupleScale>(ref ip, 6)), RegAt(ref fp, immediate));
+                next = 2 * immediateEnd - 2;
+                break;
+            case Bytecode.LdaCurrentContextSlotNoCell:
+            case Bytecode.LdaCurrentContextSlot:
+            case Bytecode.LdaImmutableCurrentContextSlot:
+                acc = InterpreterRuntime.FrameContext(ref fp).Slots[isWide ? Unsigned<DoubleScale>(ref ip, 2) : Unsigned<QuadrupleScale>(ref ip, 2)];
+                next = immediateEnd;
+                break;
+            // Keyed accesses with a wide feedback slot or register
+            // (TryRunWide's, without its call layers).
+            case Bytecode.GetKeyedProperty when isWide:
+                acc = GetKeyedProperty<DoubleScale>(isolate, ref st, ref fp, ref Unsafe.Add(ref ip, 1), acc);
+                next = 2 + 2 * 2;
+                break;
+            case Bytecode.SetKeyedProperty when isWide:
+                if (!SetKeyedProperty<DoubleScale>(isolate, ref st, ref fp, ref Unsafe.Add(ref ip, 1), acc))
+                {
+                    SetKeyedPropertySlow<DoubleScale>(isolate, ref st, ref fp, ref Unsafe.Add(ref ip, 1), acc);
+                }
+                next = 2 + 3 * 2;
+                break;
+            // A named load with a wide feedback slot (large functions,
+            // TypeScript): the fast handler, then the general one.
+            case Bytecode.GetNamedProperty when isWide:
+            {
+                JSValue loaded = GetNamedProperty<DoubleScale>(isolate, ref st, ref fp, ref Unsafe.Add(ref ip, 1));
+                if (ReferenceEquals(loaded._obj, InterpreterInlineCalls.NotHandledMarker))
+                {
+                    loaded = GetNamedPropertySlow<DoubleScale>(isolate, ref st, ref fp, ref Unsafe.Add(ref ip, 1))
+                        ? InterpreterInlineCalls.FrameEntered : st.Accumulator;
+                }
+                if (ReferenceEquals(loaded._obj, InterpreterInlineCalls.FrameEnteredMarker)) return InterpreterInlineCalls.FrameEntered;
+                acc = loaded;
+                next = 2 + 3 * 2;
+                break;
+            }
+            // Arithmetic with a 16-bit immediate (Gameboy's ModSmi):
+            // the handler the single-scale loop calls, called directly.
+            case Bytecode.AddSmi when isWide:
+            case Bytecode.SubSmi when isWide:
+            case Bytecode.MulSmi when isWide:
+            case Bytecode.DivSmi when isWide:
+            case Bytecode.ModSmi when isWide:
+                acc = BinarySmiOp<DoubleScale>(isolate, ref st, ref fp, ref Unsafe.Add(ref ip, 1), acc);
+                next = 2 + 2 + 1;
+                break;
+            // Calls of huge functions (TypeScript): the general
+            // handlers, which enter a callee in this loop.
+            case Bytecode.CallProperty when isWide:
+            case Bytecode.CallAnyReceiver when isWide:
+            case Bytecode.CallProperty0 when isWide:
+            case Bytecode.CallProperty1 when isWide:
+            case Bytecode.CallProperty2 when isWide:
+            case Bytecode.CallUndefinedReceiver when isWide:
+            case Bytecode.CallUndefinedReceiver0 when isWide:
+            case Bytecode.CallUndefinedReceiver1 when isWide:
+            case Bytecode.CallUndefinedReceiver2 when isWide:
+            case Bytecode.Construct when isWide:
+            {
+                var inner = (Bytecode)Unsafe.Add(ref ip, 1);
+                JSValue called = WideCall(isolate, ref st, ref fp, ref Unsafe.Add(ref ip, 1), acc);
+                // Prefix and bytecode, then 2, 3, 4 or 5 two-byte operands.
+                int operands = inner == Bytecode.CallUndefinedReceiver0 ? 2
+                    : inner is Bytecode.CallProperty0 or Bytecode.CallUndefinedReceiver1 ? 3
+                    : inner == Bytecode.CallProperty2 ? 5 : 4;
+                if (ReferenceEquals(called._obj, InterpreterInlineCalls.FrameEnteredMarker)) return called;
+                acc = called;
+                next = 2 + 2 * operands;
+                break;
+            }
+            case Bytecode.SetNamedProperty when isWide:
+                if (RegAt(ref fp, Signed<DoubleScale>(ref ip, 2))._obj is { } receiver && InstanceTypeChecks.IsJSObject(receiver.InstanceType)
+                    ? SetNamedProperty<DoubleScale>(isolate, ref st, ref fp, ref Unsafe.Add(ref ip, 1), acc)
+                    : SetNamedPropertySlow<DoubleScale>(isolate, ref st, ref fp, ref Unsafe.Add(ref ip, 1), acc)) return InterpreterInlineCalls.FrameEntered;
+                next = 2 + 3 * 2;
+                break;
+            case Bytecode.JumpLoop when isWide:
+            {
+                // JumpLoop without its interrupt and OSR cases (those
+                // take the scaled loop). The offset is relative to
+                // the prefixed bytecode, as in TryRunWide.
+                int relative = Unsigned<DoubleScale>(ref ip, 2);
+                FeedbackCell cell = InterpreterRuntime.FrameFunction(ref fp).RawFeedbackCell;
+                if (cell.InterruptBudget - relative >= 0 && !isolate.StackGuard.HasPendingInterrupts &&
+                    !(isolate.MayHaveBaselineCode && InterpreterRuntime.FrameFunction(ref fp).Shared.BaselineCode is not null))
+                {
+                    cell.InterruptBudget -= relative;
+                    acc = default;
+                    next = 1 - relative;
+                    break;
+                }
+                return InterpreterInlineCalls.NotHandled;
+            }
+            case Bytecode.BitwiseAndSmi:
+            case Bytecode.BitwiseOrSmi:
+            case Bytecode.BitwiseXorSmi:
+            case Bytecode.ShiftLeftSmi:
+            case Bytecode.ShiftRightSmi:
+            case Bytecode.ShiftRightLogicalSmi:
+            {
+                JSValue result = InterpreterBitwise.TryAnySmi((Bytecode)Unsafe.Add(ref ip, 1), acc, immediate, ref Unsafe.Add(ref ip, immediateEnd));
+                if (result._obj is null) return InterpreterInlineCalls.NotHandled;
+                acc = result;
+                next = immediateEnd + 1;
+                break;
+            }
+            default:
+                return InterpreterInlineCalls.NotHandled;
+        }
+        // (From the array: a ref parameter cannot be stored in a ref field.)
+        st.ResumeIp = ref IpAt(InterpreterRuntime.FrameBytecode(ref fp), PcOf(ref fp, ref ip) + next);
+        return acc;
+    }
+
+    static void RunOne<TS>(Isolate isolate, ref InterpreterState st) where TS : struct, IOperandScale
+    {
+        if (InterpreterLoopTier.IsReadyOrStart<TS>()) Loop<TS>(isolate, ref st);
+        else StartupLoop<TS>(isolate, ref st);
+    }
+
+    /// <summary>
     /// Wide / ExtraWide: runs the prefixed bytecode at st.Pc in the loop for its
     /// scale. True when it returned from the frame (the result in st.Accumulator).
     /// </summary>
@@ -152,8 +304,8 @@ public static partial class InterpreterExecution
     {
         bool wide = (Bytecode)st.Bytecode.Bytecodes[st.Pc - 1] == Bytecode.Wide;
         if (wide && TryRunWide(isolate, ref st)) return false;
-        if (wide) Loop<DoubleScale>(isolate, ref st);
-        else Loop<QuadrupleScale>(isolate, ref st);
+        if (wide) RunOne<DoubleScale>(isolate, ref st);
+        else RunOne<QuadrupleScale>(isolate, ref st);
         if (st.Done)
         {
             st.Done = false;

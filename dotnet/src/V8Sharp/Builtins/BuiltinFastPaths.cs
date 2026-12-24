@@ -158,6 +158,18 @@ public static class BuiltinFastPaths
             return true;
         }
         if (id == Builtin.ArrayPrototypePush) return BuiltinsArray.TryFastPush(isolate, function, receiver, arg0, out result);
+        if (id == Builtin.ObjectPrototypeHasOwnProperty)
+        {
+            bool answered = BuiltinsObject.TryHasOwnPropertyFast(isolate, receiver, arg0, out bool found);
+            result = JSValue.FromBoolean(found);
+            return answered;
+        }
+        if (id == Builtin.ArrayIndexOf)
+        {
+            bool answered = BuiltinsArray.TryFastIndexOf(isolate, receiver, arg0, out int position);
+            result = JSValue.FromInt(position);
+            return answered;
+        }
         if (IsRegExpStringBuiltin(isolate, id, receiver, arg0, JSValue.Undefined, 1) && IsSameRealm(isolate, function))
         {
             result = BuiltinRegistry.Invoke(isolate, id, function, JSValue.Undefined, receiver, new ReadOnlySpan<JSValue>(in arg0));
