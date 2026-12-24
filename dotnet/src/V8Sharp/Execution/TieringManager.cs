@@ -34,6 +34,13 @@ public sealed partial class Isolate
     public BaselineBatchCompiler BaselineBatchCompiler => _baselineBatchCompiler ??= new BaselineBatchCompiler(this);
 
     /// <summary>
+    /// Optimizing compiles that failed with an exception (a compiler bug; the
+    /// function stays in its lower tier), and the first one's message.
+    /// </summary>
+    public static (int Count, string? First) FailedOptimizations =>
+        (Volatile.Read(ref Maglev.MaglevConcurrentDispatcher.BackgroundExceptions), Maglev.MaglevConcurrentDispatcher.FirstBackgroundException);
+
+    /// <summary>
     /// Waits for every baseline batch and Maglev job running on a background
     /// thread and installs their code. Not a V8 API: d8's closest are
     /// %WaitForBackgroundOptimization and %FinalizeOptimization. For hosts that

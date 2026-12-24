@@ -68,6 +68,17 @@ sealed class V8SharpHost : IBenchHost
     readonly string _workDir;
     readonly TierProfiler? _profiler;
 
+    /// <summary>
+    /// @failed-compiles: optimizing compiles that threw. Results do not show
+    /// them (the function keeps running in a lower tier), only the time does.
+    /// </summary>
+    static void ReportFailedCompiles()
+    {
+        (int count, string? first) = Isolate.FailedOptimizations;
+        if (count == 0) return;
+        Console.WriteLine($"@failed-compiles {count}, the first: {first?.ReplaceLineEndings(" ")}");
+    }
+
     public V8SharpHost(string flags, string workDir)
     {
         _workDir = workDir;
@@ -118,7 +129,7 @@ sealed class V8SharpHost : IBenchHost
             Install(context, global, "gcMark",
                 static (Isolate i, in BuiltinArguments a) => { GcWindow.Mark(); return JSValue.Undefined; });
             Install(context, global, "gcReport",
-                static (Isolate i, in BuiltinArguments a) => { GcWindow.Report(); return JSValue.Undefined; });
+                static (Isolate i, in BuiltinArguments a) => { GcWindow.Report(); ReportFailedCompiles(); return JSValue.Undefined; });
             JSObject d8 = _isolate.Factory.NewJSObject(context.ObjectFunction);
             JSObject file = _isolate.Factory.NewJSObject(context.ObjectFunction);
             Install(context, file, "execute", Load);
