@@ -1172,6 +1172,20 @@ Conformance at the end of the pass (98e54502): V8Sharp.Tests 1061/1061
 newly passing; test262 95123 run, 0 newly failing, 0 newly passing (both
 under the shared lock, 2 jobs each, run side by side); bytecode goldens
 pass (bytecode generation untouched by the pass).
+lebab and source-map warm (2026-12-24). ms per pass, median of 30, three
+alternating rounds: source-map 304/315/325 -> 235/262/258, lebab
+325/388/388 -> 281/306/299 (V8's full JIT 73 and 53). Two causes:
+
+- `key in obj` ran the IC miss every time, also at warm sites (source-map's
+  getArg and validateMapping, lodash's baseIsMatch). KeyedHasIC has V8's
+  megamorphic (HasProperty) and polymorphic-name cases now, and misses
+  update the IC state.
+- A peeled loop whose exit leads straight into another loop gives that
+  loop's header two forward edges, and only one was counted: no pre-header,
+  the second edge replaced the first, and the compile threw "not a
+  predecessor" (2,149 times in lebab, baseIsMatch never optimized; none in
+  the other 17 programs). SelectLoopsToPeel counts the exits twice, as V8.
+
 Polymorphic property reads and accessors in the interpreter, tried and
 dropped (2026-12-24). `GetNamedProperty`/`SetNamedProperty` split into a
 method without calls (fields, prototype constants) and one that enters
