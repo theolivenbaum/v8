@@ -1359,6 +1359,8 @@ d8 host in the TestRunner (tools/V8Sharp.TestRunner/Shell)
 
 ## Builtins: Object, Function, Reflect, Proxy, global, Error, Boolean, Symbol
 
+- `Object.keys` and `Object.getOwnPropertyNames` return an array that shares the
+  enum cache's keys copy-on-write when it needs all of them; V8 copies them.
 - `instanceof` with an ordinary JSFunction (original @@hasInstance, the
   prototype accessor) and a prototype chain without proxies or access checks
   is decided without the builtin frame of Function.prototype[@@hasInstance]

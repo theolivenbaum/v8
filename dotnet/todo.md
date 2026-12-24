@@ -1172,6 +1172,29 @@ Conformance at the end of the pass (98e54502): V8Sharp.Tests 1061/1061
 newly passing; test262 95123 run, 0 newly failing, 0 newly passing (both
 under the shared lock, 2 jobs each, run side by side); bytecode goldens
 pass (bytecode generation untouched by the pass).
+Object.keys, array searches, keyed adds; chai, prepack and coffeescript warm
+(2026-12-24). Micro-benchmarks (M/s, before -> after, V8's full JIT):
+Object.keys of 3 keys 10.6 -> 14.6 (83), of 12 keys 8.5 -> 15.5 (45),
+`has.call(o, k)` 13.9 -> 42.3 (125), four keyed adds to a new object
+1.8 -> 4.6 (14.4), indexOf in strings 13.2 -> 16.7 (36),
+lastIndexOf 7.4 -> 13.2 (26), slice of 8 6.6 -> 8.0 (35).
+
+- Object.keys shares the enum cache's key array copy-on-write; slice() of a
+  copy-on-write array shares it, as V8. Only slice: toReversed and others
+  write to CloneFastJSArray's result in place (mjsunit found it).
+- KeyedStoreIC_Megamorphic adds a property through the map's transition
+  (FindCandidateStoreICTransitionMapHandler) and overwrites fields of every
+  representation. Still the runtime's: additions to dictionaries.
+- Whole programs: no difference beyond the noise (3-4 alternating rounds of
+  chai, prepack, coffeescript; lebab before the keyed adds).
+- The three run 91-94% of their samples in Maglev code, with no failed
+  compiles and no single large cost. chai: a string-distance function of its
+  own (13%), proxies (5%), exceptions (5%). prepack: generic keyed loads (13%),
+  a few functions recompiled every pass as prototypes change, as in V8.
+  coffeescript: builtin calls (25%), of them slice 8.5% and push's growth 6%.
+- `@failed-compiles` in the benchmark tool's output (with the @gc lines):
+  optimizing compiles that threw, and the first one's message.
+
 lebab and source-map warm (2026-12-24). ms per pass, median of 30, three
 alternating rounds: source-map 304/315/325 -> 235/262/258, lebab
 325/388/388 -> 281/306/299 (V8's full JIT 73 and 53). Two causes:

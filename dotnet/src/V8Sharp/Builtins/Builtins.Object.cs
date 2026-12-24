@@ -205,8 +205,15 @@ public static class BuiltinsObject
     static FixedArray CopyEnumCacheKeys(Map map, int enumLength)
     {
         FixedArray enumKeys = map.InstanceDescriptors.EnumCache.Keys;
+        if (enumKeys.Length == enumLength)
+        {
+            // V8 copies the keys; here the array shares them copy-on-write (as
+            // ExtractFixedArray does with kDontCopyCOW): most key arrays are only read.
+            enumKeys.IsCowArray = true;
+            return enumKeys;
+        }
         var result = new JSValue[enumLength];
-        enumKeys.Data.AsSpan(0, enumLength).CopyTo(result);
+        enumKeys._data.AsSpan(0, enumLength).CopyTo(result);
         return new FixedArray(result);
     }
 
@@ -248,6 +255,7 @@ public static class BuiltinsObject
         // key.
         // TODO(ishell): To improve performance, consider performing the to-string
         // conversion of {property} before calling into the runtime.
+        if (TryHasOwnPropertyFast(isolate, obj, property, out bool found)) return JSValue.FromBoolean(found);
         PropertyKey key = PropertyKey.FromKey(isolate, property);
 
         switch (obj.HeapObjectOrNull)
@@ -267,6 +275,32 @@ public static class BuiltinsObject
         }
         if (obj.IsNullOrUndefined) return isolate.ThrowTypeError(MessageTemplate.UndefinedOrNullToObject);
         return JSValue.False;
+    }
+
+    /// <summary>
+    /// The builtin's TryHasOwnProperty case: a unique name that is no array
+    /// index, on an object whose properties are plain descriptors or a
+    /// dictionary. False for the rest.
+    /// </summary>
+    internal static bool TryHasOwnPropertyFast(Isolate isolate, JSValue obj, JSValue property, out bool found)
+    {
+        found = false;
+        if (obj._obj.AsJSObject() is not { } receiver || property._obj.AsName() is not { } name) return false;
+        if (name.AsJSString() is { } text)
+        {
+            if (!text.IsInternalized)
+            {
+                if (isolate.StringTable.TryLookupExisting(text) is not { } internalized) return false;
+                name = text = internalized;
+            }
+            uint field = text.RawHashField;
+            if (!Name.IsHashFieldComputed(field) || Name.IsIntegerIndex(field)) return false;
+        }
+        else if (name.AsSymbol() is { IsPrivate: true }) return false;
+        Map map = receiver.Map;
+        if (!Map.HasOrdinaryNamedLookup(map)) return false;
+        found = map.IsDictionaryMap ? receiver.PropertyDictionary.FindEntry(name).IsFound : map.InstanceDescriptors.Search(name, map).IsFound;
+        return true;
     }
 
     /// <summary>Object.hasOwn (https://github.com/tc39/proposal-accessible-object-hasownproperty).</summary>

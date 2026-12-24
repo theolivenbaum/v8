@@ -70,6 +70,14 @@ public static partial class BuiltinsArray
         if ((start.IsUndefined || (start.IsSmi && start.Number == 0 && !double.IsNegative(start.Number))) && end.IsUndefined &&
             IsFastJSArrayForCopy(isolate, receiver, out JSArray fastReceiver))
         {
+            // CloneFastJSArray shares copy-on-write elements (ExtractFixedArrayFlag::
+            // kAllFixedArraysDontCopyCOW). Here only slice does: other callers
+            // write to the clone's elements directly.
+            FixedArrayBase shared = fastReceiver.Elements;
+            if (shared.IsCowArray && shared.Length == fastReceiver.Length.Number)
+            {
+                return isolate.Factory.NewJSArrayWithElements(shared, fastReceiver.GetElementsKind(), shared.Length);
+            }
             return CloneFastJSArray(isolate, fastReceiver);
         }
 
@@ -525,6 +533,8 @@ public static partial class BuiltinsArray
             }
             return false;
         }
+        // SameValueZero differs from strict equality for NaN only.
+        if (!search.IsNumber || !double.IsNaN(search._num)) return IndexOfStrictEqual(values, search) >= 0;
         for (int i = 0; i < values.Length; i++)
         {
             JSValue v = values[i];
@@ -595,11 +605,50 @@ public static partial class BuiltinsArray
             int i = doubles.Data.AsSpan(from, len - from).IndexOf(s);
             return i < 0 ? -1 : from + i;
         }
-        ReadOnlySpan<JSValue> values = ((FixedArray)elements).Data.AsSpan(from, len - from);
+        int found = IndexOfStrictEqual(((FixedArray)elements)._data.AsSpan(from, len - from), search);
+        return found < 0 ? -1 : from + found;
+    }
+
+    /// <summary>
+    /// ArrayIncludesIndexofAssembler::GenerateSmiOrObject: a loop per type of
+    /// the search element (heap number, string, BigInt, identity). A hole is
+    /// equal to nothing.
+    /// </summary>
+    static int IndexOfStrictEqual(ReadOnlySpan<JSValue> values, JSValue search)
+    {
+        HeapObject? target = search._obj;
+        if (search.IsNumber)
+        {
+            double number = search._num;
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (values[i].IsNumber && values[i]._num == number) return i;
+            }
+            return -1;
+        }
+        if (target.AsJSString() is { } text)
+        {
+            bool internalized = text.IsInternalized;
+            for (int i = 0; i < values.Length; i++)
+            {
+                HeapObject? element = values[i]._obj;
+                if (ReferenceEquals(element, text)) return i;
+                if (element.AsJSString() is not { } other || internalized && other.IsInternalized) continue;
+                if (JSString.Equals(text, other)) return i;
+            }
+            return -1;
+        }
+        if (target is { InstanceType: InstanceType.BigIntType })
+        {
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (ObjectOps.StrictEquals(search, values[i])) return i;
+            }
+            return -1;
+        }
         for (int i = 0; i < values.Length; i++)
         {
-            JSValue v = values[i];
-            if (!v.IsTheHole && ObjectOps.StrictEquals(search, v)) return from + i;
+            if (ReferenceEquals(values[i]._obj, target)) return i;
         }
         return -1;
     }
@@ -619,6 +668,18 @@ public static partial class BuiltinsArray
         double n = args.ArgcWithoutReceiver < 2 ? length - 1 : ObjectOps.IntegerValue(isolate, args.AtOrUndefined(2));
         double from = n >= 0 ? Math.Min(n, length - 1) : length + n;
         JSValue searchElement = args.AtOrUndefined(1);
+
+        if (from >= 0 && IsFastJSArrayForRead(isolate, obj, out JSArray array) && from < array.Length.Number &&
+            from < array.Elements.Length && array.Elements.AsFixedArray() is { } fast)
+        {
+            // FastArrayLastIndexOf.
+            JSValue[] data = fast._data;
+            for (int i = (int)from; i >= 0; i--)
+            {
+                if (ObjectOps.StrictEquals(searchElement, data[i])) return JSValue.FromInt(i);
+            }
+            return JSValue.FromInt(-1);
+        }
 
         // GenericArrayLastIndexOf (with the fast element probe).
         for (double k = from; k >= 0; --k)
