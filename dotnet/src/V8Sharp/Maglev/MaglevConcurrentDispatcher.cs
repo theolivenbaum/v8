@@ -189,9 +189,9 @@ public sealed class MaglevCompilationJob
             {
                 long prepareStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 TimeSpan jitBefore = System.Runtime.JitInfo.GetCompilationTime(currentThread: true);
-                if (entry is not null) RuntimeHelpers.PrepareMethod(entry.Method.MethodHandle);
-                if (code.FastCall is { } fastCall) RuntimeHelpers.PrepareMethod(fastCall.Method.MethodHandle);
-                if (code.RegionMethods is { } regions) foreach (System.Reflection.MethodInfo region in regions) RuntimeHelpers.PrepareMethod(region.MethodHandle);
+                if (entry is not null) Codegen.EmittedCode.Prepare(entry.Method);
+                if (code.FastCall is { } fastCall) Codegen.EmittedCode.Prepare(fastCall.Method);
+                if (code.RegionMethods is { } regions) foreach (System.Reflection.MethodInfo region in regions) Codegen.EmittedCode.Prepare(region);
                 MaglevConcurrentDispatcher.PrepareWallMs += System.Diagnostics.Stopwatch.GetElapsedTime(prepareStart).TotalMilliseconds;
                 JitMs = (System.Runtime.JitInfo.GetCompilationTime(currentThread: true) - jitBefore).TotalMilliseconds;
             }

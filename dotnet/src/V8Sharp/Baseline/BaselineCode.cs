@@ -185,7 +185,7 @@ public sealed class BaselineCode
         long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
         (BaselineCodeEntry entry, int ilSize) = compiler.Build(this);
         long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (prepare && compiler.CompiledMethod is { } method) RuntimeHelpers.PrepareMethod(method.MethodHandle);
+        if (prepare && compiler.CompiledMethod is { } method) Codegen.EmittedCode.Prepare(method);
         if (compiler.CompiledMethod is { } compiled) BaselineCodeCache.Add(cacheKey, new BaselineCodeCache.Entry([compiled], null, ilSize));
         if (_isolate.Flags.trace_baseline)
         {
@@ -281,7 +281,7 @@ public sealed class BaselineCode
         {
             foreach (BaselineCompiler compiler in compilers)
             {
-                if (compiler.CompiledMethod is { } method) RuntimeHelpers.PrepareMethod(method.MethodHandle);
+                if (compiler.CompiledMethod is { } method) Codegen.EmittedCode.Prepare(method);
             }
         }
         if (_isolate.Flags.trace_baseline)

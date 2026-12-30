@@ -15,6 +15,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/NitroBackend.cs" />
+    <PackageReference Include="NitroJIT" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Shell/d8-shim.js" LogicalName="V8Sharp.TestRunner.Shell.d8-shim.js" />
     <None Include="buildconfig/*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="buildconfig" />
     <InternalsVisibleTo Include="V8Sharp.Conformance.Tests" />

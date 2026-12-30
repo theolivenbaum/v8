@@ -7,4 +7,12 @@
     <!-- Test names follow the V8 test names they port, e.g. TEST(Foo_Bar). -->
     <NoWarn>$(NoWarn);CA1515;CA1052;CA2007;xUnit1026</NoWarn>
   </PropertyGroup>
+  <!-- -p:NitroTests=true: V8SHARP_JIT=nitro runs the tests on code compiled by the NitroJIT package. -->
+  <PropertyGroup Condition="'$(NitroTests)' == 'true'">
+    <DefineConstants>$(DefineConstants);NITRO_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(NitroTests)' == 'true'">
+    <PackageReference Include="NitroJIT" />
+    <Compile Include="$(MSBuildThisFileDirectory)../tools/Shared/NitroBackend.cs" />
+  </ItemGroup>
 </Project>

@@ -115,6 +115,7 @@ public static class WasmJsFast
             }
         }
         il.Emit(OpCodes.Ret);
+        Codegen.EmittedCode.Offer(m);
         return m.CreateDelegate<JSToWasmWrapper>();
     }
 }

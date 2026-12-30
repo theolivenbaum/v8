@@ -326,12 +326,14 @@ public sealed partial class BaselineCompiler
         BaselineCodeEntry entry;
         if (_method is not null)
         {
+            Codegen.EmittedCode.Offer(_method);
             entry = (BaselineCodeEntry)_method.CreateDelegate(typeof(BaselineCodeEntry), code);
         }
         else
         {
             Type type = BaselineCodeSpace.CreateType(_type!);
             CompiledMethod = type.GetMethod(_methodBuilder!.Name)!;
+            Codegen.EmittedCode.Offer(CompiledMethod);
             entry = (BaselineCodeEntry)CompiledMethod.CreateDelegate(typeof(BaselineCodeEntry), code);
         }
         return (entry, _il.ILOffset);

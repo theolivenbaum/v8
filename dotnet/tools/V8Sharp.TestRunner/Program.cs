@@ -41,6 +41,7 @@ public static class Program
     {
         try
         {
+            V8Sharp.Tools.NitroBackend.AttachIfRequested(print: false);
             if (args.Length > 0 && args[0] == "--worker") return WorkerMain(args);
             if (args.Length > 0 && args[0] == "shell") return ShellMain(args[1..]);
             return RunnerMain(args);

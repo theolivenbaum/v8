@@ -317,6 +317,7 @@ public sealed class WasmSignature
             }
         }
         il.Emit(OpCodes.Ret);
+        Codegen.EmittedCode.Offer(m);
         return m.CreateDelegate<Action<WasmCode, ExecContext>>();
     }
 }

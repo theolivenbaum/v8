@@ -85,6 +85,7 @@ internal static class NativeBuiltinThunks
         else if (typeof(HeapObject).IsAssignableFrom(r)) il.Emit(OpCodes.Call, Helper(nameof(FromObject)));
         else if (r != typeof(JSValue)) return null;
         il.Emit(OpCodes.Ret);
+        Codegen.EmittedCode.Offer(dm);
         return dm.CreateDelegate<NativeBuiltinThunk>();
     }
 

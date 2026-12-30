@@ -17,6 +17,10 @@
     <PackageVersion Include="Microsoft.ClearScript.V8.Native.win-x64" Version="7.5.1.1" />
   </ItemGroup>
 
+  <ItemGroup Label="Tools and tests only (another JIT for the emitted IL)">
+    <PackageVersion Include="NitroJIT" Version="11.0.1.10057" />
+  </ItemGroup>
+
   <ItemGroup Label="Test">
     <PackageVersion Include="xunit.v3" Version="3.2.2" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />

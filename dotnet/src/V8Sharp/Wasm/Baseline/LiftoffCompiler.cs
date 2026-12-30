@@ -233,6 +233,7 @@ internal sealed partial class LiftoffCompiler
         // targets are this instance's functions) stays with its instance.
         code.Shareable = !compiler._instanceSpecific && !compiler._collectFeedback && !tierUp;
         code.ILSize = compiler._il.ILOffset;
+        Codegen.EmittedCode.Offer(compiler._method);
         return compiler._method.CreateDelegate(code.Signature.DelegateType, code);
     }
 

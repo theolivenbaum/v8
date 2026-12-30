@@ -22,7 +22,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/NitroBackend.cs" />
     <PackageReference Include="Microsoft.ClearScript.V8" />
+    <PackageReference Include="NitroJIT" />
   </ItemGroup>
 
 </Project>

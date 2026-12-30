@@ -369,10 +369,19 @@ internal sealed partial class MaglevCodeGenerator
         SetConstantFields(type);
         MethodInfo method = type.GetMethod(_method.Name)!;
         var entry = (MaglevCodeEntry)method.CreateDelegate(typeof(MaglevCodeEntry), _code);
+        // (Concurrent compiles prepare every method on their thread anyway.)
+        Codegen.EmittedCode.Offer(method);
+        if (_code.RegionMethods is { } regions) foreach (MethodInfo region in regions) Codegen.EmittedCode.Offer(region);
         if (fastCall is not null)
         {
-            SetFastCall(frameless?.CreateFramelessDelegate() ??
-                        type.GetMethod(fastCall.Name)!.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code), frameless);
+            Delegate? direct = frameless?.CreateFramelessDelegate();
+            if (direct is null)
+            {
+                MethodInfo directMethod = type.GetMethod(fastCall.Name)!;
+                direct = directMethod.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code);
+                Codegen.EmittedCode.Offer(directMethod);
+            }
+            SetFastCall(direct, frameless);
         }
         CreateTypeMs += System.Diagnostics.Stopwatch.GetElapsedTime(createStart).TotalMilliseconds;
         return (entry, _il.ILOffset);
@@ -4235,7 +4244,9 @@ internal sealed partial class MaglevCodeGenerator
     {
         Type type = BaselineCodeSpace.CreateType(_type);
         SetConstantFields(type);
-        return type.GetMethod(_method.Name)!.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code);
+        MethodInfo method = type.GetMethod(_method.Name)!;
+        Codegen.EmittedCode.Offer(method);
+        return method.CreateDelegate(MaglevFastCalls.DelegateTypes[_fastCallArity], _code);
     }
 
     /// <summary>An InitialValue of a frameless entry: the closure, its context, the receiver or a parameter.</summary>

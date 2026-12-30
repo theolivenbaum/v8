@@ -83,6 +83,7 @@ sealed class V8SharpHost : IBenchHost
     {
         _workDir = workDir;
         Directory.SetCurrentDirectory(workDir);
+        V8Sharp.Tools.NitroBackend.AttachIfRequested(print: true);
         var flagList = new FlagList();
         if (flags.Length > 0) flagList.SetFlagsFromString(flags);
         _isolate = Isolate.New(flagList);

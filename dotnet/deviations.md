@@ -409,6 +409,11 @@ for now, to be revisited when the reason goes away.
 - `%CompileBaseline` on a non-user function, or when Sparkplug is disabled,
   throws an InvalidOperationException (V8: CHECK failure).
 
+- `Codegen/EmittedCode.cs`: the host can supply the compiler of the methods the
+  tiers emit as IL (`EmittedCode.Compiler`; default: the runtime's JIT). V8 has
+  no counterpart, it emits machine code itself. Used for the NitroJIT
+  experiment (todo.md).
+
 ## Optimizing compiler (Maglev) and deoptimizer
 
 - `--maglev` is on by default, as V8's x64 default (since 2026-10-04);

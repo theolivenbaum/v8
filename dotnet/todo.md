@@ -3465,6 +3465,34 @@ Stand-ins in the engine that go away when the component they wait for merges
   Float64Array/DataView store (ToNumber of non-numeric strings, Math results,
   Date invalid time value). `JSValue.NaN` is already fixed.
 
+## NitroJIT for the emitted IL (experiment, December 2026)
+
+`V8Sharp.Codegen.EmittedCode.Compiler` lets the host compile the methods the
+tiers emit. The engine still has no package dependency; the benchmark tool, the
+test runner and the unit tests (built with `-p:NitroTests=true`) plug in the
+[NitroJIT](https://github.com/curiosity-ai/nitro-jit) package with
+`V8SHARP_JIT=nitro` (`V8SHARP_JIT_LOG=file`: counts, times, fallbacks).
+RyuJIT stays the default. Measured on Linux x64, medians, RyuJIT -> Nitro:
+
+- Time in the compiler over a whole warm run (one run each): acorn 5.6 -> 0.8 s
+  (about 700 methods), babel 11.5 -> 1.8 s (about 1,440 methods, 1 fallback).
+  Mostly on the background threads.
+- From cold (5 alternating rounds, ms): first pass acorn 1082 -> 739, babel
+  2589 -> 2268, prettier 967 -> 923; loading 4-11% shorter (ranges overlap).
+- Warm (3 rounds, ms per pass): acorn 221 -> 240, espree 305 -> 313, babel
+  255 -> 260: Nitro's code is slightly slower.
+- Warm Octane (3 rounds, 10 benchmarks): geomean +3%, from NavierStokes +36%
+  and Splay +26% (noisy) to RayTrace -13%.
+- WebAssembly micros (3 rounds): WasmLoop and WasmMemory about 35% slower.
+- Lower tier-up thresholds (Maglev at 200 or 100 invocations) gain nothing with it.
+
+NitroJIT 11.0.1.10057, the published package, has two bugs found here, fixed on
+a local branch of nitro-jit and not released: `Nitro.Availability` is
+RuntimeJitNotFound in ReadyToRun programs (NitroBackend works around it), and
+`(ulong)(uint)(a + b)` with several uses keeps the upper half (wrong results;
+mjsunit/wasm/bounds-check-64bit fails). Do not use it for anything but
+experiments before a fixed release.
+
 ## Deviations
 
 Recorded in `deviations.md`.
