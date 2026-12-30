@@ -3500,6 +3500,25 @@ RyuJIT / Nitro before / after): acorn 241 / 251 / 245 ms, babel 278 / 290 / 284,
 286 / 282 / 289; all within noise. By samples, the hottest instructions in the emitted code are loads that miss the cache, on
 objects and maps, so a better JIT cannot gain much there. mjsunit and test262 have no new failures on that build.
 
+A Maglev front end for Nitro (graph to machine code without IL): not built, its upper bound is too low. Measured first:
+- Deopt exits are 15% of the optimized IR, and 1.4% of the values outside of them live only for an exit.
+- Hand-written C# with only the shape checks, loads, stores and barriers of a function, against the emitted code of the
+  same function (ns per call, called through the same delegate type):
+
+  | function | emitted | ideal |
+  |---|---|---|
+  | frameless: one load | 2.8-4.6 | 2.5-4.1 |
+  | frameless: three stores, two loads | 4.9-6.5 | 6.1-8.6 |
+  | frameless: object literal with two fields | 24-25 | 19-21 |
+  | lazy frame: `new Pos(a, b - c)`, inlined | 30-35 | 20-22 |
+  | lazy frame: one call | 13-16 | 4.8-6.9 |
+
+  Frameless functions are at the limit. A lazy frame costs about 9 ns per call more than ideal code; the ideal code with a
+  linked activation on the machine stack (with or without `finally`) costs 1.5 ns more, so most of it needs no new compiler.
+- In the programs the frame bookkeeping is about 5% of the samples (acorn 5.4%, babel 4.6%), which bounds the gain.
+- Twice the cumulative inlining budget (1840) gains nothing on either JIT (medians of 6, ms per warm pass, default / doubled):
+  Nitro acorn 233 / 230, babel 261 / 273, espree 308 / 298; RyuJIT 226 / 227, 270 / 268, 303 / 324.
+
 ## Deviations
 
 Recorded in `deviations.md`.
