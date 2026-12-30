@@ -3493,6 +3493,13 @@ RuntimeJitNotFound in ReadyToRun programs (NitroBackend works around it), and
 mjsunit/wasm/bounds-check-64bit fails). Do not use it for anything but
 experiments before a fixed release.
 
+Follow-up on acorn, babel, espree and esprima (local nitro-jit build, not in the published package): Nitro kept both sides
+of `JSValue.IsSmiDouble` in memory because it compiled the IL of `BitConverter.DoubleToInt64Bits` instead of treating it as
+a register move. With that fixed the emitted code is 6% smaller and its frames 18-20% smaller. Warm passes (median of 6,
+RyuJIT / Nitro before / after): acorn 241 / 251 / 245 ms, babel 278 / 290 / 284, espree 329 / 341 / 332, esprima
+286 / 282 / 289; all within noise. By samples, the hottest instructions in the emitted code are loads that miss the cache, on
+objects and maps, so a better JIT cannot gain much there. mjsunit and test262 have no new failures on that build.
+
 ## Deviations
 
 Recorded in `deviations.md`.
