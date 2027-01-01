@@ -35,7 +35,7 @@ static unsafe class Interpreter
         Stack.Push(f.Name);
 #endif
         uint result;
-        try { result = Resume(f, r, 0); } catch (Exception) { Console.WriteLine("  in " + f.Name + "@" + f.Shared!.StartPosition()); throw; }
+        result = Resume(f, r, 0);
 #if COUNT
         Stack.Pop();
 #endif
@@ -181,7 +181,7 @@ static unsafe class Interpreter
                 case Bytecode.ToBooleanLogicalNot: f.Slot(pc).AddKind(acc); acc = Odd.Bool(!Runtime.ToBoolean(acc)); break;
 
                 case Bytecode.Jump or Bytecode.JumpConstant: pc = n.Target; continue;
-                case Bytecode.JumpLoop: f.Budget++; pc = n.Target; continue;
+                case Bytecode.JumpLoop: f.Budget++; if (Runtime.Terminate) Runtime.StackGuard(); pc = n.Target; continue;
                 case Bytecode.JumpIfTrue or Bytecode.JumpIfTrueConstant: if (acc == Odd.True) { pc = n.Target; continue; } break;
                 case Bytecode.JumpIfFalse or Bytecode.JumpIfFalseConstant: if (acc == Odd.False) { pc = n.Target; continue; } break;
                 case Bytecode.JumpIfToBooleanTrue or Bytecode.JumpIfToBooleanTrueConstant: f.Slot(pc).AddKind(acc); if (Runtime.ToBoolean(acc)) { pc = n.Target; continue; } break;

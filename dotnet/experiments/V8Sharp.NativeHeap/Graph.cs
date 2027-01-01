@@ -6,8 +6,9 @@
 //
 // Simplified against Maglev: every value is tagged (Smis are added, compared
 // and used as indices without untagging), there is no float64
-// representation, and functions with try/catch, generators and the like are not
-// compiled.
+// representation, and functions with `arguments`, for-in, generators and the
+// like are not compiled. A catch block is not compiled either: an exception
+// continues in the interpreter at the handler.
 using V8Sharp.Interpreter;
 
 namespace V8Sharp.NativeHeap;
@@ -21,9 +22,9 @@ enum Op
     LoadField, StoreField, StoreMap, LoadElement, StoreElement,
     SmiAdd, SmiSub, SmiMul, SmiAnd, SmiOr, SmiShl, SmiSar,
     Alloc, CharCodeAt, ArrayPush, ArrayPop, ConstructResult,
-    CompareNumbers, Arithmetic, TypeOfIs, Concat, StringEqual,                       // inline for the common case, else a helper that saves the registers
+    CompareNumbers, Arithmetic, TypeOfIs, Concat, StringEqual, InterruptCheck,       // inline for the common case, else a helper that saves the registers
     Call, CallDynamic, CallHelper,
-    Jump, Branch, Switch, Return, Deopt,
+    Jump, Branch, Switch, Return, Deopt, Unreachable,
 }
 
 enum CondKind { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, Truthy, Falsy, Nullish, NotNullish }
@@ -42,6 +43,8 @@ sealed class Node(Op op, params Node[] inputs)
     public MapInfo[]? Maps;
     public FunctionInfo? Target;
     public FrameState? State;
+    public FrameState? After;                               // a call: the frame to continue in if this code is invalid by the time it returns, or throws
+    public Loc[]? AfterLocs;
     public List<(int Offset, Node Value)>? Inits;           // Alloc
     public Edge[]? Edges;                                   // terminators
     public bool NoBarrier;
@@ -73,6 +76,10 @@ sealed class FrameState
     public required Node?[] Values;
     public FrameState? Parent;                              // continues after its call with the inner result
     public Node? Receiver;                                  // the inner function was called by `new`
+    public Node? ResultReceiver;                            // the call this state follows was a `new`
+    public bool After;                                      // Pc follows the call; its handler is that of the instruction before
+    public bool ResultInAcc = true;
+    public int Handler => Function.HandlerFor(After ? Pc - 1 : Pc);
 }
 
 sealed class Edge(Block from) { public readonly Block From = from; public Block To = null!; public List<(Loc To, Loc From)> Moves = []; }
@@ -104,6 +111,9 @@ sealed class Env(int size)
 
 sealed class NotCompilable(string why) : Exception(why);
 
+/// <summary>A value that cannot pass a check: what follows is never reached.</summary>
+sealed class DeadCode : Exception;
+
 /// <summary>Not now: a constructor's instance size is not settled.</summary>
 sealed class TryLater : Exception;
 
@@ -115,6 +125,10 @@ sealed unsafe class GraphBuilder
     Block? _block;
     Env _env = null!;
     int _budget = 900;                                      // instructions inlined in all
+    /// <summary>What the code relies on, and whether it still held when the graph was done.</summary>
+    public readonly List<(Dependents On, Func<bool> Holds)> Dependencies = [];
+    void DependOnProperties(MapInfo m) { m.Fold(); Dependencies.Add((m.Properties, () => m.Folded)); }
+    void DependOnClosure(FunctionInfo f) => Dependencies.Add((f.OnlyClosure, () => f.Closures == 1));
 
     sealed class Frame
     {
@@ -131,12 +145,16 @@ sealed unsafe class GraphBuilder
     }
     Frame _f = null!;
 
-    public GraphBuilder(FunctionInfo f, uint function)
+    readonly bool _final;                                   // no more waiting for constructors' instance sizes
+
+    public GraphBuilder(FunctionInfo f, uint function, bool final)
     {
+        _final = final;
         ParamCount = f.Params;
         _env = new Env(f.FrameSize);
         NewBlock();
         for (int i = 0; i < f.Params; i++) _env.Regs[i] = Emit(new Node(Op.Param) { Imm = i });
+        if (f.Closures == 1) DependOnClosure(f);
         Node closure = f.Closures == 1 ? Const(function) : Emit(new Node(Op.Param) { Imm = -1, Type = T.Heap });
         Build(f, closure, null, null, 0);
     }
@@ -188,6 +206,18 @@ sealed unsafe class GraphBuilder
         return _f.State = new FrameState { Function = f, Pc = _f.Pc, Values = values, Parent = _f.Parent, Receiver = _f.Receiver };
     }
 
+    /// <summary>The frame after this bytecode, which ends with a call; stores leave the accumulator as it is.</summary>
+    FrameState StateAfter(bool resultInAcc = true, Node? resultReceiver = null)
+    {
+        FunctionInfo f = _f.F;
+        var live = f.Analysis.GetOutLivenessFor(f.Code[_f.Pc].Offset);
+        var values = new Node?[f.FrameSize];
+        for (int i = 0; i < f.Acc; i++)
+            if (i < f.Params || i == f.Context || i == f.Closure || live.RegisterIsLive(i - f.Params)) values[i] = _env.Regs[i] is null ? null : Get(i);
+        if (!resultInAcc && live.AccumulatorIsLive()) values[f.Acc] = Acc;
+        return new FrameState { Function = f, Pc = _f.Pc + 1, Values = values, Parent = _f.Parent, Receiver = _f.Receiver, ResultReceiver = resultReceiver, After = true, ResultInAcc = resultInAcc };
+    }
+
     void Effect() { _env.Maps.Clear(); _env.Fields.Clear(); }
 
     // ---- Checks and memory ---------------------------------------------------------------------------------------
@@ -195,7 +225,7 @@ sealed unsafe class GraphBuilder
     void CheckSmi(Node n)
     {
         if ((TypeOf(n) & T.Smi) != 0) return;
-        if ((TypeOf(n) & T.Heap) != 0) throw new NotCompilable("heap value used as a Smi");
+        if ((TypeOf(n) & T.Heap) != 0) throw new DeadCode();
         EmitCheck(new Node(Op.CheckSmi, n));
         SetType(n, T.Smi);
     }
@@ -203,18 +233,22 @@ sealed unsafe class GraphBuilder
     void CheckString(Node n)
     {
         if ((TypeOf(n) & T.String) != 0) return;
+        if ((TypeOf(n) & T.Smi) != 0) throw new DeadCode();
         EmitCheck(new Node(Op.CheckString, n) { Imm = (TypeOf(n) & T.Heap) != 0 ? 1 : 0 });
         SetType(n, T.String | T.Heap);
     }
 
     void CheckMaps(Node n, MapInfo[] maps)
     {
-        if (n.IsConst && maps.Length == 1 && !_env.Maps.ContainsKey(n) && Map.Type(n.Value) is InstanceType.JSFunction or InstanceType.JSArray) return;  // (their maps never change here)
         if (_env.Maps.TryGetValue(n, out var known) && known.All(maps.Contains)) return;
+        if (n.IsConst && StableMap(n.Value) is { } own && maps.Contains(own)) { Dependencies.Add((own.Stable, () => own.IsStable)); return; }
+        if ((TypeOf(n) & T.Smi) != 0) throw new DeadCode();
         EmitCheck(new Node(Op.CheckMaps, n) { Maps = maps, Imm = (TypeOf(n) & T.Heap) != 0 ? 1 : 0 });
         SetType(n, T.Heap);
         _env.Maps[n] = maps;
     }
+
+    static MapInfo? StableMap(uint v) => !Num.IsSmi(v) && Map.Type(v) >= InstanceType.JSObject && Map.InfoOf(Heap.At(v, 0)) is { IsStable: true } m ? m : null;
 
     Node LoadField(Node o, int offset, T type = T.None)
     {
@@ -244,10 +278,46 @@ sealed unsafe class GraphBuilder
         return n;
     }
 
-    Node AllocObject(MapInfo m)
+    Node AllocArray(Node[] elements)
+    {
+        Node e = elements.Length == 0 ? Const(Roots2.EmptyArray) : Alloc(Map.FixedArray, FixedArrays.kHeader + 4 * elements.Length, [(FixedArrays.kLength, Const((uint)elements.Length << 1)), .. elements.Select(static (v, i) => (FixedArrays.kHeader + 4 * i, v))]);
+        Node a = Alloc(Map.Array, JSObj.kArraySize, (JSObj.kProperties, Const(0)), (JSObj.kElements, e), (JSObj.kArrayLength, Const((uint)elements.Length << 1)));
+        _env.Maps[a] = [Map.InfoOf(Map.Array)];
+        return a;
+    }
+
+    Node AllocContext(int slots, Node previous)
+    {
+        if (slots > 32) return Helper(Helpers.NewContext, false, Const((uint)slots << 1), previous);
+        return Alloc(Map.FixedArray, FixedArrays.kHeader + 4 * slots, [(FixedArrays.kLength, Const((uint)slots << 1)), (FixedArrays.kHeader, Const(0)), (FixedArrays.kHeader + 4, previous), .. Enumerable.Range(2, slots - 2).Select(i => (FixedArrays.kHeader + 4 * i, Const(Odd.Undefined)))]);
+    }
+
+    /// <summary>A literal without large or nested arrays, or null (MaglevGraphBuilder::TryBuildFastCreateObjectOrArrayLiteral).</summary>
+    Node? Literal(object description)
+    {
+        if (description is V8Sharp.Objects.ArrayBoilerplateDescription { ConstantElements: var elements })
+        {
+            if (elements.Length == 0) return AllocArray([]);
+            if (elements.Length > 16 || elements is not V8Sharp.Objects.FixedArray list) return null;
+            var values = new Node[elements.Length];
+            for (int i = 0; i < values.Length; i++) { if (LiteralValue(list.Get(i)) is not { } v) return null; values[i] = v; }
+            return AllocArray(values);
+        }
+        var d = (V8Sharp.Objects.ObjectBoilerplateDescription)description;
+        if (Runtime.LiteralShape(d) is not { } map) return null;
+        if (map.Count > map.InObject) return null;
+        var fields = new Node[map.Count];
+        for (int i = 0; i < map.Count; i++) { if (LiteralValue(d.Value(i)) is not { } v) return null; fields[i] = v; }
+        Node o = AllocObject(map, fields);
+        return o;
+    }
+
+    Node? LiteralValue(V8Sharp.Objects.JSValue v) => v._obj is V8Sharp.Objects.ObjectBoilerplateDescription or V8Sharp.Objects.ArrayBoilerplateDescription ? Literal(v._obj) : v.IsNumber && Num.From(v.Number) is var n && Heap.IsYoung(n) ? null : Const(Runtime.Value(v));
+
+    Node AllocObject(MapInfo m, Node[]? fields = null)
     {
         var inits = new List<(int, Node)> { (JSObj.kProperties, Const(0)), (JSObj.kElements, Const(Roots2.EmptyArray)) };
-        for (int i = 0; i < m.InObject; i++) inits.Add((m.Header + 4 * i, Const(Map.OneWordFiller)));
+        for (int i = 0; i < m.InObject; i++) inits.Add((m.Header + 4 * i, fields is not null && i < fields.Length ? fields[i] : Const(Map.OneWordFiller)));
         Node n = Alloc(m.Map, m.Size, [.. inits]);
         _env.Maps[n] = [m];
         return n;
@@ -348,6 +418,7 @@ sealed unsafe class GraphBuilder
         if (_f.Loops[pc].Block.Preds.Count > 1) throw new NotCompilable("two back edges");
         for (int i = 0; i < _f.F.Acc; i++)
             if (phis[i] is null && i != _f.F.Closure && _entryRegs[(_f, pc)][i] is { } before && _env.Regs[i] is { } now && before != now) throw new NotCompilable("unexpected assignment in a loop");
+        Emit(new Node(Op.InterruptCheck));
         var edge = new Edge(_block!) { To = b };
         b.Preds.Add(edge);
         End(Op.Jump, [edge]);
@@ -382,7 +453,7 @@ sealed unsafe class GraphBuilder
             if (_block is null) continue;
             _f.Pc = pc;
             if (f.Analysis.IsLoopHeader(f.Code[pc].Offset)) { StartLoop(f, pc); _entryRegs[(_f, pc)] = (Node?[])_env.Regs.Clone(); }
-            Visit(f, pc, in f.Code[pc]);
+            try { Visit(f, pc, in f.Code[pc]); } catch (DeadCode) { Unreached(); }
         }
         List<(Edge, Env)> returns = _f.Returns;
         _f = outer;
@@ -459,35 +530,38 @@ sealed unsafe class GraphBuilder
             case Bytecode.Ldar: Acc = _env.Regs[n.A]!; break;
             case Bytecode.Star: _env.Regs[n.A] = _env.Regs[f.Acc]; break;
             case Bytecode.Mov: _env.Regs[n.B] = _env.Regs[n.A]; break;
-            case Bytecode.LdaGlobal:
+            case Bytecode.LdaGlobal or Bytecode.LdaGlobalInsideTypeof:
             {
-                if (!Runtime.Globals.TryGetValue(f.Values[n.A], out GlobalCell? cell)) { Unreached(); return; }
+                if (!Runtime.Globals.TryGetValue(f.Values[n.A], out GlobalCell? cell)) { if (n.Op == Bytecode.LdaGlobal) { Unreached(); return; } Acc = Helper(Helpers.TypeofGlobal, false, Const(f.Values[n.A])); break; }
                 uint v = Heap.At(cell.Cell, 4);
-                if (cell.Writes <= 1 && !Heap.IsYoung(v)) { cell.Folded = true; Acc = Const(v); }
+                if (cell.Writes <= 1 && !Heap.IsYoung(v)) { cell.Folded = true; Dependencies.Add((cell.Code, () => cell.Folded)); Acc = Const(v); }
                 else { cell.Writes = 2; Acc = LoadField(Const(cell.Cell), 4); }
                 break;
             }
             case Bytecode.StaGlobal:
             {
-                if (!Runtime.Globals.TryGetValue(f.Values[n.A], out GlobalCell? cell) || cell.Folded) { Unreached(); return; }
+                if (!Runtime.Globals.TryGetValue(f.Values[n.A], out GlobalCell? cell)) { Unreached(); return; }
                 cell.Writes = 2;
+                if (cell.Folded) { cell.Folded = false; cell.Code.Invalidate("a global stored to"); }
                 StoreField(Const(cell.Cell), 4, Acc);
                 break;
             }
             case Bytecode.PushContext: _env.Regs[n.A] = Get(f.Context); _env.Regs[f.Context] = Acc; break;
             case Bytecode.PopContext: _env.Regs[f.Context] = Get(n.A); break;
-            case Bytecode.LdaCurrentContextSlotNoCell or Bytecode.LdaImmutableCurrentContextSlot: Acc = ContextSlot(Get(f.Context), 0, n.A, n.Op == Bytecode.LdaImmutableCurrentContextSlot); break;
-            case Bytecode.LdaContextSlotNoCell or Bytecode.LdaImmutableContextSlot: Acc = ContextSlot(Get(n.A), n.C, n.B, n.Op == Bytecode.LdaImmutableContextSlot); break;
-            case Bytecode.StaCurrentContextSlotNoCell: StoreField(Get(f.Context), FixedArrays.kHeader + 4 * n.A, Acc); break;
-            case Bytecode.CreateFunctionContext or Bytecode.CreateFunctionContextWithCells: Acc = Helper(Helpers.NewContext, false, Const((uint)(n.B + 2) << 1), Get(f.Context)); break;
+            case Bytecode.LdaTheHole or Bytecode.LdaTdzHole: Acc = Const(Odd.Hole); break;
+            case Bytecode.LdaCurrentContextSlotNoCell or Bytecode.LdaImmutableCurrentContextSlot or Bytecode.LdaCurrentContextSlot: Acc = ContextSlot(Get(f.Context), 0, n.A, n.Op == Bytecode.LdaImmutableCurrentContextSlot); break;
+            case Bytecode.LdaContextSlotNoCell or Bytecode.LdaImmutableContextSlot or Bytecode.LdaContextSlot: Acc = ContextSlot(Get(n.A), n.C, n.B, n.Op == Bytecode.LdaImmutableContextSlot); break;
+            case Bytecode.StaContextSlotNoCell or Bytecode.StaContextSlot: StoreField(ContextAt(Get(n.A), n.C), FixedArrays.kHeader + 4 * n.B, Acc); break;
+            case Bytecode.StaCurrentContextSlotNoCell or Bytecode.StaCurrentContextSlot: StoreField(Get(f.Context), FixedArrays.kHeader + 4 * n.A, Acc); break;
+            case Bytecode.CreateFunctionContext or Bytecode.CreateFunctionContextWithCells: Acc = AllocContext(n.B + 2, Get(f.Context)); break;
+            case Bytecode.CreateBlockContext: Acc = AllocContext(((V8Sharp.Objects.ScopeInfo)f.Constants[n.A]!).ContextLength(), Get(f.Context)); break;
             case Bytecode.CreateClosure: Acc = Helper(Helpers.NewClosure, false, Const((uint)FunctionInfo.For((V8Sharp.Objects.SharedFunctionInfo)f.Constants[n.A]!).Id << 1), Get(f.Context)); break;
-            case Bytecode.CreateObjectLiteral: Acc = Helper(Helpers.ObjectLiteral, false, Const((uint)f.Id << 1), Const((uint)pc << 1)); break;
-            case Bytecode.CreateArrayLiteral: Acc = Helper(Helpers.ArrayLiteral, false, Const((uint)f.Id << 1), Const((uint)pc << 1)); break;
+            case Bytecode.CreateObjectLiteral: Acc = Literal(f.Constants[n.A]!) ?? Helper(Helpers.ObjectLiteral, false, Const((uint)f.Id << 1), Const((uint)pc << 1)); break;
+            case Bytecode.CreateArrayLiteral: Acc = Literal(f.Constants[n.A]!) ?? Helper(Helpers.ArrayLiteral, false, Const((uint)f.Id << 1), Const((uint)pc << 1)); break;
             case Bytecode.CreateEmptyObjectLiteral:
                 if (fb?.Shape is null) { Unreached(); return; }
                 Acc = AllocObject(fb.Shape); break;
-            case Bytecode.CreateEmptyArrayLiteral:
-                Acc = Alloc(Map.Array, JSObj.kArraySize, (JSObj.kProperties, Const(0)), (JSObj.kElements, Const(Roots2.EmptyArray)), (JSObj.kArrayLength, Const(0))); break;
+            case Bytecode.CreateEmptyArrayLiteral: Acc = AllocArray([]); break;
 
             case Bytecode.GetNamedProperty: GetNamed(fb, Get(n.A), f.Values[n.B]); break;
             case Bytecode.SetNamedProperty or Bytecode.DefineNamedOwnProperty: SetNamed(fb, Get(n.A), f.Values[n.B], Acc); break;
@@ -495,9 +569,9 @@ sealed unsafe class GraphBuilder
             {
                 if (fb is null) { Unreached(); return; }
                 Node o = Get(n.A), key = Acc;
-                if (fb.Kind == Kind.Smi && fb.Maps is [var map] && map == Map.Array)
+                if (fb.Kind == Kind.Smi && IsArrays(fb))
                 {
-                    CheckMaps(o, [Map.InfoOf(map)]); CheckSmi(key);
+                    CheckMaps(o, [.. fb.Maps.Select(Map.InfoOf)]); CheckSmi(key);
                     Acc = EmitCheck(new Node(Op.LoadElement, o, key));
                 }
                 else Acc = Helper(Helpers.GetKeyed, true, o, key);
@@ -507,15 +581,33 @@ sealed unsafe class GraphBuilder
             {
                 if (fb is null) { Unreached(); return; }
                 Node o = Get(n.A), key = Get(n.B), v = Acc;
-                if (fb.Kind == Kind.Smi && fb.Maps is [var map] && map == Map.Array && n.Op == Bytecode.SetKeyedProperty)
+                if (fb.Kind == Kind.Smi && IsArrays(fb) && n.Op == Bytecode.SetKeyedProperty)
                 {
-                    CheckMaps(o, [Map.InfoOf(map)]); CheckSmi(key);
+                    CheckMaps(o, [.. fb.Maps.Select(Map.InfoOf)]); CheckSmi(key);
                     EmitCheck(new Node(Op.StoreElement, o, key, v) { NoBarrier = (TypeOf(v) & T.Smi) != 0 });
                 }
-                else Helper(Helpers.SetKeyed, true, o, key, v);
+                else Store(Helpers.SetKeyed, o, key, v);
                 break;
             }
 
+            case Bytecode.DefineKeyedOwnProperty: Store(Helpers.SetKeyed, Get(n.A), Get(n.B), Acc); break;
+            case Bytecode.DeletePropertyStrict or Bytecode.DeletePropertySloppy: Acc = Helper(Helpers.Delete, true, Get(n.A), Acc); break;
+            case Bytecode.TestInstanceOf: Acc = Helper(Helpers.InstanceOf, false, Get(n.A), Acc); Acc.Type = T.Heap | T.Bool; break;
+            case Bytecode.Throw or Bytecode.ReThrow: Helper(Helpers.Throw, true, Acc); End(Op.Unreachable, []); break;
+            case Bytecode.GetIterator:
+            {
+                // obj[Symbol.iterator], then the call; the load has no effects, so its frame is the one before this bytecode
+                Node o = Get(n.A);
+                FrameState before = State();
+                Node load = Emit(new Node(Op.CallHelper, o, Const(Runtime.IteratorSymbol)) { Imm = (int)Helpers.GetNamed, After = before });
+                CallDynamic(load, [o]);
+                break;
+            }
+            case Bytecode.ModSmi: case Bytecode.Mod: case Bytecode.Div:
+                if (fb is null) { Unreached(); return; }
+                if ((fb.Kind & ~(Kind.Smi | Kind.Number | Kind.NotSmiResult)) != 0) throw new NotCompilable("a division of a non-number");
+                Acc = Emit(new Node(Op.Arithmetic, n.Op == Bytecode.ModSmi ? Acc : Get(n.A), n.Op == Bytecode.ModSmi ? Const((uint)n.A << 1) : Acc) { Imm = (int)(n.Op == Bytecode.Div ? Helpers.Div : Helpers.Mod), Imm2 = (int)Op.Phi });
+                break;
             case Bytecode.Add: Binary(fb, Op.SmiAdd, Get(n.A), Acc); break;
             case Bytecode.Sub: Binary(fb, Op.SmiSub, Get(n.A), Acc); break;
             case Bytecode.Mul: Binary(fb, Op.SmiMul, Get(n.A), Acc); break;
@@ -532,7 +624,7 @@ sealed unsafe class GraphBuilder
             case Bytecode.ShiftRightSmi: Binary(fb, Op.SmiSar, Acc, Const((uint)n.A << 1)); break;
             case Bytecode.ToNumeric or Bytecode.ToNumber:
                 if (fb is null) { Unreached(); return; }
-                if (fb.Kind == Kind.Smi) CheckSmi(Acc); else throw new NotCompilable("ToNumeric of a non-Smi");
+                if (fb.Kind == Kind.Smi) CheckSmi(Acc); else Acc = Helper(Helpers.ToNumber, false, Acc);
                 break;
 
             case Bytecode.TestEqual: Compare(fb, CondKind.Equal, Get(n.A), Acc, loose: true); break;
@@ -544,12 +636,7 @@ sealed unsafe class GraphBuilder
             case Bytecode.TestGreaterThanOrEqual: Compare(fb, CondKind.GreaterEqual, Get(n.A), Acc); break;
             case Bytecode.TestUndefined: Acc = Condition(CondKind.Equal, Acc, Const(Odd.Undefined)); break;
             case Bytecode.TestNull: Acc = Condition(CondKind.Equal, Acc, Const(Odd.Null)); break;
-            case Bytecode.TestUndetectable:
-            {
-                Node v = Acc;
-                Acc = (TypeOf(v) & (T.Smi | T.String | T.Bool)) != 0 || _env.Maps.ContainsKey(v) ? Const(Odd.False) : v.IsConst ? Const(Odd.Bool(v.Value == Odd.Undefined || v.Value == Odd.Null)) : Condition(CondKind.Nullish, v, Const(Odd.Undefined));
-                break;
-            }
+            case Bytecode.TestUndetectable: Acc = Nullish(Acc); break;
             case Bytecode.TestTypeOf: Acc = TypeOfIs(Acc, (TestTypeOfFlags.LiteralFlag)n.A); break;
             case Bytecode.LogicalNot:
             {
@@ -565,6 +652,9 @@ sealed unsafe class GraphBuilder
             case Bytecode.JumpIfFalse or Bytecode.JumpIfFalseConstant: JumpIf(_env.Regs[f.Acc]!, false, n.Target, pc + 1, f.Acc, Odd.False, Odd.True); break;
             case Bytecode.JumpIfToBooleanTrue or Bytecode.JumpIfToBooleanTrueConstant: Get(f.Acc); JumpIf(Truthy(fb, Acc, true), true, n.Target, pc + 1); break;
             case Bytecode.JumpIfToBooleanFalse or Bytecode.JumpIfToBooleanFalseConstant: Get(f.Acc); JumpIf(Truthy(fb, Acc, true), false, n.Target, pc + 1); break;
+            case Bytecode.JumpIfUndefinedOrNull or Bytecode.JumpIfUndefinedOrNullConstant: JumpIf(Nullish(Acc), true, n.Target, pc + 1); break;
+            case Bytecode.JumpIfJSReceiver or Bytecode.JumpIfJSReceiverConstant:
+                JumpIf(Object(Acc) ? Const(Odd.True) : Condition(CondKind.Equal, Emit(new Node(Op.TypeOfIs, Acc) { Imm = 2, Type = T.Heap | T.Bool }), Const(Odd.True)), true, n.Target, pc + 1); break;
             case Bytecode.JumpIfNull: JumpIf(Same(Acc, Odd.Null), true, n.Target, pc + 1); break;
             case Bytecode.JumpIfNotNull: JumpIf(Same(Acc, Odd.Null), false, n.Target, pc + 1); break;
             case Bytecode.JumpIfUndefined: JumpIf(Same(Acc, Odd.Undefined), true, n.Target, pc + 1); break;
@@ -598,7 +688,7 @@ sealed unsafe class GraphBuilder
             case Bytecode.CallUndefinedReceiver1: Call(fb, Get(n.A), Const(Odd.Undefined), [n.B]); break;
             case Bytecode.CallUndefinedReceiver2: Call(fb, Get(n.A), Const(Odd.Undefined), [n.B, n.C]); break;
             case Bytecode.Construct: Construct(fb, Get(n.A), [.. Enumerable.Range(n.B, n.C).Select(Get)]); break;
-            case Bytecode.CreateRegExpLiteral: Unreached(); break;      // (the interpreter has no regular expressions either)
+            case Bytecode.CreateRegExpLiteral: Acc = Helper(Helpers.RegExpLiteral, false, Const((uint)f.Id << 1), Const((uint)pc << 1)); break;
             default: throw new NotCompilable(n.Op.ToString());
         }
     }
@@ -611,12 +701,22 @@ sealed unsafe class GraphBuilder
         return Emit(new Node(Op.TypeOfIs, v) { Imm = number ? 1 : 0, Type = T.Heap | T.Bool });
     }
 
+    static bool IsArrays(Feedback fb) => fb.Maps.Count > 0 && !fb.Megamorphic && fb.Maps.All(static m => m != 0 && Map.TypeOf(m) == (uint)InstanceType.JSArray);
+
+    Node Nullish(Node v) => (TypeOf(v) & (T.Smi | T.String | T.Bool)) != 0 || _env.Maps.ContainsKey(v) ? Const(Odd.False) : v.IsConst ? Const(Odd.Bool(v.Value == Odd.Undefined || v.Value == Odd.Null)) : Condition(CondKind.Nullish, v, Const(Odd.Undefined));
+
     Node Same(Node v, uint constant) =>
         v.IsConst ? Const(Odd.Bool(v.Value == constant)) : (TypeOf(v) & (T.Smi | T.String | T.Bool)) != 0 || _env.Maps.ContainsKey(v) ? Const(Odd.False) : Condition(CondKind.Equal, v, Const(constant));
 
-    Node ContextSlot(Node context, int depth, int slot, bool immutable)
+    Node ContextAt(Node context, int depth)
     {
         for (; depth > 0; depth--) context = context.IsConst ? Const(Heap.At(context.Value, FixedArrays.kHeader + 4)) : LoadField(context, FixedArrays.kHeader + 4, T.Heap);
+        return context;
+    }
+
+    Node ContextSlot(Node context, int depth, int slot, bool immutable)
+    {
+        context = ContextAt(context, depth);
         int offset = FixedArrays.kHeader + 4 * slot;
         if (immutable && context.IsConst && Heap.At(context.Value, offset) is var v && v != Odd.Undefined && v != Odd.Hole && !Heap.IsYoung(v)) return Const(v);
         return LoadField(context, offset);
@@ -625,8 +725,18 @@ sealed unsafe class GraphBuilder
     Node Helper(Helpers h, bool effect, params Node[] args)
     {
         for (int i = 0; i < args.Length; i++) args[i] = Tagged(args[i]);
+        // Those that neither throw nor change a map need no frame.
+        FrameState? after = h is Helpers.NewContext or Helpers.ToBoolean or Helpers.TypeOf or Helpers.Slice or Helpers.ToNumber or Helpers.ArrayLiteral or Helpers.RegExpLiteral or Helpers.TypeofGlobal or (>= Helpers.Add and <= Helpers.GreaterEqual) ? null : StateAfter();
         if (effect) Effect();
-        return Emit(new Node(Op.CallHelper, args) { Imm = (int)h });
+        return Emit(new Node(Op.CallHelper, args) { Imm = (int)h, After = after });
+    }
+
+    void Store(Helpers h, Node o, Node key, Node v)
+    {
+        v = Tagged(v);
+        FrameState after = StateAfter(resultInAcc: false);
+        Effect();
+        Emit(new Node(Op.CallHelper, o, key, v) { Imm = (int)h, After = after });
     }
 
     Node Truthy(Feedback? fb, Node v, bool when)
@@ -731,17 +841,21 @@ sealed unsafe class GraphBuilder
         if (fb.Megamorphic || fb.Maps.Contains(0)) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
         MapInfo[] maps = [.. fb.Maps.Select(static m => Map.InfoOf(m))];
         if (_env.Maps.TryGetValue(o, out var known) && known.All(m => m.Type >= InstanceType.JSObject)) maps = known;
-        if (maps.All(static m => m.Type is >= InstanceType.OneByteString and <= InstanceType.TwoByteInternalized))
+        if (maps.All(static m => m.Type is >= InstanceType.OneByteString and <= InstanceType.TwoByteSliced))
         {
             CheckString(o);
             if (key == "length") { Acc = LoadField(o, Str.kLength, T.Smi); return; }
             MapInfo proto = Map.InfoOf(Heap.At(Roots2.StringPrototype, 0));
-            Acc = Const(Runtime.ReadField(Roots2.StringPrototype, proto, proto.Find(name))); proto.Fold();
+            int at = proto.Find(name);
+            if (at < 0) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
+            DependOnProperties(proto);
+            Acc = Const(Runtime.ReadField(Roots2.StringPrototype, proto, at));
             return;
         }
-        if (maps.Any(static m => m.Type < InstanceType.JSObject)) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
-        if (maps[0].Type == InstanceType.JSArray && maps.Length == 1 && key == "length") { CheckMaps(o, maps); Acc = LoadField(o, JSObj.kArrayLength, T.Smi); return; }
-        if (maps[0].Type == InstanceType.JSFunction && key == "prototype") { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
+        if (o.IsConst && StableMap(o.Value) is { } own) maps = [own];
+        if (maps.Any(static m => m.Type is < InstanceType.JSObject or InstanceType.JSRegExp)) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
+        if (maps.All(static m => m.Type == InstanceType.JSArray) && key == "length") { CheckMaps(o, maps); Acc = LoadField(o, JSObj.kArrayLength, T.Smi); return; }
+        if (maps.Any(static m => m.Type == InstanceType.JSFunction) && key == "prototype") { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
         int index = maps[0].Find(name);
         if (index >= 0 && maps.All(m => m.Find(name) == index && m.InObject == maps[0].InObject && m.Header == maps[0].Header))
         {
@@ -757,7 +871,7 @@ sealed unsafe class GraphBuilder
             while (holder != 0)
             {
                 m = Map.InfoOf(Heap.At(holder, 0));
-                m.Fold();
+                DependOnProperties(m);
                 if ((index = m.Find(name)) >= 0) break;
                 holder = m.Prototype;
             }
@@ -773,7 +887,9 @@ sealed unsafe class GraphBuilder
     {
         if (fb is null || fb.Maps.Count == 0) { Unreached(); return; }
         MapInfo[] maps = _env.Maps.GetValueOrDefault(o) ?? [.. fb.Maps.Select(static m => Map.InfoOf(m))];
-        if (fb.Megamorphic || maps is not [var map] || map.Folded || map.Type < InstanceType.JSObject) { Helper(Helpers.SetNamed, true, o, Const(name), v); return; }
+        if (o.IsConst && StableMap(o.Value) is { } own) maps = [own];
+        if ((fb.Megamorphic && !_env.Maps.ContainsKey(o)) || maps is not [var map] || map.Folded || map.Type < InstanceType.JSObject || (map.Type != InstanceType.JSObject && Str.ToString(name) is "length" or "prototype")) { Store(Helpers.SetNamed, o, Const(name), v); return; }
+        Dependencies.Add((map.Stores, () => !map.Folded));
         int index = map.Find(name);
         if (index >= 0)
         {
@@ -783,7 +899,8 @@ sealed unsafe class GraphBuilder
             return;
         }
         index = map.Count;
-        if (index >= map.InObject) { Helper(Helpers.SetNamed, true, o, Const(name), v); return; }
+        if (index >= map.InObject) { Store(Helpers.SetNamed, o, Const(name), v); return; }
+        map.Leave();
         CheckMaps(o, maps!);
         MapInfo to = map!.With(name);
         StoreField(o, map.Header + 4 * index, v);
@@ -810,7 +927,8 @@ sealed unsafe class GraphBuilder
         }
         if (!callee.IsConst)
         {
-            if (fb.TargetsDiffer || fb.Target.Closures != 1) { CallDynamic(callee, args); return; }
+            if (fb.TargetsDiffer || fb.Target.Closures != 1 || fb.Target.Builtin != Builtin.None && fb.Target.UsesArguments) { CallDynamic(callee, args); return; }
+            DependOnClosure(fb.Target);
             uint function = Heap.At(fb.Target.ClosureCell, 4);
             EmitCheck(new Node(Op.CheckValue, callee) { Value = Const(function).Value });
             callee = Const(function);
@@ -818,10 +936,12 @@ sealed unsafe class GraphBuilder
         CallKnown(fb, callee, args);
     }
 
-    void CallDynamic(Node callee, Node[] args)
+    enum Via { Table, Generic, New }
+    void CallDynamic(Node callee, Node[] args, Via via = Via.Table)
     {
+        FrameState after = StateAfter();
         Effect();
-        Acc = Emit(new Node(Op.CallDynamic, [callee, .. args]));
+        Acc = Emit(new Node(Op.CallDynamic, [callee, .. args]) { Imm = (int)via, After = after });
     }
 
     void CallKnown(Feedback fb, Node callee, Node[] args)
@@ -835,7 +955,7 @@ sealed unsafe class GraphBuilder
                 Node n = new(Op.CharCodeAt, args[0], args[1]) { Imm = outside ? 1 : 0, Type = outside ? T.None : T.Smi };
                 Acc = outside ? Emit(n) : EmitCheck(n);
                 return;
-            case Builtin.Slice when args.Length == 3 && (TypeOf(args[0]) & T.String) != 0: Acc = Helper(Helpers.Slice, false, args); Acc.Type = T.Heap | T.String; return;
+            case Builtin.Slice when args.Length == 3 && (TypeOf(args[0]) & T.String) != 0 && ((TypeOf(args[1]) & TypeOf(args[2])) & T.Smi) != 0: Acc = Helper(Helpers.Slice, false, args); Acc.Type = T.Heap | T.String; return;
             case Builtin.Push when args.Length == 2 && _env.Maps.TryGetValue(args[0], out var m) && m is [var a] && a.Map == Map.Array:
                 foreach (var key in _env.Fields.Keys.Where(static k => k.Item2 is JSObj.kArrayLength or JSObj.kElements).ToList()) _env.Fields.Remove(key);
                 Acc = Emit(new Node(Op.ArrayPush, args) { Type = T.Smi, NoBarrier = (TypeOf(args[1]) & T.Smi) != 0 }); return;
@@ -844,19 +964,21 @@ sealed unsafe class GraphBuilder
                 Acc = Emit(new Node(Op.ArrayPop, args[0])); return;
             case Builtin.None: break;
             default:
-                while (args.Length < f.Params) args = [.. args, Const(Odd.Undefined)];
-                Effect(); Acc = Emit(new Node(Op.Call, [callee, .. args]) { Target = f }); return;
+                if (f.UsesArguments) CallDynamic(callee, args, Via.Generic); else Invoke(f, callee, args);
+                return;
         }
+        if (f.UsesArguments) { CallDynamic(callee, args, Via.Generic); return; }
         if (ShouldInline(f)) { Inline(f, callee, args, null); return; }
         Invoke(f, callee, args);
     }
 
-    void Invoke(FunctionInfo f, Node callee, Node[] args)
+    void Invoke(FunctionInfo f, Node callee, Node[] args, Node? newReceiver = null)
     {
         if (args.Length > f.Params) args = args[..f.Params];
         while (args.Length < f.Params) args = [.. args, Const(Odd.Undefined)];
+        FrameState after = StateAfter(resultReceiver: newReceiver);
         Effect();
-        Acc = Emit(new Node(Op.Call, [callee, .. args]) { Target = f });
+        Acc = Emit(new Node(Op.Call, [callee, .. args]) { Target = f, After = after });
     }
 
     bool ShouldInline(FunctionInfo f)
@@ -873,12 +995,7 @@ sealed unsafe class GraphBuilder
         _budget -= f.Code.Length;
         // The caller continues after this bytecode with the result: its frame as of then.
         Frame caller = _f;
-        FunctionInfo cf = caller.F;
-        var live = cf.Analysis.GetOutLivenessFor(cf.Code[caller.Pc].Offset);
-        var values = new Node?[cf.FrameSize];
-        for (int i = 0; i < cf.Acc; i++)
-            if (i < cf.Params || i == cf.Context || i == cf.Closure || live.RegisterIsLive(i - cf.Params)) values[i] = _env.Regs[i] is null ? null : Get(i);
-        var state = new FrameState { Function = cf, Pc = caller.Pc + 1, Values = values, Parent = caller.Parent, Receiver = caller.Receiver };
+        FrameState state = StateAfter();
         Node?[] saved = _env.Regs;
         _env.Regs = new Node?[f.FrameSize];
         for (int i = 0; i < f.Params; i++) _env.Regs[i] = i < args.Length ? args[i] : Const(Odd.Undefined);
@@ -893,11 +1010,12 @@ sealed unsafe class GraphBuilder
     {
         if (fb?.Target is null) { Unreached(); return; }
         FunctionInfo f = fb.Target;
-        if (fb.TargetsDiffer || f.Closures != 1 || f.Builtin != Builtin.None) throw new NotCompilable("polymorphic construct");
+        if (fb.TargetsDiffer || f.Closures != 1 || f.Builtin != Builtin.None || f.UsesArguments || f.NewTarget >= 0) { CallDynamic(callee, [Const(Odd.Undefined), .. args], Via.New); return; }
         f.Prepare();
         uint function = Heap.At(f.ClosureCell, 4);
         MapInfo map = Runtime.InitialMap(function);
-        if (map.Constructions < 7) throw new TryLater();
+        if (map.Constructions < 7) { if (_final) { CallDynamic(callee, [Const(Odd.Undefined), .. args], Via.New); return; } throw new TryLater(); }
+        DependOnClosure(f);
         if (!callee.IsConst) EmitCheck(new Node(Op.CheckValue, callee) { Value = Const(function).Value });
         callee = Const(function);
         bool inline = ShouldInline(f);
@@ -905,16 +1023,16 @@ sealed unsafe class GraphBuilder
         Node receiver = AllocObject(map);
         args = [receiver, .. args];
         if (inline) { Inline(f, callee, args, receiver); return; }
-        Invoke(f, callee, args);
+        Invoke(f, callee, args, receiver);
         Acc = Emit(new Node(Op.ConstructResult, Acc, receiver) { Type = T.Heap });
     }
 }
 
 enum Helpers
 {
-    NewContext, NewClosure, ObjectLiteral, ArrayLiteral, GetKeyed, SetKeyed, GetNamed, SetNamed, Add, StrictEquals, LooseEquals, Less, LessEqual, Greater, GreaterEqual,
+    NewContext, NewClosure, ObjectLiteral, ArrayLiteral, RegExpLiteral, GetKeyed, SetKeyed, GetNamed, SetNamed, Delete, InstanceOf, Throw, TypeofGlobal, ToNumber, StackGuard, Add, StrictEquals, LooseEquals, Less, LessEqual, Greater, GreaterEqual,
     ToBoolean, Slice, TypeOf,
     // called with every register saved
-    Sub, Mul, And, Or, Shl, Sar,
-    AllocSlow, Record, Push,
+    Sub, Mul, And, Or, Shl, Sar, Mod, Div,
+    AllocSlow, Record, Push, CharCodeAt, Interrupt,
 }

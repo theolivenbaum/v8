@@ -62,6 +62,7 @@ sealed unsafe class FunctionInfo
     public int[] IndexOf = [];
     public int Closures, Budget, Deopts;
     public bool DontOptimize;
+    public int Waits;
     public readonly HashSet<int> BadPhis = [];              // loop phis that turned out not to be integers: (header << 8 | register)
     public uint ClosureCell;                                // holds the first closure, for specialization while it is the only one
     public CompiledCode? Compiled;
@@ -437,6 +438,19 @@ static unsafe partial class Runtime
         return v;
     }
 
+    public static bool IsObject(uint v) => !Num.IsSmi(v) && Map.Type(v) >= InstanceType.JSObject;
+
+    /// <summary>StackGuard::HandleInterrupts: the limit was passed, or moved to get attention.</summary>
+    public static void StackGuard()
+    {
+        ulong marker = 0;
+        if ((ulong)&marker < Heap.RealStackLimit) throw new JsError("RangeError: Maximum call stack size exceeded");
+        Heap.R->StackLimit = Heap.RealStackLimit;
+        if (Terminate) { Terminate = false; throw new OperationCanceledException("execution terminated"); }
+    }
+    public static volatile bool Terminate;
+    public static void RequestTermination() { Terminate = true; Volatile.Write(ref Heap.R->StackLimit, ulong.MaxValue); }
+
     // ---- Operators -----------------------------------------------------------------------------------------------
 
     public static bool ToBoolean(uint v)
@@ -517,7 +531,7 @@ static unsafe partial class Runtime
         FunctionInfo f = Function(function);
         if (f.Builtin != Builtin.None) return CallBuiltin(f.Builtin, function, args, argc);
         byte here;
-        if (&here < (byte*)Heap.R->StackLimit) throw new JsError("RangeError: Maximum call stack size exceeded");
+        if (&here < (byte*)Heap.R->StackLimit) StackGuard();
         if (Jit.Enabled && Jit.ShouldRun(f, function)) return Jit.Enter(f, function, args, argc);
         return Interpreter.Run(f, function, args, argc, 0);
     }
@@ -549,6 +563,14 @@ static unsafe partial class Runtime
         return o;
     }
 
+    /// <summary>The map an object literal ends with, or null if it has duplicate names.</summary>
+    public static MapInfo? LiteralShape(V8Sharp.Objects.ObjectBoilerplateDescription d)
+    {
+        if (!s_literalShapes.TryGetValue(d, out MapInfo? m)) return null;
+        for (int i = 0; i < d.BoilerplatePropertiesCount; i++) { uint name = Name(d.Name(i)); if (m.Find(name) >= 0) return null; m = m.With(name); }
+        return m;
+    }
+
     static uint ObjectLiteral(V8Sharp.Objects.ObjectBoilerplateDescription d)
     {
         if (!s_literalShapes.TryGetValue(d, out MapInfo? shape)) s_literalShapes[d] = shape = NewMap(Roots2.ObjectPrototype, Math.Max(d.BackingStoreSize, d.BoilerplatePropertiesCount) is var n && n == 0 ? 4 : n);
@@ -573,7 +595,7 @@ static unsafe partial class Runtime
         return v;
     }
 
-    static uint Value(JSValue v) => v.IsNumber ? Num.From(v.Number) : v.IsUndefined ? Odd.Undefined : v.IsTrue ? Odd.True : v.IsFalse ? Odd.False :
+    public static uint Value(JSValue v) => v.IsNumber ? Num.From(v.Number) : v.IsUndefined ? Odd.Undefined : v.IsTrue ? Odd.True : v.IsFalse ? Odd.False :
         v.IsString ? Str.Intern(v.Object.ToString()!) : v._obj == JSValue.Null._obj ? Odd.Null : v._obj switch
         {
             V8Sharp.Objects.ObjectBoilerplateDescription o => ObjectLiteral(o),

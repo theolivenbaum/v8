@@ -36,7 +36,7 @@ static unsafe class Heap
     const int kPages = 1 << (32 - kPageBits);
 
     public static readonly byte* Base = Reserve();
-    public static readonly Roots* R = (Roots*)NativeMemory.AllocZeroed(Jit.kStubTable + 256);
+    public static readonly Roots* R = (Roots*)NativeMemory.AllocZeroed(Jit.kStubTable + 1024);
 
     static readonly int[] s_owner = new int[kPages];        // page -> first page of its object run, 0 = free
     static int s_nextPage = 1;
@@ -54,6 +54,8 @@ static unsafe class Heap
     public static uint* JsStackTop = JsStack;
     public static readonly List<nint> ExactRoots = [];      // addresses of value cells in native memory
     static byte* s_stackBase;
+    public static byte* StackBase => s_stackBase;
+    public static ulong RealStackLimit => (ulong)s_stackBase - (4 << 20);
     static delegate* unmanaged<nint, void> s_scanTrampoline;
 
     public static int Scavenges, Majors, PinnedObjects;
@@ -75,7 +77,7 @@ static unsafe class Heap
     public static void Init(int nurseryMb, byte* stackBase)
     {
         s_stackBase = stackBase;
-        R->StackLimit = (ulong)stackBase - (4 << 20);
+        R->StackLimit = RealStackLimit;
         s_nursery = new int[nurseryMb * 1024 * 1024 / kPageSize];
         for (int i = 0; i < s_nursery.Length; i++) s_nursery[i] = NewPage(kYoung);
         SetYoungPage(0);

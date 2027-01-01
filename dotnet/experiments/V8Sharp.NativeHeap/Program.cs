@@ -62,7 +62,7 @@ static unsafe class Program
             if (Heap.Stress > 0) Heap.Verify();
         }
         var warm = times.Skip(times.Count / 2).Order().ToList();
-        Console.WriteLine(FormattableString.Invariant($"{Path.GetFileName(file)}: {first}  median {warm[warm.Count / 2]:f3} ms, first {times[0]:f1} ms, scavenges {Heap.Scavenges}, majors {Heap.Majors}, pinned {Heap.PinnedObjects}, gc {Heap.GcMs / runs:f2} ms/run, compiles {Jit.Compiles}, deopts {Jit.Deopts}"));
+        Console.WriteLine(FormattableString.Invariant($"{Path.GetFileName(file)}: {first}  median {warm[warm.Count / 2]:f3} ms, first {times[0]:f1} ms, scavenges {Heap.Scavenges}, majors {Heap.Majors}, pinned {Heap.PinnedObjects}, gc {Heap.GcMs / runs:f2} ms/run, compiles {Jit.Compiles}, deopts {Jit.Deopts}, lazy {Jit.LazyDeopts}"));
 #if COUNT
         for (int i = 0; i < Jit.Counts.Length; i++) if (Jit.Counts[i] > 0) Console.WriteLine($"  {(Helpers)i,-14} {Jit.Counts[i]}");
         foreach (var (k, v) in Jit.Entries.OrderByDescending(static e => e.Value)) Console.WriteLine($"  call {k}: {v}");

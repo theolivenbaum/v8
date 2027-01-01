@@ -10,15 +10,16 @@ using RA = V8Sharp.NativeHeap.RegisterAllocator;
 namespace V8Sharp.NativeHeap;
 
 /// <summary>A place where code goes back to the interpreter.</summary>
-sealed record DeoptExit(FunctionInfo Owner, FrameState State, Loc[] Locations, string Reason);
+sealed record DeoptExit(CompiledCode Owner, FrameState State, Loc[] Locations, string Reason);
 
-sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, RegisterAllocator allocator)
+sealed unsafe class CodeGenerator(CompiledCode code, GraphBuilder graph, RegisterAllocator allocator)
 {
     readonly Assembler _a = new();
     readonly List<Label> _labels = [];
     readonly List<(Label, Action)> _deferred = [];
     readonly List<(Label, int)> _exits = [];
     readonly List<(nint Table, Label[] Targets)> _tables = [];
+    readonly List<(Label, Node?)> _sites = [];
     Label _throw;
     int _frame;
 
@@ -38,7 +39,9 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
         _a.Pushq(rbp); _a.Movq(rbp, rsp);
         if (_frame != 0) _a.Subq(rsp, _frame);
         _a.Cmpq(rsp, new Operand(roots, Roots.kStackLimit));
-        _a.J(Condition.below, Defer(() => { _a.Movl(Register.rcx, Jit.kStackOverflow); _a.Movq(rax, Jit.HelperAddress); _a.Call(rax); _a.Jmp(_throw); }));
+        Label start = _a.NewLabel();
+        _a.J(Condition.below, Defer(() => { CallStub(Helpers.StackGuard); Site(null); _a.Jmp(start); }));
+        _a.Bind(start);
         for (int i = 0; i < graph.Blocks.Count; i++)
         {
             Block b = graph.Blocks[i];
@@ -55,12 +58,16 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
         Label common = _a.NewLabel();
         foreach (var (label, exit) in _exits) { _a.Bind(label); _a.Movl(s1, exit); _a.Jmp(common); }
         _a.Bind(common); _a.Movq(s2, Jit.DeoptStub); _a.Jmp(s2);
-        _a.Bind(_throw); _a.Movq(s2, Jit.ThrowStub); _a.Jmp(s2);
+        _a.Bind(_throw); _a.Subq(rsp, 8); _a.Movq(s2, Jit.ThrowStub); _a.Jmp(s2);   // (to the return address of the call that failed)
         LastSize = _a.Code.Length;
         nint address = ExecutableMemory.Add(_a.Code);
+        foreach (var (at, n) in _sites) Jit.AddSite(new CallSite { Code = code, State = n?.After, Locations = n?.AfterLocs }, address + _a.PositionOf(at));
         foreach (var (table, targets) in _tables) for (int i = 0; i < targets.Length; i++) ((nint*)table)[i] = address + _a.PositionOf(targets[i]);
         return address;
     }
+
+    /// <summary>After a call: where an exception or the return to invalid code continues (V8: the safepoint table's deoptimization entries and the handler table).</summary>
+    void Site(Node? n) { Label l = _a.NewLabel(); _a.Bind(l); _sites.Add((l, n)); }
 
     Label Defer(Action code) { Label l = _a.NewLabel(); _deferred.Add((l, code)); return l; }
 
@@ -69,7 +76,7 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
         if (n.ExitId < 0)
         {
             n.ExitId = _exits.Count;
-            Jit.Exits.Add(new DeoptExit(function, n.State!, n.StateLocs!, n.Op.ToString()));
+            Jit.Exits.Add(new DeoptExit(code, n.State!, n.StateLocs!, n.Op.ToString()));
             _exits.Add((_a.NewLabel(), Jit.Exits.Count - 1));
         }
         return _exits[n.ExitId].Item1;
@@ -241,7 +248,9 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                 Label done = _a.NewLabel();
                 Register v = In(n, 0, s1);
                 _a.Movl(o, (int)Odd.Bool(n.Imm == 1)); _a.Testl(v, 1); _a.J(Condition.equal, done);
-                _a.Cmpl(Field(v, 0), (int)(n.Imm == 1 ? Map.HeapNumber : Map.Function));
+                if (n.Imm == 1) _a.Cmpl(Field(v, 0), (int)Map.HeapNumber);
+                else { _a.Movl(s1, Field(v, 0)); _a.Movzxwl(s1, Field(s1, Map.kTypeAndSize)); _a.Cmpl(s1, (int)(n.Imm == 2 ? InstanceType.JSObject : InstanceType.JSFunction)); }
+                if (n.Imm == 2) { _a.Movl(o, (int)Odd.True); _a.J(Condition.above_equal, done); _a.Movl(o, (int)Odd.False); _a.Bind(done); break; }
                 _a.Movl(o, (int)Odd.True); _a.J(Condition.equal, done); _a.Movl(o, (int)Odd.False);
                 _a.Bind(done);
                 break;
@@ -289,7 +298,7 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                 Register v = In(n, 0, s1);
                 if (n.Imm == 0) CheckHeap(n, v);
                 _a.Movl(s1, Field(v, 0)); _a.Movzxwl(s1, Field(s1, Map.kTypeAndSize));
-                _a.Subl(s1, (int)InstanceType.OneByteString); _a.Cmpl(s1, 3); _a.J(Condition.above, Exit(n));
+                _a.Subl(s1, (int)InstanceType.OneByteString); _a.Cmpl(s1, (int)InstanceType.TwoByteSliced - (int)InstanceType.OneByteString); _a.J(Condition.above, Exit(n));
                 break;
             }
             case Op.CheckNotHole:
@@ -407,15 +416,19 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                 if (n.Imm != 0) outside = Defer(() => { _a.Movl(o, (int)Jit.NaN); _a.Jmp(done); });
                 if (n.InRegs[1] < 0) { _a.Movl(s1, (int)n.In[1].Value); _a.Cmpl(s1, Field(s, Str.kLength)); } else _a.Cmpl(R(n.InRegs[1]), Field(s, Str.kLength));
                 _a.J(Condition.above_equal, outside);
-                _a.Movl(s1, Field(s, 0)); _a.Testl(Field(s1, Map.kTypeAndSize), 1);
+                _a.Movl(s1, Field(s, 0)); _a.Testl(Field(s1, Map.kTypeAndSize), (int)InstanceType.TwoByteSliced);
                 Label shift = _a.NewLabel();
                 _a.J(Condition.not_equal, Defer(() =>
                 {
+                    Label sliced = _a.NewLabel();
+                    _a.Movl(s1, Field(In(n, 0, s2), 0)); _a.Testl(Field(s1, Map.kTypeAndSize), (int)InstanceType.OneByteSliced); _a.J(Condition.not_equal, sliced);
                     Register s0 = In(n, 0, s2);
                     _a.Leaq(s1, new Operand(cage, 0, s0));
                     Register i = In(n, 1, s2);
                     _a.Movzxwl(o, new Operand(s1, Str.kChars - 1, i));
                     _a.Jmp(shift);
+                    _a.Bind(sliced);
+                    _a.Movl(s1, In(n, 0, s1)); _a.Movl(s2, In(n, 1, s2)); CallStub(Helpers.CharCodeAt); _a.Movl(o, s1); _a.Jmp(done);
                 }));
                 _a.Leaq(s1, new Operand(cage, 0, s));
                 _a.Movl(s2, In(n, 1, s2)); _a.Shrl(s2, 1);
@@ -467,7 +480,7 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                 _a.Bind(done);
                 break;
             }
-            case Op.Call: Arguments(n, 1); Move(Register.rdi, n.StateLocs![0]); _a.Call(new Operand(roots, Roots.kDispatchTable + 8 * n.Target!.Id)); break;
+            case Op.Call: Arguments(n, 1); Move(Register.rdi, n.StateLocs![0]); _a.Call(new Operand(roots, Roots.kDispatchTable + 8 * n.Target!.Id)); Site(n); break;
             case Op.CallDynamic:
             {
                 Arguments(n, 1);
@@ -477,14 +490,15 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                 Label slow = Defer(() =>
                 {
                     _a.Movq(Register.rsi, rsp); _a.Movl(Register.rdx, n.In.Length - 1);
-                    _a.Movq(rax, Jit.CallGenericAddress); _a.Call(rax);
+                    _a.Movq(rax, n.Imm == 2 ? Jit.NewGenericAddress : Jit.CallGenericAddress); _a.Call(rax); Site(n);
                     _a.Cmpl(rax, -1); _a.J(Condition.equal, _throw); _a.Jmp(done);
                 });
+                if (n.Imm != 0) { _a.Jmp(slow); _a.Bind(done); break; }
                 _a.Testl(Register.rdi, 1); _a.J(Condition.equal, slow);
-                _a.Cmpl(Field(Register.rdi, 0), (int)Map.Function); _a.J(Condition.not_equal, slow);
+                _a.Movl(rax, Field(Register.rdi, 0)); _a.Movzxwl(rax, Field(rax, Map.kTypeAndSize)); _a.Cmpl(rax, (int)InstanceType.JSFunction); _a.J(Condition.not_equal, slow);
                 _a.Movl(rax, Field(Register.rdi, JSObj.kFunctionId));
                 _a.Cmpl(new Operand(roots, Roots.kFormalCounts, rax, ScaleFactor.times_2), 6); _a.J(Condition.above, slow);
-                _a.Call(new Operand(roots, Roots.kDispatchTable, rax, ScaleFactor.times_4));
+                _a.Call(new Operand(roots, Roots.kDispatchTable, rax, ScaleFactor.times_4)); Site(n);
                 _a.Bind(done);
                 break;
             }
@@ -497,7 +511,7 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                 if ((Helpers)n.Imm == Helpers.GetKeyed) _a.Movq(rax, Jit.GetKeyedAddress);
                 else if ((Helpers)n.Imm == Helpers.Slice) _a.Movq(rax, Jit.SliceAddress);
                 else { _a.Movl(Register.rcx, n.Imm); _a.Movq(rax, Jit.HelperAddress); }
-                _a.Call(rax);
+                _a.Call(rax); Site(n);
                 _a.Cmpl(rax, -1); _a.J(Condition.equal, _throw);
                 break;
             }
@@ -528,6 +542,14 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                 _a.Movq(rsp, rbp); _a.Popq(rbp); _a.Ret();
                 break;
             case Op.Deopt: _a.Jmp(Exit(n)); break;
+            case Op.Unreachable: _a.Int3(); break;
+            case Op.InterruptCheck:
+            {
+                Label on = _a.NewLabel();
+                _a.Cmpq(rsp, new Operand(roots, Roots.kStackLimit)); _a.J(Condition.below, Defer(() => { CallStub(Helpers.StackGuard); Site(null); _a.Jmp(on); }));
+                _a.Bind(on);
+                break;
+            }
             default: throw new NotCompilable(n.Op.ToString());
         }
     }

@@ -23,7 +23,7 @@ sealed class RegisterAllocator(GraphBuilder graph)
     /// <summary>The output may be written before the inputs are last read.</summary>
     static bool LateOutput(Op op) => op is Op.Alloc or Op.Select or Op.CompareNumbers or Op.StringEqual or Op.Arithmetic or Op.TypeOfIs or Op.Concat or Op.ConstructResult or Op.ArrayPush or Op.ArrayPop;
 
-    public static IEnumerable<Node?> StateValues(FrameState? s) { for (; s is not null; s = s.Parent) { foreach (Node? v in s.Values) yield return v; yield return s.Receiver; } }
+    public static IEnumerable<Node?> StateValues(FrameState? s) { for (; s is not null; s = s.Parent) { foreach (Node? v in s.Values) yield return v; yield return s.Receiver; yield return s.ResultReceiver; } }
 
     public void Run()
     {
@@ -38,7 +38,7 @@ sealed class RegisterAllocator(GraphBuilder graph)
         var work = new Stack<Node>();
         void Mark(Node? n) { if (n is null) return; if (n.Uses++ == 0) work.Push(n); }
         foreach (Block b in _blocks) foreach (Node n in b.Nodes) if (!IsPure(n.Op)) { n.Uses++; work.Push(n); }
-        while (work.TryPop(out Node? n)) { foreach (Node i in n.In) Mark(i); foreach (Node? v in StateValues(n.State)) Mark(v); }
+        while (work.TryPop(out Node? n)) { foreach (Node i in n.In) Mark(i); foreach (Node? v in StateValues(n.State)) Mark(v); foreach (Node? v in StateValues(n.After)) Mark(v); }
         foreach (Block b in _blocks) { b.Nodes.RemoveAll(static n => n.Uses == 0); b.Phis.RemoveAll(static n => n.Uses == 0); }
     }
 
@@ -63,7 +63,7 @@ sealed class RegisterAllocator(GraphBuilder graph)
         foreach (Block b in _blocks)
         {
             foreach (Node p in b.Phis) for (int i = 0; i < p.In.Length; i++) Use(p.In[i], b.Preds[i].From.End);
-            foreach (Node n in b.Nodes) { foreach (Node i in n.In) Use(i, n.Id); foreach (Node? v in StateValues(n.State)) if (v is not null) Use(v, n.Id); }
+            foreach (Node n in b.Nodes) { foreach (Node i in n.In) Use(i, n.Id); foreach (Node? v in StateValues(n.State)) if (v is not null) Use(v, n.Id); foreach (Node? v in StateValues(n.After)) if (v is not null) Use(v, n.Id); }
         }
         foreach (Block b in _blocks)
             foreach (Node n in b.Phis.Concat(b.Nodes)) { n.UsePositions.Sort(); n.LastUse = n.UsePositions.Count > 0 ? n.UsePositions[^1] : -1; }
@@ -123,6 +123,8 @@ sealed class RegisterAllocator(GraphBuilder graph)
             if (IsCall(n.Op))
             {
                 for (int r = 0; r < 16; r++) if (_regs[r] is { } v) { if (v.LastUse > pos) Spill(v); _regs[r] = null; }
+                if (n.After is not null)
+                    n.AfterLocs = [.. StateValues(n.After).Select(v => { if (v is null) return Loc.C(Odd.Undefined); if (v.IsConst) return Loc.C(v.Value); Spill(v); return Loc.S(v.Slot); })];
                 n.Out = rax;
                 if (n.LastUse > pos) _regs[rax] = n;
                 continue;
