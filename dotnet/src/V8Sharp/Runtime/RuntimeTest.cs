@@ -85,6 +85,11 @@ public static partial class RuntimeTest
         {
             throw new InvalidOperationException("V8Sharp: %CompileBaseline could not compile the function");
         }
+#if V8SHARP_NATIVE_HEAP
+        // (Over the native heap there is no baseline tier: its code would be IL. The function stays interpreted.)
+        return JSValue.Undefined;
+#pragma warning disable CS0162
+#endif
         if (!Codegen.Compiler.CompileBaseline(isolate, function))
         {
             throw new InvalidOperationException("V8Sharp: %CompileBaseline failed (is --sparkplug off?)");

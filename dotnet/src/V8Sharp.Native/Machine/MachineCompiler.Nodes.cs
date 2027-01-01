@@ -25,6 +25,7 @@ sealed unsafe partial class MachineCompiler
         else _.LoadHeap(Masm.Scratch, Masm.CallFunction, Layout.JSFunction_Context);
         _.Store(Masm.Roots, MachineIsolate.kContext, Masm.Scratch);
         Label overflow = _.NewLabel();
+        _machine.HasWindow = _window > 0;
         if (_window > 0)
         {
             // (registers that builtins read and write, on the isolate's register stack)
@@ -332,7 +333,70 @@ sealed unsafe partial class MachineCompiler
         _.Op(Alu.Or, d, d, 1, true);
         _.Bind(done);
         HelperStub stub = holey ? Helper(nameof(MaglevBuiltins.HoleyFloat64ToTagged)) : Machine.NewNumberStub;
-        Defer(slow, () => { SavedCall(save, stub, d, [Arg.R(f)]); _.Jump(done); });
+        Label call = _.NewLabel();
+        Defer(slow, () =>
+        {
+            if (holey) { _.FloatCompare(f, f); _.JumpUnordered(call); }
+            _.Allocate(d, 16, call);
+            _.StoreHeapImmediate(d, 0, NativeValue.NumberHeader);
+            _.StoreHeapFloat(d, 8, f);
+            _.Jump(done);
+        });
+        Defer(call, () => { SavedCall(save, stub, d, [Arg.R(f)]); _.Jump(done); });
+    }
+
+    /// <summary>A new object that is a copy of one without properties of its own yet.</summary>
+    bool AllocateCopy(Node n, HeapObject template)
+    {
+        uint p = template.Ptr;
+        int type = (ushort)Ref.At<uint>(p, 0), size = Dispatch.Sizes[type] + 7 & ~7;
+        if (size > 256) return false;
+        foreach (short at in Dispatch.Pointers[type]) if (at < 0) return false; else if (Ref.At<uint>(p, at) is var v && (v & 1) == 0 && v != 0) _constants.Add(v);
+        foreach (short at in Dispatch.Traced[type]) if (Ref.At<int>(p, at) != 0) return false;
+        int d = Define((ValueNode)n);
+        uint save = InUse(d);
+        Label slow = _.NewLabel(), allocated = _.NewLabel();
+        _.Allocate(d, size, slow);
+        _.Bind(allocated);
+        for (int i = 0; i < size; i += 4) if (Ref.At<int>(p, i) is not 0 and int word) _.StoreHeapImmediate(d, i, word);
+        Defer(slow, () => { SavedCall(save, Machine.AllocateRawStub, d, [size]); _.Jump(allocated); });
+        return true;
+    }
+
+    /// <summary>A call that knows nothing of its target (CallWithValues of MaglevCalls): through the stub.</summary>
+    bool TryCallAny(Node n, CallBuiltinInfo c)
+    {
+        if (c.Method.DeclaringType != typeof(MaglevCalls) || !c.Method.Name.StartsWith("CallWithValues")) return false;
+        int argc = c.Args.Length - 4;
+        for (int i = 1; i < 3 + argc; i++) if (c.Args[i].Kind != BuiltinArgKind.Input) return false;
+        if (c.Args[0].Kind != BuiltinArgKind.Isolate || c.Args[3 + argc].Kind != BuiltinArgKind.Int) return false;
+        _outgoing = Math.Max(_outgoing, 8 * (argc + 1));
+        for (int i = 0; i <= argc; i++) { Outgoing(i, n.Inputs[c.Args[2 + i].Index]); _temps = _locked = 0; }
+        CallStub(n, Machine.CallAnyStub, n.Inputs[c.Args[1].Index], argc);
+        return true;
+    }
+
+    /// <summary>A call of a stub with the callee, and the receiver if argc is negative, in registers.</summary>
+    void CallStub(Node n, nint stub, ValueNode callee, int argc, ValueNode? receiver = null)
+    {
+        var moves = new List<(Loc, Loc, bool)>();
+        Place(moves, null!, Loc.R(Masm.CallFunction), Arg.T(callee), false);
+        Place(moves, null!, Loc.R(Masm.CallArgc), receiver is null ? argc : Arg.T(receiver), false);
+        for (int r = 0; r < 32; r++) if (_regs[r] is { } v && v.LastUse > _pos) Need(v);
+        Emit(moves);
+        Site(n);
+        _.Call(stub);
+        _temps = _locked = 0;
+        for (int r = 0; r < 32; r++) Drop(r);
+        CheckThrow(n);
+        Result(n);
+    }
+
+    /// <summary>An object as an allocation makes it, or null if a map's objects are not all the same yet.</summary>
+    JSObject Template(Map map, HeapArray<JSValue> fields)
+    {
+        if (map.IsInobjectSlackTrackingInProgress() || map.IsDictionaryMap) return default;
+        return fields.Ptr != 0 ? new JSObject { Ptr = MaglevBuiltins.AllocateObjectLiteral(map, fields)._v } : new JSObject { Ptr = MaglevBuiltins.FastNewObject(_isolate, map)._v };
     }
 
     /// <summary>Goes to fail unless the object is a heap number. (The register holds no Smi.)</summary>
@@ -550,6 +614,16 @@ sealed unsafe partial class MachineCompiler
         HelperStub stub = Helper(nameof(MaglevBuiltins.ToBoolean));
         Defer(slow, () =>
         {
+            Label call = _.NewLabel();
+            _.CompareImmediate(Masm.Scratch, Layout.NumberTag__Type);
+            _.Jump(Cond.NotEqual, call);
+            _.LoadHeapFloat(Masm.FloatScratch, a, 8);
+            _.FloatImmediate(Masm.FloatScratch2, 0);
+            _.FloatCompare(Masm.FloatScratch, Masm.FloatScratch2);
+            _.JumpUnordered(whenFalse);
+            _.Jump(Cond.Equal, whenFalse);
+            _.Jump(whenTrue);
+            _.Bind(call);
             SavedCall(save, stub, Masm.Scratch, [Arg.R(a)]);
             _.CompareImmediate(Masm.Scratch, 0);
             _.Jump(Cond.NotEqual, whenTrue);
@@ -948,11 +1022,23 @@ sealed unsafe partial class MachineCompiler
             {
                 int a = Tagged(n.Inputs[0]), f = Float(n.Inputs[1]), t = Temp();
                 TagFloat(t, f, false);
+                // (NaNs are canonicalized: one of them stands for an uninitialized field. The number is this field's own.)
+                Label nan = _.NewLabel(), done = _.NewLabel();
+                _.FloatCompare(f, f);
+                _.JumpUnordered(nan);
+                _.Bind(done);
+                Defer(nan, () =>
+                {
+                    long bits = BitConverter.DoubleToInt64Bits(NativeValue.Double(JSValue.NaN._v));
+                    _.StoreHeapImmediate(t, kNumber, (int)bits);
+                    _.StoreHeapImmediate(t, kNumber + 4, (int)(bits >> 32));
+                    _.Jump(done);
+                });
                 (int o, int offset) = Field(a, n.Int0);
                 _.StoreHeap(o, offset, t);
                 return;
             }
-            case Opcode.StoreMapTransition when n.Int0 < JSObject.kPropertyArrayStorageBase:
+            case Opcode.StoreMapTransition when n.Int0 < JSObject.kPropertyArrayStorageBase && n.Int1 == 0:            // (not a double: NaNs are canonicalized)
             {
                 int a = Tagged(n.Inputs[0]), b = Tagged(n.Inputs[1]);
                 _.StoreHeap(a, InObject(n.Int0), b);
@@ -1101,12 +1187,15 @@ sealed unsafe partial class MachineCompiler
             case Opcode.InlinedAllocation:
             {
                 var a = (InlinedAllocation)n;
+                if (Template(a.AllocatedMap, a.InitialFields) is { Ptr: not 0 } template && AllocateCopy(n, template)) return;
                 if (a.InitialFields.Ptr != 0) { HeapArray<JSValue> array = a.InitialFields; _constants.Add(array.Ptr); Call(n, nameof(MaglevBuiltins.AllocateObjectLiteral), Constant(a.AllocatedMap), (int)array.Ptr); }
                 else Call(n, Machine.AllocateStub, [Constant(a.AllocatedMap)]);
                 Result(n);
                 return;
             }
-            case Opcode.FastNewObject: Value(n, nameof(MaglevBuiltins.FastNewObject), (int)Address(n.Obj0)); return;
+            case Opcode.FastNewObject:
+                if (Template(System.Runtime.CompilerServices.Unsafe.BitCast<uint, Map>(Address(n.Obj0)), default) is { Ptr: not 0 } made && AllocateCopy(n, made)) return;
+                Value(n, nameof(MaglevBuiltins.FastNewObject), (int)Address(n.Obj0)); return;
             case Opcode.HandleNoHeapWritesInterrupt: Interrupt(n); return;
             case Opcode.SetCurrentContext: { int a = Tagged(n.Inputs[0]); _.Store(Masm.Roots, MachineIsolate.kContext, a); return; }
             case Opcode.EnterInlinedFrame: { int a = Tagged(Context(n)); _.Store(Masm.Roots, MachineIsolate.kContext, a); return; }
@@ -1441,6 +1530,18 @@ sealed unsafe partial class MachineCompiler
             }
             _temps = _locked = 0;
         }
+        if (ParameterList(n) is < 0 and int list)
+            for (int i = 0; i < c.RegisterStores.Length; i++)
+            {
+                int register = c.RegisterStores[i].Register.Index;
+                if (register >= 0 || register < list) continue;
+                int at = Temp();
+                ValueNode x = n.Inputs[stores + i];
+                int value = x.IsConstant ? -1 : Tagged(x);
+                WindowAddress(at, n, register);
+                if (x.IsConstant) _.StoreImmediate(at, 0, (int)Constant(x.ConstantValue())); else _.Store(at, 0, value);
+                _temps = _locked = 0;
+            }
         for (int i = 0; i < c.RegisterStores.Length; i++)
         {
             int register = c.RegisterStores[i].Register.Index;
@@ -1450,6 +1551,7 @@ sealed unsafe partial class MachineCompiler
             if (x.IsConstant) _.StoreImmediate64(Masm.FramePointer, offset, (int)Constant(x.ConstantValue())); else _.Store64(Masm.FramePointer, offset, Tagged(x));
             _temps = _locked = 0;
         }
+        if (TryCallAny(n, c)) { LazyDeopt(n); return; }
         ParameterInfo[] parameters = c.Method.GetParameters();
         var args = new List<Arg>();
         for (int i = 0; i < c.Args.Length; i++)
@@ -1519,6 +1621,7 @@ sealed unsafe partial class MachineCompiler
             case nameof(Baseline.BaselineBuiltins.CreateUnmappedArguments): Call(n, Machine.CreateArgumentsStub, [frame, 1, 0]); break;
             case nameof(Baseline.BaselineBuiltins.CreateRestParameter): Call(n, Machine.CreateArgumentsStub, [frame, 2, 0]); break;
             case nameof(MaglevBuiltins.CallForwardArguments):
+                if (IsElidedArguments(n.Inputs[2])) { CallStub(n, Machine.ForwardStub, n.Inputs[0], 0, n.Inputs[1]); return; }
                 Call(n, Machine.ForwardArgumentsStub, [frame, Arg.T(n.Inputs[0]), Arg.T(n.Inputs[1]), IsElidedArguments(n.Inputs[2]) ? 0 : Arg.T(n.Inputs[2])]);
                 break;
             case nameof(Baseline.BaselineBuiltins.ConstructForwardAllArgs):

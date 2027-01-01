@@ -265,6 +265,8 @@ public sealed class FeedbackVector : HeapObject
 #if V8SHARP_NATIVE_HEAP
     /// <summary>The address of the cell with the machine code to call for this vector's closures, or 0.</summary>
     public long MachineCell;
+    /// <summary>The same once calls that know nothing of the function may use it.</summary>
+    public long CallCell;
 #endif
 
     /// <summary>Installs or (null) removes the vector's Maglev code. Main thread.</summary>

@@ -237,6 +237,16 @@ sealed class Masm
     public void Leave() { A.Movq(Reg.rsp, Reg.rbp); A.Popq(Reg.rbp); A.Ret(); }
     public void MoveStack(int by) { if (by < 0) A.Subq(Reg.rsp, -by); else A.Addq(Reg.rsp, by); }
 
+    /// <summary>d = the address of so many zeroed bytes of the isolate's allocation area.</summary>
+    public void Allocate(int d, int size, Label slow)
+    {
+        Load(d, Roots, MachineIsolate.kAllocationTop);
+        A.Leal(R(Scratch2), new Operand(R(d), size));
+        A.Cmpl(R(Scratch2), new Operand(R(Roots), MachineIsolate.kAllocationEnd));
+        Jump(Cond.Above, slow);
+        Store(Roots, MachineIsolate.kAllocationTop, Scratch2);
+    }
+
     /// <summary>Zeroes [b + from, b + to), a multiple of 8 bytes.</summary>
     public void Clear(int b, int from, int to)
     {

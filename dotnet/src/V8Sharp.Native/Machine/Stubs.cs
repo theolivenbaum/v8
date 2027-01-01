@@ -10,6 +10,84 @@ namespace V8Sharp.Machine;
 
 public static unsafe partial class Machine
 {
+    public static nint CallAnyStub, ForwardStub;
+    static class Reg64 { public const int Rax = 0, Rcx = 1, Rdx = 2; }
+
+    /// <summary>The cell of the function in the function's register, in the second scratch register; slow if it is no function or has none.</summary>
+    static void LoadCell(Masm m, Label slow)
+    {
+        int f = Masm.CallFunction, t = Masm.Scratch;
+        m.Test(f, 1); m.Jump(Cond.NotZero, slow);
+        m.CompareImmediate(f, 0); m.Jump(Cond.Equal, slow);
+        m.LoadHeap16(t, f, 0);
+        m.CompareImmediate(t, Layout.JSFunction__Type); m.Jump(Cond.Below, slow);
+        m.CompareImmediate(t, Layout.JSFunction__Last); m.Jump(Cond.Above, slow);
+        m.LoadHeap(t, f, Layout.JSFunction_RawFeedbackCell);
+        m.CompareImmediate(t, 0); m.Jump(Cond.Equal, slow);
+        m.LoadHeap(t, t, Layout.FeedbackCell_Value);
+        m.Test(t, 1); m.Jump(Cond.NotZero, slow);
+        m.CompareImmediate(t, 0); m.Jump(Cond.Equal, slow);
+        m.LoadHeap16(Masm.Scratch2, t, 0);
+        m.CompareImmediate(Masm.Scratch2, Layout.FeedbackVector__Type); m.Jump(Cond.NotEqual, slow);
+        m.A.Movq(Reg.r11, new Operand(Reg.r14, Layout.FeedbackVector_CallCell, Reg.r10, ScaleFactor.times_1));
+        m.A.Testq(Reg.r11, Reg.r11); m.Jump(Cond.Equal, slow);
+    }
+
+    static void CheckReceiver(Masm m, int r, Label fail)
+    {
+        m.Test(r, 1); m.Jump(Cond.NotZero, fail);
+        m.CompareImmediate(r, 0); m.Jump(Cond.Equal, fail);
+        m.LoadHeap16(Masm.Scratch, r, 2);
+        m.CompareImmediate(Masm.Scratch, (int)InstanceTypeChecks.FirstJSReceiver); m.Jump(Cond.Below, fail);
+    }
+
+    /// <summary>The receiver in memory, as the function of the cell wants it.</summary>
+    static void ConvertReceiver(Masm m, int b, int offset, Label slow)
+    {
+        Label done = m.NewLabel(), check = m.NewLabel();
+        m.CompareMemory(Masm.Scratch2, kCellSloppy, 0); m.Jump(Cond.Equal, done);
+        m.Load(Reg64.Rax, b, offset);
+        m.CompareImmediate(Reg64.Rax, 0); m.Jump(Cond.NotEqual, check);
+        m.Load(Reg64.Rax, Masm.Scratch2, kCellProxy);
+        m.Store64(b, offset, Reg64.Rax);
+        m.Jump(done);
+        m.Bind(check);
+        CheckReceiver(m, Reg64.Rax, slow);
+        m.Bind(done);
+    }
+
+    /// <summary>
+    /// Calls the cell's code from a frame of the stub's own (an ArgumentsAdaptorFrame: it has no site, so stack
+    /// walks see no function in it) with so many arguments (at least those at source, the receiver first).
+    /// </summary>
+    static void AdaptedCall(Masm m, int source, int count, int receiver = -1)
+    {
+        Label copy = m.NewLabel(), fill = m.NewLabel(), filled = m.NewLabel();
+        m.Enter();
+        m.MoveStack(MachineFrame.kFirstSlot + 8);
+        for (int at = MachineFrame.kFunction; at > MachineFrame.kFirstSlot; at -= 8) m.StoreImmediate64(Masm.FramePointer, at, 0);
+        // (The receiver too. An odd number of words, with the five above, keeps the stack aligned to 16 bytes.)
+        m.Address(Reg64.Rax, count, 1);
+        m.A.Orl(Reg.rax, 1);
+        m.A.Shll(Reg.rax, 3);
+        m.A.Subq(Reg.rsp, Reg.rax);
+        // From the last one down: undefined for those that were not passed.
+        m.Bind(fill);
+        m.Compare(count, Masm.CallArgc); m.Jump(Cond.LessEqual, filled);
+        m.A.Movq(new Operand(Reg.rsp, 0, (Reg)count, ScaleFactor.times_8), 0);
+        m.AddImmediate64(count, -1);
+        m.Jump(fill);
+        m.Bind(filled);
+        m.Bind(copy);
+        m.A.Movq(Reg.rax, new Operand((Reg)source, 0, (Reg)count, ScaleFactor.times_8));
+        m.A.Movq(new Operand(Reg.rsp, 0, (Reg)count, ScaleFactor.times_8), Reg.rax);
+        m.A.Subl((Reg)count, 1);
+        m.Jump(Cond.GreaterEqual, copy);
+        if (receiver >= 0) m.Store64(Masm.StackPointer, 0, receiver);
+        m.A.Call(new Operand(Reg.r11, 0));
+        m.Leave();
+    }
+
     static void GenerateStubs()
     {
         bool windows = Masm.Windows;
@@ -85,7 +163,75 @@ public static unsafe partial class Machine
         m.MoveStack(space);
         m.A.Ret();
         s_genericCall = m.Finish();
-        if (entry == 0 || DeoptStub == 0 || s_genericCall == 0) throw new InvalidOperationException("no executable memory");
+        // Calls anything with the arguments on the stack (Builtins::Call): the callee in the function's register.
+        m = new Masm();
+        {
+            Label slow = m.NewLabel(), adapt = m.NewLabel();
+            LoadCell(m, slow);
+            ConvertReceiver(m, Masm.StackPointer, 8, slow);
+            m.Load(Masm.Scratch, Masm.Scratch2, kCellFormal);
+            m.Compare(Masm.Scratch, Masm.CallArgc);
+            m.Jump(Cond.Greater, adapt);
+            m.A.Jmp(new Operand(Reg.r11, 0));
+            m.Bind(adapt);
+            // (Fewer arguments than parameters: they move to a frame of the stub's.)
+            m.Address(Reg64.Rcx, Masm.StackPointer, 8);
+            AdaptedCall(m, Reg64.Rcx, Masm.Scratch);
+            m.Bind(slow);
+            m.Store64(Masm.Roots, MachineIsolate.kTop, Masm.FramePointer);
+            m.Address(Masm.Scratch, Masm.StackPointer, 8);
+            space = Masm.ShadowSpace + 8;
+            m.MoveStack(-space);
+            m.Move(Masm.Scratch2, Masm.CallArgc);
+            m.Move(Masm.Arguments[1], Masm.CallFunction);
+            m.Move(Masm.Arguments[2], Masm.Scratch2);
+            m.Move(Masm.Arguments[3], Masm.Scratch);
+            m.Move(Masm.Arguments[0], Masm.Roots);
+            m.Call((nint)(delegate* unmanaged<MachineIsolate*, uint, int, ulong*, uint>)&CallAnySlow);
+            m.MoveStack(space);
+            m.A.Ret();
+        }
+        CallAnyStub = m.Finish();
+
+        // f.apply(receiver, arguments) with the caller's own arguments; the receiver is where the argument count goes (Builtins::CallForwardVarargs).
+        m = new Masm();
+        {
+            Label slow = m.NewLabel(), enough = m.NewLabel();
+            m.Move(Reg64.Rdx, Masm.CallArgc);
+            m.Load(Masm.CallArgc, Masm.FramePointer, MachineFrame.kArgc);
+            m.A.Andl(Reg.rsi, int.MaxValue);
+            m.CompareImmediate(Masm.CallArgc, 200);
+            m.Jump(Cond.Greater, slow);
+            LoadCell(m, slow);
+            m.CompareMemory(Masm.Scratch2, kCellSloppy, 0);
+            Label converted = m.NewLabel();
+            m.Jump(Cond.Equal, converted);
+            CheckReceiver(m, Reg64.Rdx, slow);
+            m.Bind(converted);
+            m.Load(Masm.Scratch, Masm.Scratch2, kCellFormal);
+            m.Compare(Masm.Scratch, Masm.CallArgc);
+            m.Jump(Cond.Greater, enough);
+            m.Move(Masm.Scratch, Masm.CallArgc);
+            m.Bind(enough);
+            m.Address(Reg64.Rcx, Masm.FramePointer, 16);
+            AdaptedCall(m, Reg64.Rcx, Masm.Scratch, Reg64.Rdx);
+            m.Bind(slow);
+            m.Store64(Masm.Roots, MachineIsolate.kTop, Masm.FramePointer);
+            space = Masm.ShadowSpace + 8 + (windows ? 16 : 0);
+            m.MoveStack(-space);
+            if (windows) m.StoreImmediate64(Masm.StackPointer, 32, 0);
+            m.Move(Masm.Scratch, Reg64.Rdx);
+            m.Move(Masm.Arguments[2], Masm.CallFunction);
+            m.Move(Masm.Arguments[3], Masm.Scratch);
+            m.Address(Masm.Arguments[1], Masm.FramePointer, 0);
+            if (!windows) m.Immediate(Masm.Arguments[4], 0);
+            m.Move(Masm.Arguments[0], Masm.Roots);
+            m.Call(ForwardArgumentsStub.Address);
+            m.MoveStack(space);
+            m.A.Ret();
+        }
+        ForwardStub = m.Finish();
+        if (CallAnyStub == 0 || ForwardStub == 0 || entry == 0 || DeoptStub == 0 || s_genericCall == 0) throw new InvalidOperationException("no executable memory");
         Volatile.Write(ref s_entry, entry);
     }
 }

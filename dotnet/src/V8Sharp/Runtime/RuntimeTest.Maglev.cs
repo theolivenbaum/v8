@@ -100,6 +100,15 @@ public static partial class RuntimeTest
         for (int i = isolate.InterpreterFrameDepth - 1; i >= 0; i--)
         {
             if (frames[i].Kind != InterpreterFrameKind.Interpreted) continue;
+#if V8SHARP_NATIVE_HEAP
+            if (frames[i].IsMachine)
+            {
+                if (frames[i].InlinedDepth(isolate) < 0) continue;
+                // (Any of the machine frames' functions may be inlined, or the one with the code.)
+                for (int level = frames[i].InlinedDepth(isolate); level >= 0; level--) DeoptimizeAll(isolate, frames[i].MachineFrame(level).Function);
+                break;
+            }
+#endif
             // The optimized frame (the outermost of an inlined chain) owns the code.
             int j = i;
             while (frames[i].InlinedDepth(isolate) == 0 && j > 0 && frames[j].IsMaglev && frames[j - 1].IsMaglev && frames[j - 1].Kind == InterpreterFrameKind.Interpreted) j--;

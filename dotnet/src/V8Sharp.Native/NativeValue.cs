@@ -51,6 +51,8 @@ static class NativeValue
         return false;
     }
 
+    /// <summary>The first word of a heap number.</summary>
+    public static int NumberHeader => (int)(TypeNumber | (uint)InstanceType.HeapNumberType << 16);
     /// <summary>The value of a double, allocated inline. An integer in range that is not -0 is a Smi, as everywhere.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JSValue Number(double d)

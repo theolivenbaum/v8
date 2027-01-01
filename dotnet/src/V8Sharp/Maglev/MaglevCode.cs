@@ -311,5 +311,7 @@ public static class MachineHooks
 {
     /// <summary>A vector got or lost its optimized code.</summary>
     public static Action<FeedbackVector, MaglevCode?>? CodeChanged;
+    /// <summary>The end of the register stack as machine code has it, or 0 if none runs.</summary>
+    public static Func<Isolate, int>? RegisterTop;
 }
 #endif

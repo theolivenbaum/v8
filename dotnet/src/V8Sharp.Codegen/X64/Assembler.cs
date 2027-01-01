@@ -412,6 +412,7 @@ public sealed class Assembler
 
     /// <summary>j(cc, label): always the rel32 form (a pass that shortens jumps is not worth it here).</summary>
     public void J(Condition cc, Label l) { Emit(0x0F); Emit(0x80 | (int)cc); EmitRel32(l); }
+    public void Jmp(Operand target) => EmitRM(0, false, 4, target, [0xFF]);
     public void Jmp(Label l) { Emit(0xE9); EmitRel32(l); }
 
     // ---- SSE2 / SSE4.1 scalar double (sse2_instr, sse4_instr) ------------------------------------------------

@@ -174,12 +174,26 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
                     }
                 }
                 foreach (Register r in c.RegisterOutputs) Need(n, r.Index, 1);
-                if (c.Method.Name != nameof(MaglevBuiltins.CreateInlinedArguments)) foreach (BuiltinArg a in c.Args) if (a.Kind is BuiltinArgKind.RegisterIndex or BuiltinArgKind.RegisterRef) Need(n, a.Index, 3);
+                if (c.Method.Name != nameof(MaglevBuiltins.CreateInlinedArguments)) foreach (BuiltinArg a in c.Args)
+                    if (a.Kind is BuiltinArgKind.RegisterIndex or BuiltinArgKind.RegisterRef)
+                    {
+                        if (a.Index < 0) _copies = Math.Max(_copies, c.RegisterStores.Length + 3); else Need(n, a.Index, 3);
+                    }
             }
         foreach (MaglevCompilationUnit u in _windows.Keys.ToArray()) { int size = _windows[u]; _windows[u] = _window; _window += size; }
+        _copyWindow = _window;
+        _window += _copies;
     }
 
-    int WindowIndex(Node n, int register) => _windows[n.Unit ?? info.Toplevel] + register;
+    int WindowIndex(Node n, int register) => register < 0 ? _copyWindow + register - ParameterList(n) : _windows[n.Unit ?? info.Toplevel] + register;
+
+    /// <summary>A list of registers that are parameters is copied for the builtin that reads it.</summary>
+    int _copyWindow, _copies;
+    static int ParameterList(Node n)
+    {
+        foreach (BuiltinArg a in ((CallBuiltinInfo)n.Obj0!).Args) if (a.Kind is BuiltinArgKind.RegisterIndex or BuiltinArgKind.RegisterRef && a.Index < 0) return a.Index;
+        return 0;
+    }
 
     // ---- Liveness ----------------------------------------------------------------------------------------------
 

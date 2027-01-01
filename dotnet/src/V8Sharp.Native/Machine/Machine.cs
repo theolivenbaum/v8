@@ -34,8 +34,11 @@ namespace V8Sharp.Machine
         public int Index;
         /// <summary>new.target or the generator of the call being made: functions with a register for it take it from here.</summary>
         public uint Incoming;
+        /// <summary>The free part of the area that machine code allocates in.</summary>
+        public uint AllocationTop, AllocationEnd;
+        public uint AllocationArea;
 
-        public const int kIncoming = 52, kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
+        public const int kAllocationTop = 56, kAllocationEnd = 60, kIncoming = 52, kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
     }
 
     /// <summary>One entry into machine code and the machine frames above it.</summary>
@@ -46,6 +49,8 @@ namespace V8Sharp.Machine
         public Segment* Prev;
         public MachineIsolate* Isolate;
         public int Depth;
+        /// <summary>Where on the register stack the interpreter frame starts that this entry was made for, or -1: an exit of its code may write over it.</summary>
+        public int Frame;
     }
 
     /// <summary>Where a value is: a register (0-15 general, 16-31 floating point), a spill slot, or a constant.</summary>
@@ -88,6 +93,8 @@ namespace V8Sharp.Machine
         public int Size, Formal;
         /// <summary>The function may read arguments beyond its parameters: they come after the parameters (and after the interpreter's registers, in OSR code).</summary>
         public bool SeesExtraArguments;
+        /// <summary>Its frames have a part of the register stack, from the index in their kWindow slot.</summary>
+        public bool HasWindow;
         /// <summary>A call may resume the function with its generator, which only a call with a frame passes.</summary>
         public bool IsGenerator;
         public bool TakesNewTarget;
@@ -256,6 +263,10 @@ namespace V8Sharp.Machine
         static double Modulus(MachineIsolate* m, double a, double b) => a % b;
         public static HelperStub ModulusStub => new((nint)(delegate* unmanaged<MachineIsolate*, double, double, double>)&Modulus, "ddd");
 
+        [UnmanagedCallersOnly]
+        static uint AllocateRaw(MachineIsolate* m, int size) => Ref.AllocateInArea(size, ref m->AllocationTop, ref m->AllocationEnd, ref m->AllocationArea);
+        public static HelperStub AllocateRawStub => new((nint)(delegate* unmanaged<MachineIsolate*, int, uint>)&AllocateRaw, "ti");
+
         /// <summary>A new object with a map's in-object slots undefined (they are already).</summary>
         [UnmanagedCallersOnly]
         static uint Allocate(MachineIsolate* m, uint map)
@@ -282,11 +293,26 @@ namespace V8Sharp.Machine
             lock (s_lock)
             {
                 if (vector.MachineCell != 0) return (nint*)vector.MachineCell;
-                var cell = (nint*)NativeMemory.Alloc(8);
+                var cell = (nint*)NativeMemory.AllocZeroed(kCellSize);
+                SharedFunctionInfo shared = vector.SharedFunctionInfo;
+                ((int*)cell)[kCellFormal / 4] = ((BytecodeArray)shared.FunctionData!).ParameterCount - 1;
+                ((int*)cell)[kCellSloppy / 4] = !shared.Native && shared.LanguageMode == Common.LanguageMode.Sloppy ? 1 : 0;
                 *cell = CodeOf(vector.MaglevCode) is { } c ? c.Address : s_genericCall;
                 vector.MachineCell = (nint)cell;
                 return cell;
             }
+        }
+
+        /// <summary>A cell: the address, the number of formal parameters, whether the receiver has to be an object, and the global proxy to replace undefined with.</summary>
+        internal const int kCellFormal = 8, kCellSloppy = 12, kCellProxy = 16, kCellSize = 24;
+
+        /// <summary>The function can be called through its cell with any arguments (the call stubs read it).</summary>
+        static void OpenCell(JSFunction f)
+        {
+            if (!Ref.Is<FeedbackVector>(f.RawFeedbackCell.Value, out var vector) || !Ref.Is<BytecodeArray>(f.Shared.FunctionData) || f.Shared.HasBuiltinId || f.Shared.IsClassConstructor) return;
+            nint* cell = CellOf(vector);
+            ((uint*)cell)[kCellProxy / 4] = f.Context.NativeContext.GlobalProxyObject.Ptr;
+            vector.CallCell = (nint)cell;
         }
 
         static nint s_genericCall;
@@ -327,6 +353,31 @@ namespace V8Sharp.Machine
             catch (Exception e) { Catch(m, e); return 0; }
         }
 
+        /// <summary>The stub for calls of anything found no function with a cell.</summary>
+        [UnmanagedCallersOnly]
+        static uint CallAnySlow(MachineIsolate* m, uint callee, int argc, ulong* args)
+        {
+            try
+            {
+                Isolate isolate = Enter(m);
+                static JSValue V(ulong v) => Unsafe.BitCast<uint, JSValue>((uint)v);
+                const int mode = (int)ConvertReceiverMode.Any;
+                JSValue f = V(callee);
+                if (f._obj is { Ptr: not 0 } o && InstanceTypeChecks.IsJSFunction(o.InstanceType)) OpenCell((JSFunction)o);
+                return (argc switch
+                {
+                    0 => MaglevCalls.CallWithValues0(isolate, f, V(args[0]), mode),
+                    1 => MaglevCalls.CallWithValues1(isolate, f, V(args[0]), V(args[1]), mode),
+                    2 => MaglevCalls.CallWithValues2(isolate, f, V(args[0]), V(args[1]), V(args[2]), mode),
+                    3 => MaglevCalls.CallWithValues3(isolate, f, V(args[0]), V(args[1]), V(args[2]), V(args[3]), mode),
+                    4 => MaglevCalls.CallWithValues4(isolate, f, V(args[0]), V(args[1]), V(args[2]), V(args[3]), V(args[4]), mode),
+                    5 => MaglevCalls.CallWithValues5(isolate, f, V(args[0]), V(args[1]), V(args[2]), V(args[3]), V(args[4]), V(args[5]), mode),
+                    _ => MaglevCalls.CallWithValues6(isolate, f, V(args[0]), V(args[1]), V(args[2]), V(args[3]), V(args[4]), V(args[5]), V(args[6]), mode),
+                })._v;
+            }
+            catch (Exception e) { Catch(m, e); return 0; }
+        }
+
         // ---- The frame's arguments -----------------------------------------------------------------------------
 
         /// <summary>CreateMappedArguments (0), CreateUnmappedArguments (1) and CreateRestParameter (2).</summary>
@@ -336,7 +387,11 @@ namespace V8Sharp.Machine
             try
             {
                 var function = Unsafe.BitCast<uint, JSFunction>((uint)fp[MachineFrame.kFunction / 8]);
-                return NewArguments(Enter(m), fp + 3, (int)fp[MachineFrame.kArgc / 8] & int.MaxValue, function, kind, context);
+                int argc = (int)fp[MachineFrame.kArgc / 8] & int.MaxValue;
+                // (Very many of them are not copied again: the interpreter frame of the call still has them.)
+                int at = argc > 1000 && (ulong*)fp[0] == m->Segment->Base && m->Segment->Frame >= 0
+                    ? m->Segment->Frame + Math.Max(argc, ((BytecodeArray)function.Shared.FunctionData!).ParameterCount - 1) + InterpreterRuntime.kFixedSlotsAboveParams : -1;
+                return NewArguments(Enter(m), fp + 3, argc, function, kind, context, at);
             }
             catch (Exception e) { Catch(m, e); return 0; }
         }
@@ -376,10 +431,11 @@ namespace V8Sharp.Machine
         }
         public static HelperStub ConstructForwardAllArgsStub => new((nint)(delegate* unmanaged<MachineIsolate*, ulong*, uint, int, uint, uint, uint>)&ConstructForwardAllArgs, "tIptitt");
 
-        static uint NewArguments(Isolate isolate, ulong* args, int argc, JSFunction function, int kind, uint context)
+        static uint NewArguments(Isolate isolate, ulong* args, int argc, JSFunction function, int kind, uint context, int at = -1)
         {
             // (The arguments as an interpreter frame has them.)
-            int start = CopyArguments(isolate, args, argc, function, out int at);
+            int start = isolate.RegisterStackTop;
+            if (at < 0) CopyArguments(isolate, args, argc, function, out at);
             try
             {
                 JSObject made = kind switch
@@ -402,6 +458,7 @@ namespace V8Sharp.Machine
             try
             {
                 Isolate isolate = Enter(m);
+                if (V(target)._obj is { Ptr: not 0 } o && InstanceTypeChecks.IsJSFunction(o.InstanceType)) OpenCell((JSFunction)o);
                 if (arguments != 0) return Builtins.BuiltinsFunction.CallWithArrayLike(isolate, V(target), V(receiver), V(arguments))._v;
                 int argc = (int)fp[MachineFrame.kArgc / 8] & int.MaxValue;
                 int start = isolate.AllocateRegisters(argc);
@@ -417,10 +474,11 @@ namespace V8Sharp.Machine
 
         // ---- Machine code from C# ------------------------------------------------------------------------------
 
-        static JSValue Run(MachineCode code, Isolate isolate, uint function, int argc, ulong* args, int count)
+        static JSValue Run(MachineCode code, Isolate isolate, uint function, int argc, ulong* args, int count, int frame = -1)
         {
             MachineIsolate* m = BlockOf(isolate);
             Segment segment;
+            segment.Frame = frame;
             Segment* outer = m->Segment;
             if (outer is not null) outer->Top = m->Top;
             segment.Prev = outer;
@@ -433,7 +491,7 @@ namespace V8Sharp.Machine
             record.Activation = (nint)(&segment);
             segment.Depth = depth + 1;
             int registers = m->RegisterTop;
-            m->RegisterTop = isolate.RegisterStackTop;
+            int top = m->RegisterTop = isolate.RegisterStackTop;
             m->RegisterLimit = isolate.RegisterStackLimit;
             if (m->StackLimit == 0 || t_stack != m->StackLimit) SetStackLimit(m);
             Context saved = isolate.Context;
@@ -444,6 +502,7 @@ namespace V8Sharp.Machine
             m->Segment = outer;
             if (outer is not null) m->Top = outer->Top;
             m->RegisterTop = registers;
+            isolate.RegisterStackTop = top;             // (C# called from a frame with a window leaves it above that)
             isolate.Context = saved;
             isolate.PopFramesTo(depth);
             if (m->Pending != 0) Rethrow(m);
@@ -514,7 +573,7 @@ namespace V8Sharp.Machine
             if (registers < 0 && record.GetBytecode(isolate).IncomingNewTargetOrGeneratorRegister is { IsValid: true } incoming)
                 BlockOf(isolate)->Incoming = isolate.RegisterStack[state.Fp + incoming.Index]._v;
             isolate.InterpreterFrameDepth = index;
-            try { return Run(c, isolate, function, argc, args, count); }
+            try { return Run(c, isolate, function, argc, args, count, state.Fp - InterpreterRuntime.kFixedSlotsAboveParams - Math.Max(passed, c.Formal)); }
             finally
             {
                 isolate.InterpreterFrames[index] = record;
@@ -550,9 +609,11 @@ namespace V8Sharp.Machine
                 JSFunction function = Unsafe.BitCast<uint, JSFunction>((uint)fp[MachineFrame.kFunction / 8]);
                 int argc = (int)fp[MachineFrame.kArgc / 8];
                 // The interpreter's frame takes this frame's place.
+                if (exit.Code.HasWindow) isolate.ReleaseRegisters(m->RegisterTop = (int)fp[MachineFrame.kWindow / 8]);
                 m->Top = (ulong*)fp[0];
                 m->Context = (uint)fp[MachineFrame.kSavedContext / 8];
                 isolate.Context = Unsafe.BitCast<uint, Context>(m->Context);
+                if (m->Top == m->Segment->Base && m->Segment->Frame >= 0) isolate.ReleaseRegisters(m->Segment->Frame);
                 return MaglevCalls.DeoptimizeFrameless(isolate, code, exit.DeoptIndex, exit.Reason, function, argc, code.MaxScratchSize, count)._v;
             }
             catch (Exception e) { Catch(m, e); return 0; }
@@ -599,6 +660,7 @@ namespace V8Sharp.Machine
             {
                 var s = (Segment*)activation;
                 int fromTop = Count(activation) - 1 - level;
+                if (fromTop < 0 && level == 0) return default;            // (its frames have returned)
                 for (ulong* fp = TopOf(s); fp is not null && fp != s->Base; fp = (ulong*)fp[0])
                 {
                     SiteFrame[] site = s_sites[(int)fp[MachineFrame.kSite / 8]];
@@ -633,6 +695,14 @@ namespace V8Sharp.Machine
         {
             InterpreterFrameRecord.MachineFrames = new Frames();
             Ref.s_moreRoots = static () => { foreach (MachineState s in s_states) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); } };
+            // (Diagnosis: where JavaScript exceptions come from.)
+            if (Environment.GetEnvironmentVariable("V8SHARP_TRACE_THROW") is not null)
+                AppDomain.CurrentDomain.FirstChanceException += static (_, e) =>
+                {
+                    foreach (MachineState q in s_states) Console.Error.WriteLine($"[throw: {e.Exception.GetType().Name}, registers {q.Isolate.RegisterStackTop} of {q.Isolate.RegisterStackLimit}, {q.Isolate.InterpreterFrameDepth} frames, machine code at {q.Block->RegisterTop}]");
+                    Console.Error.WriteLine(Environment.StackTrace);
+                };
+            MachineHooks.RegisterTop = static isolate => { foreach (MachineState s in s_states) if (s.Isolate == isolate) return s.Block->Segment is null ? 0 : s.Block->RegisterTop; return 0; };
             if (!Supported) return;
             MaglevCompilationJob.NativeBackend = MachineCompiler.TryCompile;
             MachineHooks.CodeChanged = CodeChanged;

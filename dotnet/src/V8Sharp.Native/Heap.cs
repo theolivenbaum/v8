@@ -136,6 +136,32 @@ public static unsafe partial class Ref
             return top;
         }
     }
+    /// <summary>
+    /// The slow path of an allocation in machine code, which has an area of its own: [top, end) of the open
+    /// area with this number (0: none yet). The object is zeroed; its header is not written.
+    /// </summary>
+    internal static uint AllocateInArea(int size, ref uint top, ref uint end, ref uint open)
+    {
+        if (!t_known) EnterThread();
+        if (s_stress > 0 ? ++s_stressCount % s_stress == 0 : s_allocated > s_limit || IsFull(1)) Collect();
+        lock (s_lock)
+        {
+            uint limit = open != 0 ? s_open[open].End : 0;
+            if (top + (uint)size > limit)
+            {
+                if (open != 0) { Close(top, limit); s_open.Remove(open); }
+                var span = Take(big: false);
+                while (span.End - span.Start < (uint)size) { Close(span.Start, span.End); span = Take(big: false); }
+                s_open.Add(open = ++s_openCount, span);
+                (top, limit) = (span.Start, span.End);
+            }
+            uint p = top;
+            top += (uint)size;
+            end = s_stress > 0 ? top : limit;
+            return p;
+        }
+    }
+
     /// <summary>Diagnosis, with V8SHARP_GC_STRESS: who allocates at an address (hexadecimal).</summary>
     static readonly uint s_watch = Convert.ToUInt32(Environment.GetEnvironmentVariable("V8SHARP_GC_WATCH") ?? "0", 16);
 
