@@ -3383,7 +3383,7 @@ internal sealed partial class MaglevCodeGenerator
         _il.MarkLabel(ok);
     }
 
-    static string TypedLoadHelper(ElementsKind kind) => kind switch
+    internal static string TypedLoadHelper(ElementsKind kind) => kind switch
     {
         ElementsKind.INT8_ELEMENTS => nameof(MaglevBuiltins.LoadInt8Element),
         ElementsKind.UINT8_ELEMENTS or ElementsKind.UINT8_CLAMPED_ELEMENTS => nameof(MaglevBuiltins.LoadUint8Element),
@@ -3395,7 +3395,7 @@ internal sealed partial class MaglevCodeGenerator
         _ => throw new InvalidOperationException("typed array kind " + kind),
     };
 
-    static string TypedStoreHelper(ElementsKind kind, bool floatValue) => kind switch
+    internal static string TypedStoreHelper(ElementsKind kind, bool floatValue) => kind switch
     {
         ElementsKind.INT8_ELEMENTS or ElementsKind.UINT8_ELEMENTS => nameof(MaglevBuiltins.StoreInt8Element),
         ElementsKind.UINT8_CLAMPED_ELEMENTS => floatValue ? nameof(MaglevBuiltins.StoreUint8ClampedFloat64) : nameof(MaglevBuiltins.StoreUint8ClampedInt32),

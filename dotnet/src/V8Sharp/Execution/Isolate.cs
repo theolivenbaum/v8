@@ -225,6 +225,11 @@ public sealed partial class Isolate
     /// <summary>The interpreter's register stack: parameters and register files of all interpreter frames.</summary>
     public readonly JSValue[] RegisterStack;
 
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>What machine code keeps for this isolate (src/V8Sharp.Native/Machine).</summary>
+    public object? MachineState;
+#endif
+
     /// <summary>The first free slot of <see cref="RegisterStack"/>.</summary>
     public int RegisterStackTop;
 

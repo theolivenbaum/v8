@@ -614,6 +614,9 @@ public static class MaglevCompiler
     {
         if (code.MarkedForDeoptimization) return;
         code.MarkedForDeoptimization = true;
+#if V8SHARP_NATIVE_HEAP
+        MaglevCode.Invalidated?.Invoke(code);
+#endif
         FeedbackVector vector = code.FeedbackVector;
         if (ReferenceEquals(vector.MaglevCode, code)) vector.SetMaglevCode(null);
         if (vector.MaglevOsrCode is { } osr && code.OsrOffset >= 0 && osr.TryGetValue(code.OsrOffset, out MaglevCode? c) &&

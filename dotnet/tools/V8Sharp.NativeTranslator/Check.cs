@@ -15,14 +15,15 @@ static class Check
             string text = t.Visit(tree.GetRoot())!.ToFullString();
             return (tree.FilePath, Tree: CSharpSyntaxTree.ParseText(text, options, tree.FilePath), t.Hazards, t.Rules, Lines: tree.GetText().Lines.Count);
         }).ToList();
-        string generated = Skeleton.Generate(e);
+        string generated = Skeleton.Generate(e), stubs = HelperStubs.Generate(e);
         if (output is not null)
         {
             Directory.CreateDirectory(output);
             File.WriteAllText(Path.Combine(output, "Skeleton.g.cs"), generated);
+            File.WriteAllText(Path.Combine(output, "HelperStubs.g.cs"), stubs);
             foreach (var d in done) { string f = Path.Combine(output, Path.GetRelativePath(e.Source, d.FilePath).Replace("../", "")); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, d.Tree.ToString()); }
         }
-        var c = CSharpCompilation.Create("V8Sharp", [.. done.Select(static d => d.Tree), CSharpSyntaxTree.ParseText(generated, options, "Skeleton.g.cs"), .. Directory.EnumerateFiles(Path.Combine(e.Source, "../V8Sharp.Native"), "*.cs").Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), options, f))], e.Compilation.References, e.Compilation.Options);
+        var c = CSharpCompilation.Create("V8Sharp", [.. done.Select(static d => d.Tree), CSharpSyntaxTree.ParseText(generated, options, "Skeleton.g.cs"), CSharpSyntaxTree.ParseText(stubs, options, "HelperStubs.g.cs"), .. Directory.EnumerateFiles(Path.Combine(e.Source, "../V8Sharp.Native"), "*.cs", SearchOption.AllDirectories).Where(static f => !f.Contains("/obj/") && !f.Contains("/bin/")).Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), options, f))], e.Compilation.References, e.Compilation.Options);
         var errors = c.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error).ToList();
 
         Console.WriteLine("rules applied: " + string.Join(", ", done.SelectMany(static d => d.Rules).GroupBy(static r => r.Key).OrderByDescending(static g => g.Sum(static r => r.Value)).Select(static g => $"{g.Key} {g.Sum(static r => r.Value)}")));

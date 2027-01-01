@@ -262,6 +262,12 @@ public sealed class MaglevCode
     /// <summary>Code::marked_for_deoptimization: activations deoptimize lazily when control returns to them.</summary>
     public bool MarkedForDeoptimization;
 
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>The machine code over the native heap (src/V8Sharp.Native/Machine).</summary>
+    public object? Machine;
+    public static Action<MaglevCode>? Invalidated;
+#endif
+
     /// <summary>The closure and its context are constants of the code (Code::is_context_specialized).</summary>
     public bool SpecializedToFunctionContext { get; internal set; }
 

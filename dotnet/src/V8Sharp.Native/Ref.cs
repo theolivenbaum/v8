@@ -180,6 +180,8 @@ public static unsafe partial class Ref
     }
 
     static uint Address(object? x) => x is IHeapRef r ? r.Address : 0;
+    /// <summary>The heap object of a box, or 0.</summary>
+    public static uint AddressOfBox(object? x) => Address(x);
     public static bool Is<T>(object? x) where T : struct, IHeapRef<T> => Test<T>(Address(x));
     public static bool Is<T>(object? x, out T y) where T : struct, IHeapRef<T> { uint p = Address(x); y = Make<T>(p); return Test<T>(p); }
     public static T As<T>(object? x) where T : struct, IHeapRef<T> { uint p = Address(x); return Test<T>(p) ? Make<T>(p) : default; }

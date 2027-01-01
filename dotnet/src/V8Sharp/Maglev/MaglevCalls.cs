@@ -604,10 +604,11 @@ public static class MaglevCalls
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static JSValue DeoptimizeFrameless(Isolate isolate, MaglevCode code, int index, int reason, JSFunction function, int argc,
-        int argsAt)
+        int argsAt, int count = -1)
     {
         var bytecode = (BytecodeArray)function.Shared.FunctionData!;
-        int formal = bytecode.ParameterCount - 1;
+        // (count: the arguments in the buffer, when there are more than the formal parameters.)
+        int formal = Math.Max(bytecode.ParameterCount - 1, count);
         JSValue[] scratch = isolate.MaglevDeoptScratch;
         ref JSValue fpRef = ref EnterFastFrame(isolate, formal, bytecode.RegisterCount, out int start, out int fp, out int depth);
         JSValue.StoreSlot(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kReceiverOffset), scratch[argsAt]);

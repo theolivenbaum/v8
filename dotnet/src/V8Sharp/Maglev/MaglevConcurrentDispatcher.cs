@@ -102,6 +102,11 @@ public sealed class MaglevCompilationJob
     public double JitMs { get; private set; }
     public int NodeCount => _info?.Graph.NodeCount ?? 0;
 
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>The machine code backend over the native heap: null, or why it does not take the graph.</summary>
+    public static Func<MaglevCompilationInfo, MaglevCode, string?>? NativeBackend;
+#endif
+
     void Fail(string reason, bool disable)
     {
         BailoutReason = reason;
@@ -167,7 +172,19 @@ public sealed class MaglevCompilationJob
                 NodeCount = info.Graph.NodeCount,
                 SpecializedToFunctionContext = info.SpecializeToFunctionContext,
             };
+#if V8SHARP_NATIVE_HEAP
+            // (Code that the backend does not take stays in the interpreter: there is no IL over this heap.)
+            string? declined = NativeBackend is null ? "no machine code backend" : NativeBackend(info, code);
+            if (Isolate.Flags.trace_maglev_native && declined is not null) Console.WriteLine($"[maglev machine declined {MaglevCompiler.DebugName(Function.Shared)}{(IsOsr ? " OSR" : "")}: {declined}]");
+            if (declined is not null)
+            {
+                Fail(declined, disable: true);
+                return CurrentState;
+            }
+            if (true)
+#else
             if (MaglevNativeCodeGenerator.IsEnabled(Isolate) && TryGenerateNative(info, code))
+#endif
             {
                 code.CompiledConcurrently = IsConcurrent;
                 code.Dependencies = info.Dependencies.ToArray();

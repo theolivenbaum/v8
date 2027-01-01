@@ -72,7 +72,35 @@ namespace V8Sharp
         /// the window's registers are kept when a deopt materializes the frame.
         /// </summary>
         LazyWindow = 64,
+#if V8SHARP_NATIVE_HEAP
+        /// <summary>
+        /// An entry into machine code over the native heap: the record stands for the machine frames above it
+        /// (<see cref="IMachineFrames"/>), and <see cref="InterpreterFrameRecord.Activation"/> is its segment.
+        /// </summary>
+        Machine = 128,
+#endif
     }
+
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>A JavaScript frame on the machine stack.</summary>
+    public struct MachineFrameInfo
+    {
+        public JSFunction Function;
+        public JSValue Receiver;
+        public int Pc, Argc;
+        public bool IsConstruct;
+        /// <summary>The address of the arguments (8 bytes each), or 0 for an inlined function.</summary>
+        public nint Arguments;
+    }
+
+    /// <summary>The walker of machine frames (src/V8Sharp.Native/Machine).</summary>
+    public interface IMachineFrames
+    {
+        int Count(nint activation);
+        MachineFrameInfo Get(nint activation, int level);
+        JSValue Argument(nint arguments, int index);
+    }
+#endif
 
     /// <summary>
     /// A frame record: what the stack walker needs besides the frame's fixed
@@ -104,6 +132,13 @@ namespace V8Sharp
 
         /// <summary>An optimized frame without its interpreter frame (<see cref="InterpreterFrameFlags.Lazy"/>).</summary>
         public readonly bool IsLazy => (Flags & InterpreterFrameFlags.Lazy) != 0;
+
+#if V8SHARP_NATIVE_HEAP
+        public static IMachineFrames? MachineFrames;
+        public readonly bool IsMachine => (Flags & InterpreterFrameFlags.Machine) != 0;
+        /// <summary>A machine frame of this record: level 0 is the outermost.</summary>
+        public readonly MachineFrameInfo MachineFrame(int level) => MachineFrames!.Get(Activation, level);
+#endif
 
         public InterpreterFrameKind Kind
         {
@@ -144,24 +179,36 @@ namespace V8Sharp
 
         /// <summary>The frame's function: the closure slot of an interpreted frame, the record's of a builtin frame.</summary>
         public readonly JSFunction GetFunction(Isolate isolate) =>
+#if V8SHARP_NATIVE_HEAP
+            IsMachine ? MachineFrame(0).Function :
+#endif
             (Flags & (InterpreterFrameFlags.Builtin | InterpreterFrameFlags.Lazy)) == 0 ? InterpreterRuntime.FrameFunction(isolate, Fp)
             : (Flags & InterpreterFrameFlags.Builtin) != 0 ? BuiltinFunction!
             : Maglev.MaglevActivation.At(Activation).Function;
 
         /// <summary>The bytecode of an interpreted frame (its bytecode array slot).</summary>
         public readonly BytecodeArray GetBytecode(Isolate isolate) =>
+#if V8SHARP_NATIVE_HEAP
+            IsMachine ? (BytecodeArray)MachineFrame(0).Function.Shared.FunctionData! :
+#endif
             (Flags & InterpreterFrameFlags.Lazy) != 0
                 ? (BytecodeArray)Maglev.MaglevActivation.At(Activation).Function.Shared.FunctionData!
                 : InterpreterRuntime.FrameBytecode(isolate, Fp);
 
         /// <summary>The current bytecode offset of an interpreted frame (its bytecode offset slot); 0 for a builtin frame.</summary>
         public readonly int GetPc(Isolate isolate) =>
+#if V8SHARP_NATIVE_HEAP
+            IsMachine ? MachineFrame(0).Pc :
+#endif
             (Flags & (InterpreterFrameFlags.Builtin | InterpreterFrameFlags.Lazy)) == 0 ? InterpreterRuntime.FramePc(isolate, Fp)
             : (Flags & InterpreterFrameFlags.Builtin) != 0 ? 0
             : isolate.MaglevInlinedSites.OuterPc(Maglev.MaglevActivation.At(Activation).Pc);
 
         /// <summary>The number of functions inlined at the current offset that have no frame record (MaglevInlinedSites).</summary>
         public readonly int InlinedDepth(Isolate isolate) =>
+#if V8SHARP_NATIVE_HEAP
+            IsMachine ? MachineFrames!.Count(Activation) - 1 :          // (-1: an entry whose frames have returned)
+#endif
             (Flags & InterpreterFrameFlags.Lazy) != 0 && Maglev.MaglevActivation.At(Activation).Pc is < 0 and int site
                 ? isolate.MaglevInlinedSites.At(site).Pcs.Length - 1
                 : 0;
@@ -176,10 +223,16 @@ namespace V8Sharp
 
         /// <summary>The actual argument count of an interpreted frame (its argument count slot).</summary>
         public readonly int GetArgc(Isolate isolate) =>
+#if V8SHARP_NATIVE_HEAP
+            IsMachine ? MachineFrame(0).Argc :
+#endif
             (Flags & InterpreterFrameFlags.Lazy) != 0 ? Maglev.MaglevActivation.At(Activation).Argc : InterpreterRuntime.FrameArgc(isolate, Fp);
 
         /// <summary>The receiver of an interpreted frame (its receiver slot, or a lazy frame's activation).</summary>
         public readonly JSValue GetReceiver(Isolate isolate) =>
+#if V8SHARP_NATIVE_HEAP
+            IsMachine ? MachineFrame(0).Receiver :
+#endif
             (Flags & InterpreterFrameFlags.Lazy) != 0
                 ? Maglev.MaglevActivation.At(Activation).Receiver
                 : isolate.RegisterStack[Fp + InterpreterRuntime.kReceiverOffset];
@@ -345,6 +398,15 @@ namespace V8Sharp.Interpreter
                 arguments = [];
                 return false;
             }
+#if V8SHARP_NATIVE_HEAP
+            if (frame.IsMachine)
+            {
+                MachineFrameInfo machine = frame.MachineFrame(level);
+                arguments = new JSValue[machine.Argc];
+                for (int k = 0; k < arguments.Length; k++) arguments[k] = InterpreterFrameRecord.MachineFrames!.Argument(machine.Arguments, k);
+                return true;
+            }
+#endif
             arguments = frame.IsLazy
                 ? Maglev.MaglevActivation.GetArguments(frame.InlinedActivation(level))
                 : InterpreterRuntime.GetFrameArguments(isolate, frame.Fp, frame.GetArgc(isolate));
@@ -359,6 +421,9 @@ namespace V8Sharp.Interpreter
                 ref InterpreterFrameRecord frame = ref isolate.InterpreterFrames[i];
                 if (frame.Kind != InterpreterFrameKind.Interpreted) continue;
                 int level = frame.InlinedDepth(isolate);
+#if V8SHARP_NATIVE_HEAP
+                if (level < 0) continue;
+#endif
                 if (level > 0)
                 {
                     JavaScriptFrameSummary inlined = SummarizeInlined(isolate, ref frame, level);
@@ -374,6 +439,9 @@ namespace V8Sharp.Interpreter
 
         static JavaScriptFrameSummary SummarizeInlined(Isolate isolate, ref InterpreterFrameRecord frame, int level)
         {
+#if V8SHARP_NATIVE_HEAP
+            if (frame.IsMachine) return SummarizeMachine(isolate, frame.MachineFrame(level));
+#endif
             Maglev.MaglevInlinedSites.Site site = isolate.MaglevInlinedSites.At(Maglev.MaglevActivation.At(frame.Activation).Pc);
             ref Maglev.MaglevActivation a = ref Maglev.MaglevActivation.At(frame.InlinedActivation(level));
             JSFunction function = a.Function;
@@ -382,8 +450,17 @@ namespace V8Sharp.Interpreter
             return new JavaScriptFrameSummary(a.Receiver, function, pc, position, site.IsConstruct[level]);
         }
 
+#if V8SHARP_NATIVE_HEAP
+        static JavaScriptFrameSummary SummarizeMachine(Isolate isolate, MachineFrameInfo f) =>
+            new(f.Receiver, f.Function, f.Pc,
+                InterpreterRuntime.SourcePositionAt(isolate, f.Function.Shared, (BytecodeArray)f.Function.Shared.FunctionData!, f.Pc), f.IsConstruct);
+#endif
+
         internal static JavaScriptFrameSummary Summarize(Isolate isolate, ref InterpreterFrameRecord frame)
         {
+#if V8SHARP_NATIVE_HEAP
+            if (frame.IsMachine) return SummarizeMachine(isolate, frame.MachineFrame(0));
+#endif
             if (frame.Kind == InterpreterFrameKind.Interpreted)
             {
                 JSValue receiver = frame.GetReceiver(isolate);
