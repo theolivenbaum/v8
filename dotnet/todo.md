@@ -14,7 +14,8 @@ Legend: `[ ]` not started, `[~]` in progress, `[x]` done (tests green).
 `experiments/V8Sharp.NativeHeap`: compressed heap, scavenger with conservative stack scanning,
 bytecode to x64 without IL. It runs all of acorn and esprima. Warm, against V8Sharp today: 3.4x on acorn
 and 2.8x on esprima, which is level with V8's full JIT on acorn and about 15% slower on esprima. Correct
-under constant collection. Limits and method are in its README. Not decided: moving the engine to it.
+under constant collection. Limits and method are in its README. The staged plan for
+moving the engine to it is `docs/native-heap-plan.md` (proposed; next is its stage 0, the pilot).
 
 ## Infrastructure
 

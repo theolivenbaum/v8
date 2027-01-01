@@ -1,0 +1,183 @@
+# Plan: moving V8Sharp to its own heap
+
+Status: proposed. No engine code has been changed for it.
+
+`experiments/V8Sharp.NativeHeap` showed that a JavaScript heap of our own, with x64 code generated
+directly against it, runs acorn at the speed of V8's full JIT (3.4x V8Sharp today) and esprima about
+15% slower than V8 (2.8x V8Sharp today), warm. This plan moves the engine to that design in stages.
+Each stage ends with the test suites passing and can be the last one.
+
+## The approach in short
+
+1. **One source, two object layers.** The engine's code is first made independent of how values and
+   objects are represented. Then a second implementation of the object layer is added behind a build
+   switch. The existing engine stays the default, and stays green, until the new one is equal to it.
+2. **No mixed heap.** An engine with some JavaScript objects in .NET and some in the native heap would
+   need tracing across both in each direction, and would be slower than either until the last step.
+3. **Data moves, metadata stays.** JavaScript data goes to the native heap. Descriptions of code and
+   shapes stay C# objects, as in the experiment.
+
+## Target design
+
+| In the native heap | Stays managed |
+|---|---|
+| strings, symbols, BigInts, heap numbers, oddballs | bytecode, `ScopeInfo`, `SharedFunctionInfo`, `Script` |
+| `FixedArray`, `FixedDoubleArray`, property arrays, dictionaries | descriptors and transitions of a `Map` (the map word itself is native) |
+| `Context`, `Cell`, `PropertyCell` | feedback vectors, at first |
+| every `JSReceiver` | the state of rare object kinds, as *companions* (below) |
+
+- **Values** are 32 bits: a 31-bit Smi or a compressed pointer into a 4 GB cage. The cage is shared by
+  all isolates of the process, as V8's is, so its base stays one `static readonly` that RyuJIT folds.
+  Pages belong to one isolate. The 4 GB limit is for the process.
+- **Object types** such as `JSArray` become small structs around a value. They keep the names and
+  members they have today, so most code that uses them does not change.
+- **Companions.** Promises, proxies, modules, generators, wasm and Temporal objects keep their fields in
+  a C# object, found through an index in the native object. A companion has a `Trace` method and lives
+  as long as its native owner. Cycles through it are collected, because marking goes through it.
+- **Collector**: the experiment's. Conservative stack scanning, pinned pages kept young, a
+  scavenger, non-moving mark-sweep.
+
+## What the engine contains today
+
+`src/V8Sharp` is about 193,000 lines. What matters for the move (lines matching a pattern, so approximate):
+
+| Pattern | Count | What it becomes |
+|---|---|---|
+| uses of `JSValue` | about 7,500 lines | unchanged in most places |
+| generic types over heap types (`Foo<JSObject>`) | 956 | checked one by one; many go |
+| `ReferenceEquals` | 703 | value equality |
+| nullable heap references (`Map?`) | 702 | a null value of the struct |
+| `virtual`, `abstract`, `override` | 614, of which 333 in `Objects/` | switches on the instance type for native types |
+| casts to heap types | 400 | checked conversions |
+| `Unsafe.As` | 271 | unchecked conversions |
+| `new` of a heap type | about 180 | factory methods |
+| `is` / `as` on heap types | 98 | instance type checks |
+| fields of C# objects that hold values | about 240, of which 158 in `Objects/` | native fields, companions or registered roots |
+| `JSValue[]` | 245 | register stack, native arrays or registered roots |
+
+By area: `Objects` 39k lines, `Builtins` 34k, `Maglev` 28k, `Interpreter` 28k, `Wasm` 10k, `Baseline`
+8k, `Runtime` 6k, `AsmJs` 5k, `IC` 5k. The parser, the regular expression compiler, number conversion and
+the wasm decoder (139k lines in other projects) hold no JavaScript values, apart from strings that they receive.
+
+## The main risk: values the collector cannot see
+
+The stack scan finds values in registers, locals and `stackalloc`. It does **not** find a value held only in:
+
+- a field or element of a C# object (`List<JSValue>`, `JSValue[]`, a cache);
+- a closure or a lambda's captured variable;
+- an `async` or iterator state machine;
+- an object owned by another thread, such as a compile job.
+
+Such a value compiles and passes tests, and then corrupts memory when a collection happens at the
+wrong moment. Reviewing for it by eye is not enough, so the plan relies on three things:
+
+1. **An analyzer that fails the build** on a value-holding field in any type not marked as traced, on
+   capturing one in a lambda, and on one that lives across `await` or `yield`.
+2. **A stress mode** that collects on every Nth allocation, verifies the heap, and overwrites freed
+   memory. The suites run in it, not only the unit tests.
+3. **Registered roots** as the only other way to keep a value: disposable, per isolate, checked for leaks.
+
+## Stages
+
+The size of a stage is the code it touches, not an estimate of time.
+
+### Stage 0: pilot
+
+Test the assumption everything else rests on: that engine code can compile against the new object layer
+nearly unchanged. Under `experiments/`, define the new layer for strings, arrays, plain objects, maps and
+functions. Then build unmodified copies of `Builtins/` for `Array`, `String` and `Object` against it, with
+what they need from `LookupIterator` and `Elements`.
+
+- **Done when** those built-ins run their mjsunit directories on the new heap, under stress.
+- **Measure** how many lines had to change, and array and string built-ins against today's engine.
+- **Stop or rethink if** more than one line in ten had to change by hand, or those built-ins are slower
+  than today.
+
+### Stage 1: make the engine independent of the representation
+
+In the engine itself, with today's objects underneath. Factories instead of `new`, conversions instead of
+casts, instance-type switches instead of virtual calls, no value-holding fields outside traced types. The
+analyzer comes first, as warnings, and becomes errors folder by folder.
+
+- **Touches** `Objects`, `Builtins`, `Runtime`, `IC`, `Json`, `Init`, in small commits that can be merged to main.
+- **Done when** the analyzer is clean, all suites are unchanged, and Octane and Web Tooling are within noise.
+- **Worth keeping alone?** Partly: the code is cleaner, but not faster.
+
+### Stage 2: the second object layer, interpreter only
+
+The native heap and object layer behind the build switch `V8SHARP_NATIVE_HEAP`. JIT tiers, wasm and
+asm.js are compiled out of this configuration. The dispatch loop and the inline caches are written for
+the new layout, because they depend on it directly.
+
+- **Done when** mjsunit and test262 give today's results, apart from wasm and tests that need a JIT tier,
+  also in stress mode at a collection every few hundred allocations.
+- **Measure** against today's interpreter and V8 `--jitless`.
+- **Stop if** it is not faster than today's interpreter. Objects and allocation are where the gain comes
+  from, and it must show here before any compiler work.
+
+### Stage 3: the compiler
+
+The experiment's compiler, extended to the whole language and fed from the engine's real feedback:
+try/catch in compiled code, on-stack replacement, generators, accessors, int32 and double values, polymorphic
+inlining, compiling on a background thread. The graph building and optimizations of today's `Maglev/` are
+reused where they do not assume IL.
+
+- **Background compiling** needs the compiler to read the heap while JavaScript changes it. Everything it
+  reads is copied on the main thread first, as V8's heap broker does.
+- **Done when** the suites also pass with optimization forced, and the 18 Web Tooling programs and Octane run.
+- **Expected** 60 to 80% of V8's full JIT, warm, on programs like acorn. Less where built-ins dominate.
+- **Stop if** Web Tooling as a whole is below 2x today's engine.
+
+### Stage 4: the rest of the engine
+
+WebAssembly and asm.js (memories stay managed; only references and the calls between JavaScript and wasm
+change), `ArrayBuffer`, weak collections, `WeakRef` and `FinalizationRegistry` (today about 50 uses of
+.NET weak references, all replaced by the collector's own), serialization, workers.
+
+- **Done when** every suite that passes today passes on the new engine.
+
+### Stage 5: hosts and platforms
+
+- **Host API.** A C# program cannot keep a raw value, because the collector would not see it. It gets a
+  handle, scoped or persistent. This breaks existing host code. The shell, the test runner and the
+  benchmark tool move first and show what the API needs.
+- **Platforms.** The heap and interpreter need a small machine-code helper to spill registers for the stack
+  scan, and the compiler needs a backend per architecture. Today there is only x64 on Linux. Windows on x64
+  needs its calling convention and stack bounds. arm64 would start with the interpreter only.
+- **Done when** each supported platform passes the suites.
+
+### Stage 6: switch
+
+The new engine becomes the default. The old object layer, the IL tiers and the build switch are removed
+after one release in which both can be selected.
+
+## Rules for every stage
+
+- The default build stays today's engine until stage 6, and main stays releasable.
+- No stage starts before the one before it meets its "done when". A missed stop condition is reported, not
+  worked around.
+- Work is merged to main in small pull requests, not kept on a long-lived branch.
+- Every bug found by stress or by a new program gets a test, as `js/values.js` and `js/exits.js` did.
+- Speed is measured as in the `v8sharp-benchmark` skill, V8 and both engines in one session.
+
+## What changes for the project
+
+- **Safe C# ends in the core.** Rule 5 in `CLAUDE.md` becomes: unsafe code only in the heap, the object
+  layer and the code generator, all of it behind the struct types. A bug there can corrupt memory instead
+  of throwing an exception. Scripts from untrusted sources get a larger attack surface than today.
+- **Two object layers** have to be maintained from stage 2 to stage 6. Each engine fix is checked on both.
+- **Memory** is limited to 4 GB of JavaScript objects per process. Array buffers and wasm memories do not count.
+
+## Decisions needed
+
+1. **Before stage 1:** is ending safe C# in the core acceptable? Stages 1 to 6 only make sense if it is.
+2. **Before stage 2:** is a period with two object layers acceptable?
+3. **Before stage 5:** which platforms matter, and who uses the host API today?
+
+## What is not known yet
+
+- Both full programs tried so far are parsers. Stage 0 adds built-ins. Stage 3 is the first real test of the rest.
+- Conservative scanning can keep dead objects alive. In the experiment pages were pinned often, without
+  visible harm, but no long-running program has been tried.
+- The first pass is slow in the experiment (1.0 s for acorn), because it compiles on the main thread and its
+  own C# is not precompiled. Background compiling should help. By how much is unmeasured.
