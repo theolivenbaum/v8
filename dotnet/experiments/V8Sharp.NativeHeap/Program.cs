@@ -28,6 +28,8 @@ static unsafe class Program
         FunctionInfo.Isolate = isolate;
         Heap.Init(Option("--nursery", 16), stackBase);
         Runtime.Init();
+        Jit.Init();
+        Jit.Trace = args.Contains("--trace");
         Jit.Enabled = args.Contains("--jit");
         Heap.Stress = Option("--stress", 0);
         string file = args[^1];
@@ -52,7 +54,7 @@ static unsafe class Program
             if (Heap.Stress > 0) Heap.Verify();
         }
         var warm = times.Skip(times.Count / 2).Order().ToList();
-        Console.WriteLine(FormattableString.Invariant($"{Path.GetFileName(file)}: {first}  median {warm[warm.Count / 2]:f3} ms, first {times[0]:f1} ms, scavenges {Heap.Scavenges}, majors {Heap.Majors}, pinned {Heap.PinnedObjects}, gc {Heap.GcMs / runs:f2} ms/run"));
+        Console.WriteLine(FormattableString.Invariant($"{Path.GetFileName(file)}: {first}  median {warm[warm.Count / 2]:f3} ms, first {times[0]:f1} ms, scavenges {Heap.Scavenges}, majors {Heap.Majors}, pinned {Heap.PinnedObjects}, gc {Heap.GcMs / runs:f2} ms/run, compiles {Jit.Compiles}, deopts {Jit.Deopts}"));
         return 0;
     }
 }

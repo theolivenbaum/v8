@@ -367,6 +367,8 @@ public sealed class Assembler
     }
 
     public bool IsBound(Label l) => _labelPos[l.Id - 1] >= 0;
+    /// <summary>The offset a bound label has in the code, for jump tables.</summary>
+    internal int PositionOf(Label l) => _labelPos[l.Id - 1];
 
     /// <summary>bind(label): resolves the label's pending jumps.</summary>
     public void Bind(Label l)

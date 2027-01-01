@@ -36,7 +36,7 @@ static unsafe class Heap
     const int kPages = 1 << (32 - kPageBits);
 
     public static readonly byte* Base = Reserve();
-    public static readonly Roots* R = (Roots*)NativeMemory.AllocZeroed(Roots.kFormalCounts + 4 * Roots.kMaxFunctions);
+    public static readonly Roots* R = (Roots*)NativeMemory.AllocZeroed(Jit.kStubTable + 64);
 
     static readonly int[] s_owner = new int[kPages];        // page -> first page of its object run, 0 = free
     static int s_nextPage = 1;

@@ -133,7 +133,7 @@ static unsafe class FixedArrays
 
 static unsafe class Odd
 {
-    public static uint Undefined, Null, True, False, Hole, Exception;
+    public static uint Undefined, Null, True, False, Hole;
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static uint Bool(bool b) => b ? True : False;
 }
 
@@ -165,7 +165,13 @@ static unsafe class JSObj
         uint o = Heap.Alloc(kFunctionSize);
         Heap.At(o, 0) = map; Heap.At(o, kProperties) = 0; Heap.At(o, kElements) = Roots2.EmptyArray;
         Heap.At(o, kFunctionId) = (uint)f.Id << 1; Heap.At(o, kContext) = context; Heap.At(o, kPrototypeOrMap) = Odd.Hole;
-        f.Closures++;
+        if (++f.Closures == 1)
+        {
+            f.ClosureCell = Heap.AllocPermanent(8);
+            Heap.At(f.ClosureCell, 0) = Map.Cell;
+            Heap.Store(f.ClosureCell, 4, o);
+        }
+        else if (f.Closures == 2) Jit.InvalidateAll("a second closure");
         return o;
     }
 }
@@ -209,6 +215,7 @@ static unsafe class Str
 
     public static uint From(string text)
     {
+        if (text.Length == 0 && Roots2.EmptyString != 0) return Roots2.EmptyString;
         bool two = text.AsSpan().ContainsAnyExceptInRange('\0', '\xFF');
         uint s = New(text.Length, two);
         if (two) text.CopyTo(new Span<char>(Heap.Address(s) + kChars, text.Length));

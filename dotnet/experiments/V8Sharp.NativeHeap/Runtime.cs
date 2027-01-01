@@ -64,7 +64,7 @@ sealed unsafe class FunctionInfo
     public int Closures, Budget, Deopts;
     public bool DontOptimize;
     public readonly HashSet<int> BadPhis = [];              // loop phis that turned out not to be integers: (header << 8 | register)
-    public uint FirstClosure;                               // when there is one closure: its (old) function, for specialization
+    public uint ClosureCell;                                // holds the first closure, for specialization while it is the only one
     public CompiledCode? Compiled;
 
     // A frame: parameters, registers, context, closure, accumulator.
@@ -73,7 +73,7 @@ sealed unsafe class FunctionInfo
     public int Acc => Context + 2;
     public int FrameSize => Context + 3;
 
-    public FunctionInfo(string name, Builtin builtin, int parameters) { Id = Add(); Name = name; Builtin = builtin; Params = parameters; }
+    public FunctionInfo(string name, Builtin builtin, int parameters) { Id = Add(); Name = name; Builtin = builtin; Params = parameters; Jit.Register(this); }
 
     int Add() { All.Add(this); if (All.Count > Roots.kMaxFunctions) throw new InvalidOperationException("too many functions"); return All.Count - 1; }
 
@@ -87,6 +87,7 @@ sealed unsafe class FunctionInfo
         Name = shared.Name().ToString();
         V8Sharp.Codegen.Compiler.Compile(Isolate, shared);
         Params = ((BytecodeArray)shared.FunctionData!).ParameterCount;
+        Jit.Register(this);
     }
 
     public void Prepare()
@@ -174,10 +175,13 @@ static unsafe class Runtime
         Map.FixedArray = Map.New(InstanceType.FixedArray, 0, 0);
         Map.Cell = Map.New(InstanceType.Cell, 8, 0);
         static uint Oddball() { uint o = Heap.AllocPermanent(8); Heap.At(o, 0) = Map.OddballMap; Heap.At(o, 4) = 0; return o; }
-        Odd.Undefined = Oddball(); Odd.Null = Oddball(); Odd.True = Oddball(); Odd.False = Oddball(); Odd.Hole = Oddball(); Odd.Exception = Oddball();
+        Odd.Hole = Oddball(); Odd.True = Oddball();
+        Odd.Undefined = Oddball(); Odd.Null = Oddball(); Odd.False = Oddball();        // then the empty string: one range check finds the falsy constants
+        Roots2.EmptyString = Heap.AllocPermanent(Str.kChars);
+        Heap.At(Roots2.EmptyString, 0) = Map.OneByteInt; Heap.At(Roots2.EmptyString, Str.kHash) = 0; Heap.At(Roots2.EmptyString, Str.kLength) = 0;
+        Str.Internalize(Roots2.EmptyString);
         Roots2.EmptyArray = Heap.AllocPermanent(FixedArrays.kHeader);
         Heap.At(Roots2.EmptyArray, 0) = Map.FixedArray; Heap.At(Roots2.EmptyArray, 4) = 0;
-        Roots2.EmptyString = Str.Intern("");
         s_length = Str.Intern("length"); s_prototype = Str.Intern("prototype");
         uint NewProto() => Permanent(JSObj.New(NewMap(Roots2.ObjectPrototype, 12)));
         Roots2.ObjectPrototype = NewProto(); Roots2.FunctionPrototype = NewProto(); Roots2.ArrayPrototype = NewProto(); Roots2.StringPrototype = NewProto();
