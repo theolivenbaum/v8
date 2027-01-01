@@ -37,11 +37,21 @@ public sealed class BytecodeArray : HeapObject
     const int kSystemPointerSize = 8;
 
     readonly byte[] _bytecodes;
+#if V8SHARP_NATIVE_HEAP
+    internal readonly nint CodeAddress;
+#endif
 
     public BytecodeArray(byte[] bytecodes, int frameSize, ushort parameterCount, ushort maxArguments,
                          object[] constantPool, byte[] handlerTable) : base(InstanceType.BytecodeArrayType)
     {
+#if V8SHARP_NATIVE_HEAP
+        // Pinned, so the interpreter can go from the (native) BytecodeArray to the bytes without the array object.
+        _bytecodes = GC.AllocateUninitializedArray<byte>(bytecodes.Length, pinned: true);
+        bytecodes.CopyTo(_bytecodes, 0);
+        CodeAddress = System.Runtime.InteropServices.Marshal.UnsafeAddrOfPinnedArrayElement(_bytecodes, 0);
+#else
         _bytecodes = bytecodes;
+#endif
         FrameSize = frameSize;
         ParameterCount = parameterCount;
         MaxArguments = maxArguments;

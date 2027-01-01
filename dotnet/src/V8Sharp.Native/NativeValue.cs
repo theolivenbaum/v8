@@ -29,6 +29,10 @@ static class NativeValue
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsNumber(HeapObject o) => IsHeapNumber(o.Ptr);
 
+    /// <summary>The bytes at an address that stays (a pinned array).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static unsafe ref byte Bytes(nint p) => ref *(byte*)p;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static uint NewNumber(double d)
     {

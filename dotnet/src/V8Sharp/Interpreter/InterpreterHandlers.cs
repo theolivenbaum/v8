@@ -430,6 +430,54 @@ public static partial class InterpreterExecution
 
     // ---- Property loads and stores --------------------------------------------------
 
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>JumpLoop's budget: whether the loop has to stop for an interrupt or the tiering manager.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static bool CountLoop(Isolate isolate, ref JSValue fp, int relative) =>
+        (InterpreterRuntime.FrameFunction(ref fp).RawFeedbackCell.InterruptBudget -= relative) < 0 || isolate.StackGuard.HasPendingInterrupts;
+
+    /// <summary>KeyedLoadIC.Load's element hits, as in the managed loop: monomorphic or polymorphic, in bounds, no hole.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static JSValue LoadFastElement(ref JSValue fp, ref byte ip, int index)
+    {
+        JSValue receiver = Reg<SingleScale>(ref fp, ref ip, 1);
+        if (receiver.IsSmi || receiver.IsUndefined || InterpreterRuntime.FrameFeedbackVector(ref fp) is not { } fv) return InterpreterInlineCalls.NotHandled;
+        HeapObject o = receiver._ref!;
+        if (o.InstanceType < InstanceTypeChecks.FirstJSReceiver) return InterpreterInlineCalls.NotHandled;
+        ref JSValue slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(fv.Slots), (int)Unsafe.Add(ref ip, 2));
+        Map map = Unsafe.As<JSReceiver>(o).Map;
+        HeapObject? feedback = slot._ref;
+        HeapObject? found = ReferenceEquals(feedback, map) ? Unsafe.Add(ref slot, 1)._ref
+            : feedback.AsFixedArray() is { } polymorphic ? FindPolymorphicHandler(polymorphic, map) : null;
+        if (found.AsLoadHandler() is not { } handler || handler.FastElementsMode == 0) return InterpreterInlineCalls.NotHandled;
+        if (handler.IsJSArray)
+        {
+            JSValue length = Unsafe.As<JSArray>(o).Length;
+            if (!length.IsSmi || (uint)index >= (uint)length.Raw) return InterpreterInlineCalls.NotHandled;
+        }
+        FixedArrayBase elements = Unsafe.As<JSObject>(o).Elements;
+        if (elements.AsFixedArray() is { } fixedArray)
+        {
+            JSValue[] data = fixedArray._data;
+            if ((uint)index < (uint)data.Length && data[index] is var element && !element.IsTheHole) return element;
+        }
+        else if (elements.AsFixedDoubleArray() is { } doubleArray)
+        {
+            double[] data = doubleArray._data;
+            if ((uint)index < (uint)data.Length && !FixedDoubleArray.IsHoleBits(data[index])) return JSValue.FromNumber(data[index]);
+        }
+        return InterpreterInlineCalls.NotHandled;
+    }
+
+    /// <summary>GetKeyedProperty of typed arrays and everything else.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static JSValue GetKeyedPropertyGeneral<TS>(Isolate isolate, ref InterpreterState st, ref JSValue fp, ref byte ip, JSValue acc) where TS : struct, IOperandScale
+    {
+        JSValue loaded = Reg<TS>(ref fp, ref ip, 1)._obj.AsJSTypedArray() is not null ? GetKeyedTypedArray<TS>(isolate, ref fp, ref ip, acc) : InterpreterInlineCalls.NotHandled;
+        return ReferenceEquals(loaded._obj, InterpreterInlineCalls.NotHandledMarker) ? GetKeyedPropertySlow<TS>(isolate, ref st, ref fp, ref ip, acc) : loaded;
+    }
+#endif
+
     /// <summary>
     /// GetNamedProperty after the loop's inline monomorphic hits: the
     /// handler cases of AccessorAssembler::HandleLoadICHandlerCase that need

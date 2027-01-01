@@ -220,6 +220,30 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         if (model.GetSymbolInfo(n).Symbol is IMethodSymbol m)
         {
             var a = n.ArgumentList.Arguments;
+            // Forms that the interpreter uses on every call and bytecode (see the members they name).
+            if (m is { Name: "GetArrayDataReference" } && a[0].Expression is MemberAccessExpressionSyntax { Name.Identifier.Text: "Bytecodes", Expression: var code } && model.GetTypeInfo(code).Type?.Name == "BytecodeArray") { Rule("bytecode address"); return Parse($"global::V8Sharp.Objects.NativeValue.Bytes({V(code)}.CodeAddress)", n); }
+            if (m is { Name: "As", ContainingType.Name: "Unsafe", TypeArguments: [{ Name: "BytecodeArray" }] } && Data(a[0].Expression) is { } data) { Rule("bytecode of a function"); return Parse($"{data}.NativeBytecode", n); }
+            if (m is { Name: "AsBytecodeArray" } && n.Expression is MemberAccessExpressionSyntax { Expression: var boxed } && Data(boxed) is { } data2) { Rule("bytecode of a function"); return Parse($"{data2}.NativeBytecode", n); }
+            if (m is { Name: "FrameFunction" or "FrameBytecode" or "FrameFeedbackVector" or "FrameContext", Parameters.Length: 1 } && n.FirstAncestorOrSelf<MethodDeclarationSyntax>() is { Identifier.Text: "Loop" or "StartupLoop" })
+            {
+                Rule("frame slot in place");
+                string slot = m.Name switch { "FrameFunction" => "kClosureOffset", "FrameBytecode" => "kBytecodeArrayOffset", "FrameFeedbackVector" => "kFeedbackVectorOffset", _ => "kContextOffset" };
+                return Parse($"Unsafe.As<JSValue, {Skeleton.Name(m.ReturnType)}>({a[0].Expression.ToString().Insert(0, "ref Unsafe.Add(ref ").Replace("ref Unsafe.Add(ref ref", "ref Unsafe.Add(ref")}, InterpreterRuntime.{slot}))", n);
+            }
+            string? Data(ExpressionSyntax x) => x is PostfixUnaryExpressionSyntax p ? Data(p.Operand) : x is MemberAccessExpressionSyntax { Name.Identifier.Text: "FunctionData", Expression: var on } && model.GetTypeInfo(on).Type?.Name == "SharedFunctionInfo" ? V(on).ToString() : null;
+            // RyuJIT stops inlining in the dispatch loop, so its operands are decoded in place.
+            if (m is { IsGenericMethod: true, Name: "Unsigned" or "Signed" or "Reg" } && n.FirstAncestorOrSelf<MethodDeclarationSyntax>() is { Identifier.Text: "Loop" or "StartupLoop" })
+            {
+                Rule("operand in place");
+                const string One = "typeof(TS) == typeof(SingleScale) ? ";
+                string at = $"Unsafe.Add(ref ip, {a[^1]})";
+                return m.Name switch
+                {
+                    "Unsigned" => Parse($"({One}{at} : {n.WithoutTrivia()})", n),
+                    "Signed" => Parse($"({One}(sbyte){at} : {n.WithoutTrivia()})", n),
+                    _ => Parse($"Unsafe.Subtract(ref Unsafe.Subtract(ref {a[0].Expression.ToString()}, kRegBase), {One}(nint)(sbyte){at} : (nint)Signed<TS>(ref ip, {a[^1]}))", n),
+                };
+            }
             if (ArrayCall(n, m) is { } call) return call;
             if (m is { Name: "ReferenceEquals", ContainingType.SpecialType: SpecialType.System_Object } && a.Any(x => Heap(x.Expression)))
             {
@@ -289,7 +313,7 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         if (Word(a) is null) (a, b) = (b, a);
         if (Word(a) is not { } word || Word(b) is not null) return null;
         Rule("word test");
-        return b.IsKind(SyntaxKind.NullLiteralExpression) ? $"global::V8Sharp.Objects.NativeValue.IsUndefined({word})" : $"global::V8Sharp.Objects.NativeValue.IsObject({word}, {V(b)})";
+        return b.IsKind(SyntaxKind.NullLiteralExpression) ? $"({word}._v == 0)" : $"({word}._v == ({V(b)}).Ptr)";
     }
 
     public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax n)

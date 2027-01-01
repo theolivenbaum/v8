@@ -267,8 +267,18 @@ public sealed class SharedFunctionInfo : HeapObject
     public object? FunctionData
     {
         get => _functionData;
-        set { _functionData = value; InterpreterCallMode = 0; InterpreterConstructMode = 0; }
+        set
+        {
+            _functionData = value; InterpreterCallMode = 0; InterpreterConstructMode = 0;
+#if V8SHARP_NATIVE_HEAP
+            NativeBytecode = value as Interpreter.BytecodeArray;
+#endif
+        }
     }
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>The function data if it is bytecode: the object above is a boxed reference on this heap.</summary>
+    internal Interpreter.BytecodeArray? NativeBytecode;
+#endif
     object? _functionData;
 
     /// <summary>

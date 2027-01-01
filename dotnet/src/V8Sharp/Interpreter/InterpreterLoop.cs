@@ -377,6 +377,13 @@ public static partial class InterpreterExecution
                 }
                 case Bytecode.GetKeyedProperty:
                 {
+#if V8SHARP_NATIVE_HEAP
+                    // Its own method: inlined here, the field and type helpers it needs no longer fit RyuJIT's budget.
+                    JSValue element = typeof(TS) == typeof(SingleScale) && (acc._v & 1) != 0 ? LoadFastElement(ref fpSlot, ref ip, (int)acc._v >> 1) : InterpreterInlineCalls.NotHandled;
+                    acc = ReferenceEquals(element._obj, InterpreterInlineCalls.NotHandledMarker) ? GetKeyedPropertyGeneral<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc) : element;
+                    ip = ref Unsafe.Add(ref ip, 1 + 2 * S);
+                    goto starLookahead;
+#else
                     // KeyedLoadIC.Load's element hits (monomorphic, or polymorphic
                     // as KeyedLoadIC.LoadSlow): an in-bounds, non-hole element of a
                     // fast elements kind.
@@ -425,6 +432,7 @@ public static partial class InterpreterExecution
                     }
                     ip = ref Unsafe.Add(ref ip, 1 + 2 * S);
                     goto starLookahead;
+#endif
                 }
 
                 // ---- Property stores ------------------------------------------------------------------------
@@ -620,8 +628,12 @@ public static partial class InterpreterExecution
                     acc = default(JSValue);
                     // The budget interrupt (V8: UpdateInterruptBudget on the backward
                     // jump, with the stack/interrupt check folded in).
+#if V8SHARP_NATIVE_HEAP
+                    if (CountLoop(st.Isolate, ref fpSlot, relative))
+#else
                     FeedbackCell cell = InterpreterRuntime.FrameFunction(ref fpSlot).RawFeedbackCell;
                     if ((cell.InterruptBudget -= relative) < 0 || st.Isolate.StackGuard.HasPendingInterrupts)
+#endif
                     {
                         int loopPc = PcOf(ref fpSlot, ref ip);
                         if (JumpLoopInterrupt(st.Isolate, ref st, ref fpSlot, loopPc, osr: typeof(TS) == typeof(SingleScale)))
@@ -634,6 +646,7 @@ public static partial class InterpreterExecution
                         }
                     }
                     ip = ref Unsafe.Subtract(ref ip, relative);
+#if !V8SHARP_NATIVE_HEAP // no baseline code on this heap
                     // OSR to baseline code when the SharedFunctionInfo has some and the
                     // closure has a feedback vector (InterpreterAssembler::OnStackReplacement,
                     // case 3): Run continues the frame in it at the loop header.
@@ -649,6 +662,7 @@ public static partial class InterpreterExecution
                         if (typeof(TS) != typeof(SingleScale)) st.Done = true;
                         return acc;
                     }
+#endif
 #if STARTUP_LOOP
                     if (typeof(TS) == typeof(SingleScale) && InterpreterLoopTier.IsReady<TS>())
                     {
