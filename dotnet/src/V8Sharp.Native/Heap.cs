@@ -50,7 +50,7 @@ public static unsafe partial class Ref
     static readonly Dictionary<uint, long> s_large = [];
     static uint s_mediumTop, s_mediumEnd;
     static long s_allocated, s_limit = kMinLimit;
-    const long kMinLimit = 48 << 20;
+    const long kMinLimit = 64 << 20;
 
     /// <summary>The allocation area while one thread uses the heap (thread statics cost a call each); t_top and t_end afterwards.</summary>
     static uint s_top, s_end, s_areaEnd;
@@ -332,7 +332,7 @@ public static unsafe partial class Ref
         s_weakHolders.RemoveAll(static h => { if (h.Target is not null) return false; h.Free(); return true; });
         long live = Sweep();
         s_allocated = 0;
-        s_limit = Math.Max(kMinLimit, live);
+        s_limit = Math.Max(kMinLimit, Math.Min(2 * live, Math.Max(live, 512L << 20))); // (V8 lets its heap grow 1.3 to 4 times)
         double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         CollectionMs += ms;
         if (s_trace) Console.Error.WriteLine($"[gc {Collections}: {before >> 10} KB allocated, {live >> 10} KB live, {ms:F1} ms (mark {marked:F1}), tracked {s_tracked.Count}, slots {s_slotCount - s_freeSlotCount}]");

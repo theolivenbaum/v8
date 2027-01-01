@@ -323,7 +323,7 @@ public readonly struct TransitionsAccessor
     }
 
     readonly Map _map;
-    readonly object? _rawTransitions;
+    readonly HeapObject? _rawTransitions;
     readonly Encoding _encoding;
 
     public TransitionsAccessor(Isolate? isolate, Map map)
@@ -335,7 +335,7 @@ public readonly struct TransitionsAccessor
 
     public Encoding encoding => _encoding;
 
-    static Encoding GetEncoding(object? raw) => raw.AsMap() is not null ? Encoding.WeakRef : raw.AsTransitionArray() is not null ? Encoding.FullTransitionArray : raw switch
+    static Encoding GetEncoding(HeapObject? raw) => raw.AsMap() is not null ? Encoding.WeakRef : raw.AsTransitionArray() is not null ? Encoding.FullTransitionArray : raw switch
     {
         null => Encoding.Uninitialized,
         PrototypeInfo => Encoding.PrototypeInfo,
