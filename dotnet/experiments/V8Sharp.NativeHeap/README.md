@@ -40,10 +40,8 @@ Median ms per run over the last 100 of 200 runs, two rounds, one session, V8 14.
 | `tree.js`: build a syntax tree and walk it | 3.99, 4.16 | 12.84, 13.09 | 2.19, 2.11 | about 6x |
 | `tokens.js`: acorn's tokenizer | 1.45, 1.51 | 7.38, 7.06 | 2.43, 2.47 | about 2.9x |
 
-This prints the median over all runs, warm-up included; the other two columns take the last 100.
-
-Results stay correct with a collection on every allocation (`--stress 1`, also with a 1 MB
-nursery) and with frequent full collections (`--stress 101 --major`).
+Results stay correct with a collection on every allocation (`--stress 1`; the tokenizer also with
+a 1 MB nursery) and with frequent full collections (`--stress 101 --major`).
 
 ## What it leaves out
 
