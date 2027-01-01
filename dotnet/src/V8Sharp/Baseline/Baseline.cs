@@ -9,9 +9,17 @@ namespace V8Sharp.Baseline;
 public static class BaselineSupport
 {
 
+    /// <summary>The baseline tier makes IL for the .NET heap; over the native heap, only the optimizing tier makes code.</summary>
+#if V8SHARP_NATIVE_HEAP
+    public static readonly bool kDisabled = true;
+#else
+    public const bool kDisabled = false;
+#endif
+
     /// <summary>CanCompileWithBaseline.</summary>
     public static bool CanCompileWithBaseline(Isolate isolate, SharedFunctionInfo shared)
     {
+        if (kDisabled) return false;
         // Check that baseline compiler is enabled.
         if (!isolate.Flags.sparkplug) return false;
 

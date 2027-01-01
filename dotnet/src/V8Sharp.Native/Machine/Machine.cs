@@ -32,8 +32,10 @@ namespace V8Sharp.Machine
         public int RegisterTop, Padding;
         public long RegisterLimit;
         public int Index;
+        /// <summary>new.target or the generator of the call being made: functions with a register for it take it from here.</summary>
+        public uint Incoming;
 
-        public const int kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
+        public const int kIncoming = 52, kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
     }
 
     /// <summary>One entry into machine code and the machine frames above it.</summary>
@@ -66,7 +68,11 @@ namespace V8Sharp.Machine
     }
 
     /// <summary>The functions at a call: outermost first.</summary>
-    public sealed record SiteFrame(JSFunction Function, Loc Closure, Loc Receiver, int Pc, bool IsConstruct);
+    public sealed record SiteFrame(JSFunction Function, Loc Closure, Loc Receiver, int Pc, bool IsConstruct)
+    {
+        /// <summary>The arguments of an inlined function, for function.arguments.</summary>
+        public (Loc At, ValueRepresentation Representation)[] Arguments = [];
+    }
 
     public sealed class MachineExit
     {
@@ -82,6 +88,9 @@ namespace V8Sharp.Machine
         public int Size, Formal;
         /// <summary>The function may read arguments beyond its parameters: they come after the parameters (and after the interpreter's registers, in OSR code).</summary>
         public bool SeesExtraArguments;
+        /// <summary>A call may resume the function with its generator, which only a call with a frame passes.</summary>
+        public bool IsGenerator;
+        public bool TakesNewTarget;
         public int OsrValues;
         /// <summary>Nonzero once the code is invalid: its frames leave it when their current call returns.</summary>
         public int* Invalid = (int*)NativeMemory.AllocZeroed(8);
@@ -219,7 +228,7 @@ namespace V8Sharp.Machine
             try { return ThrowStackOverflow(Enter(m)); }
             catch (Exception e) { Catch(m, e); return 0; }
         }
-        static uint ThrowStackOverflow(Isolate isolate) { isolate.StackOverflow(); return 0; }
+        static uint ThrowStackOverflow(Isolate isolate) { BlockOf(isolate)->Incoming = 0; isolate.StackOverflow(); return 0; }
         public static HelperStub StackOverflowStub => new((nint)(delegate* unmanaged<MachineIsolate*, uint>)&StackOverflow, "t");
 
         /// <summary>A double as a tagged value, in a new heap number if it must be.</summary>
@@ -300,8 +309,9 @@ namespace V8Sharp.Machine
                 JSFunction f = Unsafe.BitCast<uint, JSFunction>(function);
                 static JSValue V(ulong v) => Unsafe.BitCast<uint, JSValue>((uint)v);
                 const int mode = (int)ConvertReceiverMode.Any;
-                // (The caller passed as many arguments as the function has parameters; it does not see others.)
-                argc = Math.Min(argc, ((BytecodeArray)f.Shared.FunctionData!).ParameterCount - 1);
+                // (The caller passed as many arguments as the function has parameters if it does not see others.)
+                var bytecode = (BytecodeArray)f.Shared.FunctionData!;
+                if (argc >= bytecode.ParameterCount && MaglevFastCalls.IgnoresExtraArguments(f.Shared, bytecode)) argc = bytecode.ParameterCount - 1;
                 switch (argc)
                 {
                     case 0: return MaglevCalls.CallWithValues0(isolate, f, V(args[0]), mode)._v;
@@ -332,20 +342,44 @@ namespace V8Sharp.Machine
         }
 
         [UnmanagedCallersOnly]
-        static uint CreateInlinedArguments(MachineIsolate* m, ulong* sp, int argc, uint closure, int mapped, uint context)
+        static uint CreateInlinedArguments(MachineIsolate* m, ulong* sp, int argc, uint closure, int mapped)
         {
-            try { return NewArguments(Enter(m), sp + Masm.ShadowSpace / 8, argc, Unsafe.BitCast<uint, JSFunction>(closure), mapped != 0 ? 0 : 1, context); }
+            try { return NewArguments(Enter(m), sp + Masm.ShadowSpace / 8, argc, Unsafe.BitCast<uint, JSFunction>(closure), mapped != 0 ? 0 : 1, m->Context); }
             catch (Exception e) { Catch(m, e); return 0; }
         }
-        public static HelperStub CreateInlinedArgumentsStub => new((nint)(delegate* unmanaged<MachineIsolate*, ulong*, int, uint, int, uint, uint>)&CreateInlinedArguments, "tIpitbt");
+        public static HelperStub CreateInlinedArgumentsStub => new((nint)(delegate* unmanaged<MachineIsolate*, ulong*, int, uint, int, uint>)&CreateInlinedArguments, "tIpitb");
+
+        static int CopyArguments(Isolate isolate, ulong* args, int argc, JSFunction function, out int fp)
+        {
+            int count = Math.Max(argc, ((BytecodeArray)function.Shared.FunctionData!).ParameterCount - 1);
+            int start = isolate.AllocateRegisters(count + 1);
+            fp = start + count - InterpreterRuntime.kFirstArgumentOffset;
+            HeapArray<JSValue> stack = isolate.RegisterStack;
+            for (int i = 0; i < argc; i++) stack[fp + InterpreterRuntime.kFirstArgumentOffset - i] = Unsafe.BitCast<uint, JSValue>((uint)args[i]);
+            return start;
+        }
+
+        [UnmanagedCallersOnly]
+        static uint ConstructForwardAllArgs(MachineIsolate* m, ulong* fp, uint vector, int slot, uint constructor, uint newTarget)
+        {
+            try
+            {
+                Isolate isolate = Enter(m);
+                int argc = (int)fp[MachineFrame.kArgc / 8] & int.MaxValue;
+                int start = CopyArguments(isolate, fp + 3, argc, Unsafe.BitCast<uint, JSFunction>((uint)fp[MachineFrame.kFunction / 8]), out int at);
+                JSValue result = InterpreterCalls.ConstructForwardAllArgs(isolate, Unsafe.BitCast<uint, FeedbackVector>(vector), slot,
+                    Unsafe.BitCast<uint, JSValue>(constructor), Unsafe.BitCast<uint, JSValue>(newTarget), at, argc);
+                isolate.ReleaseRegisters(start);
+                return result._v;
+            }
+            catch (Exception e) { Catch(m, e); return 0; }
+        }
+        public static HelperStub ConstructForwardAllArgsStub => new((nint)(delegate* unmanaged<MachineIsolate*, ulong*, uint, int, uint, uint, uint>)&ConstructForwardAllArgs, "tIptitt");
 
         static uint NewArguments(Isolate isolate, ulong* args, int argc, JSFunction function, int kind, uint context)
         {
             // (The arguments as an interpreter frame has them.)
-            int count = Math.Max(argc, ((BytecodeArray)function.Shared.FunctionData!).ParameterCount - 1);
-            int start = isolate.AllocateRegisters(count + 1), at = start + count - InterpreterRuntime.kFirstArgumentOffset;
-            HeapArray<JSValue> stack = isolate.RegisterStack;
-            for (int i = 0; i < argc; i++) stack[at + InterpreterRuntime.kFirstArgumentOffset - i] = Unsafe.BitCast<uint, JSValue>((uint)args[i]);
+            int start = CopyArguments(isolate, args, argc, function, out int at);
             try
             {
                 JSObject made = kind switch
@@ -404,6 +438,7 @@ namespace V8Sharp.Machine
             if (m->StackLimit == 0 || t_stack != m->StackLimit) SetStackLimit(m);
             Context saved = isolate.Context;
             m->Context = saved.Ptr;
+            if (argc < 0 && m->Incoming == 0 && code.TakesNewTarget) { m->Incoming = isolate.MaglevNewTarget._v; isolate.MaglevNewTarget = default; }
             m->Segment = &segment;
             uint result = ((delegate* unmanaged<nint, uint, int, ulong*, int, MachineIsolate*, uint>)s_entry)(code.Address, function, argc, args, count, m);
             m->Segment = outer;
@@ -440,7 +475,7 @@ namespace V8Sharp.Machine
             MaglevCode code = c.Code;
             code.Machine = c;
             code.Entry = (Isolate isolate, ref InterpreterState state) => RunFrame(c, isolate, ref state);
-            if (c.Formal > MaglevFastCalls.kMaxArity) return;
+            if (c.Formal > MaglevFastCalls.kMaxArity || c.IsGenerator) return;
             code.FastCall = c.Formal switch
             {
                 0 => new MaglevFastCall0((i, f, n, r) => { ulong a = r._v; return Run(c, i, f.Ptr, n, &a, 1); }),
@@ -476,6 +511,8 @@ namespace V8Sharp.Machine
                 args[count++] = ((Context)isolate.Context!).Ptr;
             }
             for (int i = passed - extra; i < passed; i++) args[count++] = isolate.RegisterStack[state.Fp + InterpreterRuntime.kFirstArgumentOffset - i]._v;
+            if (registers < 0 && record.GetBytecode(isolate).IncomingNewTargetOrGeneratorRegister is { IsValid: true } incoming)
+                BlockOf(isolate)->Incoming = isolate.RegisterStack[state.Fp + incoming.Index]._v;
             isolate.InterpreterFrameDepth = index;
             try { return Run(c, isolate, function, argc, args, count); }
             finally
@@ -508,15 +545,7 @@ namespace V8Sharp.Machine
                 foreach (var (slot, at, representation) in exit.Values)
                 {
                     ulong v = at.Kind == Loc.Kinds.Register ? registers[at.Index] : *(ulong*)((byte*)fp + Loc.OffsetOf(at.Index));
-                    scratch[slot] = representation switch
-                    {
-                        ValueRepresentation.kTagged => Unsafe.BitCast<uint, JSValue>((uint)v),
-                        ValueRepresentation.kInt32 => JSValue.FromInt((int)v),
-                        ValueRepresentation.kUint32 => NativeValue.Number((uint)v),
-                        ValueRepresentation.kHoleyFloat64 => MaglevBuiltins.HoleyFloat64ToTagged(BitConverter.UInt64BitsToDouble(v)),
-                        ValueRepresentation.kFloat64 => NativeValue.Number(BitConverter.UInt64BitsToDouble(v)),
-                        _ => throw new InvalidOperationException("no deopt value of representation " + representation),
-                    };
+                    scratch[slot] = Tagged(v, representation);
                 }
                 JSFunction function = Unsafe.BitCast<uint, JSFunction>((uint)fp[MachineFrame.kFunction / 8]);
                 int argc = (int)fp[MachineFrame.kArgc / 8];
@@ -528,6 +557,21 @@ namespace V8Sharp.Machine
             }
             catch (Exception e) { Catch(m, e); return 0; }
         }
+
+        static JSValue Tagged(ulong v, ValueRepresentation representation) => representation switch
+        {
+            ValueRepresentation.kTagged => Unsafe.BitCast<uint, JSValue>((uint)v),
+            ValueRepresentation.kInt32 => JSValue.FromInt((int)v),
+            ValueRepresentation.kUint32 => NativeValue.Number((uint)v),
+            ValueRepresentation.kHoleyFloat64 => MaglevBuiltins.HoleyFloat64ToTagged(BitConverter.UInt64BitsToDouble(v)),
+            ValueRepresentation.kFloat64 => NativeValue.Number(BitConverter.UInt64BitsToDouble(v)),
+            _ => throw new InvalidOperationException("no tagged value for the representation " + representation),
+        };
+
+        /// <summary>A value in a slot, for a catch block that wants it tagged.</summary>
+        [UnmanagedCallersOnly]
+        static uint TagSlot(MachineIsolate* m, ulong* slot, int representation) => Tagged(*slot, (ValueRepresentation)representation)._v;
+        public static nint TagSlotAddress => (nint)(delegate* unmanaged<MachineIsolate*, ulong*, int, uint>)&TagSlot;
 
         // ---- Frames --------------------------------------------------------------------------------------------
 
@@ -543,7 +587,12 @@ namespace V8Sharp.Machine
                 return n;
             }
 
-            public JSValue Argument(nint arguments, int index) => Unsafe.BitCast<uint, JSValue>((uint)((ulong*)arguments)[index]);
+            public JSValue Argument(in MachineFrameInfo frame, int index)
+            {
+                if (frame.InlinedArguments is not (Loc, ValueRepresentation)[] inlined) return Unsafe.BitCast<uint, JSValue>((uint)((ulong*)frame.Arguments)[index]);
+                var (at, representation) = inlined[index];
+                return at.Kind == Loc.Kinds.Constant ? Unsafe.BitCast<uint, JSValue>((uint)at.Index) : Tagged(*(ulong*)((byte*)frame.Arguments + Loc.OffsetOf(at.Index)), representation);
+            }
 
             /// <summary>A frame of the segment: the outermost one has level 0.</summary>
             public MachineFrameInfo Get(nint activation, int level)
@@ -570,8 +619,9 @@ namespace V8Sharp.Machine
                         Receiver = k == 0 ? Unsafe.BitCast<uint, JSValue>((uint)fp[2]) : Unsafe.BitCast<uint, JSValue>(Read(f.Receiver)),
                         Pc = f.Pc,
                         IsConstruct = k == 0 ? argc < 0 : f.IsConstruct,
-                        Argc = k == 0 ? passed : 0,
-                        Arguments = k == 0 ? (nint)(fp + 3) : 0,
+                        Argc = k == 0 ? passed : f.Arguments.Length,
+                        Arguments = (nint)(k == 0 ? fp + 3 : fp),
+                        InlinedArguments = k == 0 ? null : f.Arguments,
                     };
                 }
                 throw new InvalidOperationException("no machine frame at this level");

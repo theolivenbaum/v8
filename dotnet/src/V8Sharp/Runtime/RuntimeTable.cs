@@ -435,7 +435,7 @@ public static partial class RuntimeTable
         // Tiering and heap-layout queries, as a V8 without Maglev and Turbofan answers them.
         Register(FunctionId.ICsAreEnabled, static (i, a) => JSValue.FromBoolean(i.Flags.use_ic));
         Register(FunctionId.IsMaglevEnabled, static (i, a) => JSValue.FromBoolean(i.UseOptimizer));
-        Register(FunctionId.IsSparkplugEnabled, static (i, a) => JSValue.FromBoolean(i.Flags.sparkplug));
+        Register(FunctionId.IsSparkplugEnabled, static (i, a) => JSValue.FromBoolean(i.Flags.sparkplug && !Baseline.BaselineSupport.kDisabled));
         Register(FunctionId.IsUndefinedDoubleEnabled, RuntimeTest.ReturnFalse);
         Register(FunctionId.RunningInSimulator, RuntimeTest.ReturnFalse);
         Register(FunctionId.ActiveTierIsTurbofan, RuntimeTest.ReturnFalse);

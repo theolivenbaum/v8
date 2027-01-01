@@ -89,8 +89,9 @@ namespace V8Sharp
         public JSValue Receiver;
         public int Pc, Argc;
         public bool IsConstruct;
-        /// <summary>The address of the arguments (8 bytes each), or 0 for an inlined function.</summary>
+        /// <summary>The address of the arguments (8 bytes each), or of the frame of an inlined function.</summary>
         public nint Arguments;
+        public object? InlinedArguments;
     }
 
     /// <summary>The walker of machine frames (src/V8Sharp.Native/Machine).</summary>
@@ -98,7 +99,7 @@ namespace V8Sharp
     {
         int Count(nint activation);
         MachineFrameInfo Get(nint activation, int level);
-        JSValue Argument(nint arguments, int index);
+        JSValue Argument(in MachineFrameInfo frame, int index);
     }
 #endif
 
@@ -403,7 +404,7 @@ namespace V8Sharp.Interpreter
             {
                 MachineFrameInfo machine = frame.MachineFrame(level);
                 arguments = new JSValue[machine.Argc];
-                for (int k = 0; k < arguments.Length; k++) arguments[k] = InterpreterFrameRecord.MachineFrames!.Argument(machine.Arguments, k);
+                for (int k = 0; k < arguments.Length; k++) arguments[k] = InterpreterFrameRecord.MachineFrames!.Argument(machine, k);
                 return true;
             }
 #endif

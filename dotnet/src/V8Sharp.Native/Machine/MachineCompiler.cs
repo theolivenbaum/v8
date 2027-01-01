@@ -91,13 +91,12 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
 
     void Run()
     {
-        if (_graph.HasResumableGenerator) throw Unsupported("a generator");
         foreach (BasicBlock b in _graph.Blocks) if (!b.IsDead) _blocks.Add(b);
         FindWindows();
         Number();
         _machine = new MachineCode(code)
         {
-            Formal = _formal, OsrValues = info.IsOsr ? info.Toplevel.Bytecode.RegisterCount + 1 : 0,
+            Formal = _formal, IsGenerator = _graph.HasResumableGenerator, TakesNewTarget = !info.IsOsr && info.Toplevel.Bytecode.IncomingNewTargetOrGeneratorRegister.IsValid, OsrValues = info.IsOsr ? info.Toplevel.Bytecode.RegisterCount + 1 : 0,
             SeesExtraArguments = !MaglevFastCalls.IgnoresExtraArguments(info.Toplevel.SharedFunctionInfo, info.Toplevel.Bytecode),
         };
         for (int pass = 0; ; pass++)
@@ -147,6 +146,9 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
 
     // ---- Interpreter registers in memory -----------------------------------------------------------------------
 
+    /// <summary>Parameters that are assigned: their new values go to the frame too, where function.arguments reads them.</summary>
+    readonly HashSet<int> _writtenParameters = [];
+
     void FindWindows()
     {
         void Need(Node n, int register, int count)
@@ -158,13 +160,18 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
         foreach (BasicBlock b in _blocks)
             foreach (Node n in b.Nodes)
             {
+                if (n.Opcode == Opcode.StoreRegister && n.Int0 < 0) { if (n.Unit is not { IsInline: true }) _writtenParameters.Add(n.Int0); continue; }
                 if (n.Opcode is Opcode.StoreRegister or Opcode.LoadRegister) Need(n, n.Int0, 1);
                 if (n.Obj0 is not CallBuiltinInfo c) continue;
                 if (c.Method.Name != nameof(MaglevBuiltins.CreateInlinedArguments)) foreach ((Register r, ValueNode x) in c.RegisterStores)
                 {
                     // (Parameters go where they already are.)
                     if (r.Index >= 0) Need(n, r.Index, 1);
-                    else if (x.Opcode != Opcode.InitialValue || x.Int0 != r.Index) throw Unsupported("another value for a parameter");
+                    else if (x.Opcode != Opcode.InitialValue || x.Int0 != r.Index)
+                    {
+                        if (n.Unit is { IsInline: true }) throw Unsupported("another value for a parameter of an inlined function");
+                        _writtenParameters.Add(r.Index);
+                    }
                 }
                 foreach (Register r in c.RegisterOutputs) Need(n, r.Index, 1);
                 if (c.Method.Name != nameof(MaglevBuiltins.CreateInlinedArguments)) foreach (BuiltinArg a in c.Args) if (a.Kind is BuiltinArgKind.RegisterIndex or BuiltinArgKind.RegisterRef) Need(n, a.Index, 3);
@@ -214,8 +221,33 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
             {
                 if (u.EntryNode is { } entry && entry.Inputs[0] is { IsConstant: false, Representation: Rep.kTagged } receiver && !IsElided(receiver)) yield return receiver;
                 if (u.Function.Ptr == 0 && u.Closure is { IsConstant: false } closure) yield return closure;
+                if (u.EntryNode is not null) foreach (ValueNode a in InlinedArguments(n, u)) if (!a.IsConstant && !IsElided(a)) yield return a;
             }
+        if (n.Obj0 is CallBuiltinInfo { Method.Name: nameof(MaglevBuiltins.CreateInlinedArguments) })
+        {
+            MaglevCompilationUnit u = n.Unit!;
+            for (int i = 0; i < u.Argc; i++) if (u.EntryNode!.Inputs[1 + i] is { IsConstant: false } a) yield return a;
+            if (u.Function.Ptr == 0 && u.Closure is { IsConstant: false } closure) yield return closure;
+        }
         foreach (ValueNode i in n.Inputs) if (!i.IsConstant) { if (IsElidedArguments(i) && n.Obj0 is CallBuiltinInfo { ForwardsArguments: true }) continue; if (IsElided(i)) throw Unsupported("a use of an elided allocation by " + n.Opcode); yield return i; }
+    }
+
+    /// <summary>What function.arguments of an inlined function shows at a call: the parameters' current values, then the other arguments.</summary>
+    static ValueNode[] InlinedArguments(NodeBase n, MaglevCompilationUnit u)
+    {
+        if (u.Argc == 0 || u.SharedFunctionInfo.LanguageMode == Common.LanguageMode.Strict) return [];
+        InterpretedDeoptFrame? frame = null;
+        for (DeoptFrame? f = (n.LazyDeoptInfo ?? (DeoptInfo?)n.EagerDeoptInfo)?.TopFrame; f is not null; f = f.Parent)
+            if (((InterpretedDeoptFrame)f).Unit == u) { frame = (InterpretedDeoptFrame)f; break; }
+        var values = new ValueNode[u.Argc];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = u.EntryNode!.Inputs[1 + i];
+            if (frame is null || i >= u.ParameterCount - 1) continue;
+            int r = Interpreter.Register.FromParameterIndex(1 + i).Index;
+            foreach ((Register register, ValueNode v) in frame.Values) if (register.Index == r) values[i] = v;
+        }
+        return values;
     }
 
     /// <summary>The context an inlined function starts with.</summary>
@@ -887,22 +919,24 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
         for (MaglevCompilationUnit? u = n.Unit ?? info.Toplevel; u is not null; u = u.Caller)
         {
             Loc closure = Loc.S(Loc.kFunction), receiver = default;
+            (Loc, Rep)[] arguments = [];
             if (u.IsInline)
             {
                 Node entry = u.EntryNode ?? throw Unsupported("an inlined function without an entry");
                 receiver = InSlot(entry.Inputs[0]);
                 if (u.Function.Ptr != 0) Constant(u.Function);
                 closure = u.Function.Ptr == 0 ? InSlot(u.Closure!) : default;
+                arguments = Array.ConvertAll(InlinedArguments(n, u), v => (InSlot(v, true), v.Representation));
             }
-                        site.Add(new SiteFrame(u.IsInline ? u.Function : default, closure, receiver, pc, u.IsConstruct));
+            site.Add(new SiteFrame(u.IsInline ? u.Function : default, closure, receiver, pc, u.IsConstruct) { Arguments = arguments });
             pc = u.EntryNode?.BytecodeOffset ?? -1;
         }
         site.Reverse();
         return site.ToArray();
-        Loc InSlot(ValueNode v)
+        Loc InSlot(ValueNode v, bool any = false)
         {
             if (v.IsConstant) return Loc.C(Constant(v.ConstantValue()));
-            if (v.Representation != Rep.kTagged || IsElided(v)) return Loc.C(0);
+            if (v.Representation != Rep.kTagged && !any || IsElided(v)) return Loc.C(0);
             Val x = V(v);
             Need(x);
             return Loc.S(SlotOf(x));

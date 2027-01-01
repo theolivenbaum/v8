@@ -192,6 +192,7 @@ sealed unsafe partial class MachineCompiler
         _.Jump(Cond.NotEqual, handler);
         // The catch block finds its values in their slots.
         var moves = new List<(Loc, Loc, bool)>();
+        var untagged = new List<(int, int, Rep)>();
         Loc exception = default;
         foreach (Phi p in b.Phis)
         {
@@ -203,8 +204,14 @@ sealed unsafe partial class MachineCompiler
             if (input.IsConstant) moves.Add((Loc.S(SlotOf(v)), Loc.C(Constant(input.ConstantValue())), false));
             else
             {
-                if (input.Representation != Rep.kTagged) throw Unsupported("an untagged value in a catch block");
-                moves.Add((Loc.S(SlotOf(v)), Loc.S(SlotOf(V(input))), false));
+                int slot = SlotOf(V(input));
+                if (input.Representation != Rep.kTagged && p.Representation == Rep.kTagged)
+                {
+                    int tagged = _slots++;
+                    untagged.Add((slot, tagged, input.Representation));
+                    slot = tagged;
+                }
+                moves.Add((Loc.S(SlotOf(v)), Loc.S(slot), false));
             }
         }
         foreach (Val v in _info[b].LiveIn) Need(v);
@@ -214,6 +221,14 @@ sealed unsafe partial class MachineCompiler
             _.Bind(handler);
             _.CompareMemory(Masm.Roots, MachineIsolate.kPending, 1);
             _.Jump(Cond.NotEqual, _epilogue);
+            foreach (var (slot, tagged, representation) in untagged)
+            {
+                _.Move(Masm.Arguments[0], Masm.Roots);
+                _.Address(Masm.Arguments[1], Masm.FramePointer, Loc.OffsetOf(slot));
+                _.Immediate(Masm.Arguments[2], (int)representation);
+                _.Call(Machine.TagSlotAddress);
+                _.Store64(Masm.FramePointer, Loc.OffsetOf(tagged), Masm.Result);
+            }
             Emit(moves);
             _.Move(Masm.Arguments[0], Masm.Roots);
             _.Call(Machine.TakeExceptionStub.Address);
@@ -569,6 +584,10 @@ sealed unsafe partial class MachineCompiler
                 else { int a = Int(n.Inputs[0]); _.Move(DefineOver(v), a); }
                 return;
             }
+            case Opcode.StoreRegister when n.Int0 < 0:
+                // (function.arguments of an inlined function shows none.)
+                if (n.Unit is not { IsInline: true }) _.Store64(Masm.FramePointer, Loc.OffsetOf(ParameterSlot(n.Int0)), Tagged(n.Inputs[0]));
+                return;
             case Opcode.StoreRegister:
             {
                 int a = Tagged(n.Inputs[0]), at = Temp();
@@ -1092,6 +1111,45 @@ sealed unsafe partial class MachineCompiler
             case Opcode.SetCurrentContext: { int a = Tagged(n.Inputs[0]); _.Store(Masm.Roots, MachineIsolate.kContext, a); return; }
             case Opcode.EnterInlinedFrame: { int a = Tagged(Context(n)); _.Store(Masm.Roots, MachineIsolate.kContext, a); return; }
             case Opcode.LeaveInlinedFrame: { int a = Tagged(n.Inputs[0]); _.Store(Masm.Roots, MachineIsolate.kContext, a); return; }
+            case Opcode.LoadGeneratorField:
+            {
+                int g = Tagged(n.Inputs[0]), d = Define((ValueNode)n);
+                _.LoadHeap(d, g, (GeneratorField)n.Int0 switch { GeneratorField.kContext => Layout.JSGeneratorObject_Context, GeneratorField.kInputOrDebugPos => Layout.JSGeneratorObject_InputOrDebugPos, _ => Layout.JSGeneratorObject_ContinuationValue });
+                return;
+            }
+            case Opcode.StoreGeneratorContinuation:
+            {
+                int g = Tagged(n.Inputs[0]);
+                if (IntOperand(n.Inputs[1]) is var (c, constant) && constant) _.StoreHeapImmediate(g, Layout.JSGeneratorObject_ContinuationValue, c); else _.StoreHeap(g, Layout.JSGeneratorObject_ContinuationValue, c);
+                return;
+            }
+            case Opcode.GeneratorStore:
+            {
+                int g = Tagged(n.Inputs[0]), file = Temp();
+                _.StoreHeap(g, Layout.JSGeneratorObject_Context, Tagged(n.Inputs[1]));
+                _.StoreHeapImmediate(g, Layout.JSGeneratorObject_ContinuationValue, n.Int0);
+                _.StoreHeapImmediate(g, Layout.JSGeneratorObject_InputOrDebugPos, (int)JSValue.FromInt(n.Int1)._v);
+                _.LoadHeap(file, g, Layout.JSGeneratorObject_ParametersAndRegisters);
+                _.LoadHeap(file, file, Layout.FixedArray__data);
+                // (One value at a time: there can be more than registers.)
+                uint locked = 1u << g, temps = 1u << file;
+                for (int i = 2; i < n.Inputs.Length; i++)
+                {
+                    (_locked, _temps) = (locked, temps);
+                    int offset = 8 + 4 * (i - 2);
+                    if (n.Inputs[i].IsConstant) _.StoreHeapImmediate(file, offset, (int)Constant(n.Inputs[i].ConstantValue())); else _.StoreHeap(file, offset, Tagged(n.Inputs[i]));
+                }
+                return;
+            }
+            case Opcode.GeneratorRestoreRegister:
+            {
+                int g = Tagged(n.Inputs[0]), file = Temp(), d = Define((ValueNode)n);
+                _.LoadHeap(file, g, Layout.JSGeneratorObject_ParametersAndRegisters);
+                _.LoadHeap(file, file, Layout.FixedArray__data);
+                _.LoadHeap(d, file, 8 + 4 * n.Int0);
+                _.StoreHeapImmediate(file, 8 + 4 * n.Int0, 0);
+                return;
+            }
             case Opcode.CallBuiltin: CallBuiltin(n); return;
             case Opcode.CallKnownJSFunction: CallKnown(n); return;
             default: throw Unsupported("the node " + n.Opcode);
@@ -1121,14 +1179,28 @@ sealed unsafe partial class MachineCompiler
     {
         int register = v.Int0;
         Val x = V(v);
+        if (!info.IsOsr && register >= 0 && register == info.Toplevel.Bytecode.IncomingNewTargetOrGeneratorRegister.Index)
+        {
+            // (Calls that do not pass one leave it undefined.)
+            if (x.LastUse >= 0) _.Load(Define(v), Masm.Roots, MachineIsolate.kIncoming);
+            _.StoreImmediate(Masm.Roots, MachineIsolate.kIncoming, 0);
+            return;
+        }
         if (x.LastUse < 0) return;
         int slot = 0;
         if (register == InterpreterRuntime.kClosureOffset) slot = Loc.kFunction;
         else if (register == InterpreterRuntime.kContextOffset) { _.Load(Define(v), Masm.Roots, MachineIsolate.kContext); return; }
-        else for (int i = 0; i <= _formal; i++) if (Interpreter.Register.FromParameterIndex(i).Index == register) slot = Loc.kArguments - i;
+        else if (register < 0) slot = ParameterSlot(register);
         if (slot == 0 && info.IsOsr && register >= 0) slot = Loc.kArguments - (_formal + 1 + register);
         if (slot == 0) throw Unsupported("the initial value of register " + register);
+        if (_writtenParameters.Contains(register)) { LoadLoc(Define(v), Loc.S(slot), false); return; }
         x.Slot = slot;
+    }
+
+    int ParameterSlot(int register)
+    {
+        for (int i = 0; i <= _formal; i++) if (Interpreter.Register.FromParameterIndex(i).Index == register) return Loc.kArguments - i;
+        return 0;
     }
 
     Label _modulusSlow, _modulusDone;
@@ -1369,6 +1441,15 @@ sealed unsafe partial class MachineCompiler
             }
             _temps = _locked = 0;
         }
+        for (int i = 0; i < c.RegisterStores.Length; i++)
+        {
+            int register = c.RegisterStores[i].Register.Index;
+            if (register >= 0 || !_writtenParameters.Contains(register) || n.Unit is { IsInline: true }) continue;
+            ValueNode x = n.Inputs[stores + i];
+            int offset = Loc.OffsetOf(ParameterSlot(register));
+            if (x.IsConstant) _.StoreImmediate64(Masm.FramePointer, offset, (int)Constant(x.ConstantValue())); else _.Store64(Masm.FramePointer, offset, Tagged(x));
+            _temps = _locked = 0;
+        }
         ParameterInfo[] parameters = c.Method.GetParameters();
         var args = new List<Arg>();
         for (int i = 0; i < c.Args.Length; i++)
@@ -1423,7 +1504,7 @@ sealed unsafe partial class MachineCompiler
         }
         _outgoing = Math.Max(_outgoing, at + 8 * argc);
         Arg closure = unit.Function.Ptr != 0 ? Constant(unit.Function) : Arg.T(unit.Closure!);
-        Call(n, Machine.CreateInlinedArgumentsStub, [Arg.R(Masm.StackPointer), argc, closure, c.Args[3].Index, Arg.T(Context(unit.EntryNode!))]);
+        Call(n, Machine.CreateInlinedArgumentsStub, [Arg.R(Masm.StackPointer), argc, closure, c.Args[3].Index]);
         Result(n);
     }
 
@@ -1439,6 +1520,9 @@ sealed unsafe partial class MachineCompiler
             case nameof(Baseline.BaselineBuiltins.CreateRestParameter): Call(n, Machine.CreateArgumentsStub, [frame, 2, 0]); break;
             case nameof(MaglevBuiltins.CallForwardArguments):
                 Call(n, Machine.ForwardArgumentsStub, [frame, Arg.T(n.Inputs[0]), Arg.T(n.Inputs[1]), IsElidedArguments(n.Inputs[2]) ? 0 : Arg.T(n.Inputs[2])]);
+                break;
+            case nameof(Baseline.BaselineBuiltins.ConstructForwardAllArgs):
+                Call(n, Machine.ConstructForwardAllArgsStub, [frame, (int)Address(c.Args[2].Object), c.Args[3].Index, Arg.T(n.Inputs[0]), Arg.T(n.Inputs[1])]);
                 break;
             default: throw Unsupported("the builtin " + c.Name);
         }
