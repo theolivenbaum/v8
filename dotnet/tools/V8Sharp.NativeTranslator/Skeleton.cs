@@ -143,7 +143,20 @@ static class Skeleton
             bool MayHold(ITypeSymbol t) => e.Holds(t) || t.SpecialType == SpecialType.System_Object || t is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Object };
             b.Append($"Pointers[{k}] = [{string.Join(", ", fields.SelectMany(f => e.Pointers(f.Type, f.Slot)))}]; Traced[{k}] = [{string.Join(", ", fields.Where(f => f.Slot.Managed && MayHold(f.Type)).Select(static f => f.Slot.Offset))}];\n");
         }
-        b.Append("} } }\n");
+        b.Append("} }\n");
+        // What machine code needs to know: type numbers, sizes and field offsets, as Class_Field (a slot number for a .NET reference).
+        b.Append("/// <summary>The layout of the heap classes, for the code generators.</summary>\npublic static class Layout {\n");
+        static string Flat(INamedTypeSymbol t) => (t.ContainingType is { } c ? Flat(c) + "_" : "") + t.Name;
+        foreach (var x in heap)
+        {
+            string name = Flat(x);
+            var (first, last) = e.NumberOf(x);
+            b.Append($"public const int {name}__Type = {first}, {name}__Last = {last}, {name}__Size = {e.SizeOf(x)};\n");
+            for (INamedTypeSymbol? y = x; y is not null && e.IsHeapType(y); y = y.BaseType)
+                foreach (var (m, _) in e.Fields(y))
+                    if (SymbolEqualityComparer.Default.Equals(y, x) || !x.GetMembers(m.Name).Any()) b.Append($"public const int {name}_{m.Name} = {e.SlotOf(m).Offset};\n");
+        }
+        b.Append("} }\n");
     }
 
     static void Forward(Engine e, StringBuilder b, INamedTypeSymbol from, ISymbol m)
