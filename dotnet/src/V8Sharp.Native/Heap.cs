@@ -32,7 +32,7 @@ public static unsafe partial class Ref
 {
     const int kPageBits = 18, kPageSize = 1 << kPageBits, kPages = 1 << (32 - kPageBits);
     /// <summary>Stop a runaway script before it takes the machine's memory.</summary>
-    const int kMaxPages = (int)((5L << 29) >> kPageBits);
+    const int kMaxPages = kPages - 64;                      // (the end of the last page must not wrap around)
     /// <summary>The type number of a hole between objects: its size follows the header.</summary>
     static uint FreeType => Dispatch.ArrayType + 3;
     const int kMediumObject = 2048, kMaxRegular = kPageSize / 4, kMinSpan = 256;
@@ -97,6 +97,7 @@ public static unsafe partial class Ref
         size = (size + 7) & ~7;
         if (!t_known) EnterThread();
         if (s_stress > 0 ? ++s_stressCount % s_stress == 0 : s_allocated > s_limit) Collect();
+        else if (IsFull(1)) Collect();
         if (size > kMaxRegular) return AllocateLarge(type, size);
         lock (s_lock)
         {
@@ -167,15 +168,24 @@ public static unsafe partial class Ref
     }
 
     /// <summary>A run of zeroed pages.</summary>
-    static int TakePages(int n)
+    /// <summary>The first of n neighbouring free pages among those used before, or -1.</summary>
+    static int FindFreePages(int n)
     {
-        int page = -1;
         if (s_freePages >= n)
             for (int i = 1, run = 0; i < s_pageCount; i++)
             {
                 run = s_pageKind[i] == 0 ? run + 1 : 0;
-                if (run == n) { page = i - n + 1; break; }
+                if (run == n) return i - n + 1;
             }
+        return -1;
+    }
+
+    /// <summary>Whether TakePages(n) would fail: the caller collects first, as V8 does before it reports that the heap is full.</summary>
+    static bool IsFull(int n) => s_pageCount + n > kMaxPages && FindFreePages(n) < 0;
+
+    static int TakePages(int n)
+    {
+        int page = FindFreePages(n);
         if (page >= 0) s_freePages -= n;
         else
         {
@@ -204,10 +214,11 @@ public static unsafe partial class Ref
     static uint AllocateLarge(uint type, long size)
     {
         if (!t_known) EnterThread();
-        if (s_allocated > s_limit) Collect();
+        int n = (int)((size + kPageSize - 1) >> kPageBits);
+        if (s_allocated > s_limit || IsFull(n)) Collect();
         lock (s_lock)
         {
-            int n = (int)((size + kPageSize - 1) >> kPageBits), page = TakePages(n);
+            int page = TakePages(n);
             for (int i = 0; i < n; i++) s_pageKind[page + i] = 2 + i;
             s_allocated += size;
             uint p = (uint)page << kPageBits;
