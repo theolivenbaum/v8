@@ -398,17 +398,20 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         a.Andl(x, unchecked((int)0x80000001)); a.Cmpl(x, 1); a.J(Condition.not_equal, slow);
         a.Movl(x, Heap(o, Layout.JSRegExp_Data));
         a.Movq(x, Heap(x, Layout.RegExpData_Machine)); a.Testq(x, x); a.J(Condition.equal, slow);
-        // A flat string.
+        // A flat string, or a part of one: rax is the address of its characters.
+        Label sliced = a.NewLabel(), flat = a.NewLabel();
         a.Testl(s, 1); a.J(Condition.not_equal, slow);
         a.Testl(s, s); a.J(Condition.equal, slow);
-        a.Movzxwl(y, Heap(s, 0)); a.Cmpl(y, Layout.SeqString__Type); a.J(Condition.not_equal, slow);
+        a.Movzxwl(y, Heap(s, 0)); a.Cmpl(y, Layout.SeqString__Type); a.J(Condition.not_equal, sliced);
         a.Movl(y, Heap(s, Layout.SeqString__chars)); a.Testl(y, y); a.J(Condition.equal, slow);
+        a.Leaq(rax, Heap(y, 8)); a.Movl(y, Heap(s, Layout.SeqString__length));
+        a.Bind(flat);
         // (The stack is aligned to 16 bytes with the return address and these seven.)
         a.Subq(Reg.rsp, 56);
         a.Movq(new Operand(Reg.rsp, 0), target); a.Movq(new Operand(Reg.rsp, 8), o); a.Movq(new Operand(Reg.rsp, 16), s);
         if (windows) { a.Movq(new Operand(Reg.rsp, 24), Reg.rdi); a.Movq(new Operand(Reg.rsp, 32), Reg.rsi); }
-        a.Movl(Reg.rsi, Heap(s, Layout.SeqString__length));
-        a.Leaq(Reg.rdi, Heap(y, 8));
+        a.Movl(Reg.rsi, y);
+        a.Movq(Reg.rdi, rax);
         a.Xorl(Reg.rdx, Reg.rdx);
         a.Movq(Reg.rcx, Block(MachineIsolate.kRegExpCaptures));
         a.Call(x);
@@ -440,6 +443,16 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         a.Bind(slow);
         a.Movq(x, (long)helper);
         a.Jmp(x);
+        a.Bind(sliced);
+        a.Cmpl(y, Layout.SlicedString__Type); a.J(Condition.not_equal, slow);
+        a.Movl(y, Heap(s, Layout.SlicedString__parent));
+        a.Movzxwl(rax, Heap(y, 0)); a.Cmpl(rax, Layout.SeqString__Type); a.J(Condition.not_equal, slow);
+        a.Movl(y, Heap(y, Layout.SeqString__chars)); a.Testl(y, y); a.J(Condition.equal, slow);
+        a.Movl(rax, Heap(s, Layout.SlicedString__offset));
+        a.Addq(rax, rax); a.Addq(rax, y);
+        a.Leaq(rax, new Operand(cage, 8, rax, ScaleFactor.times_1));
+        a.Movl(y, Heap(s, Layout.SlicedString__length));
+        a.Jmp(flat);
         return ExecutableMemory.Add(a.Code);
     }
 }
