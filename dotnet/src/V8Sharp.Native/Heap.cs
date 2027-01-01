@@ -50,7 +50,8 @@ public static unsafe partial class Ref
     static readonly Dictionary<uint, long> s_large = [];
     static uint s_mediumTop, s_mediumEnd;
     static long s_allocated, s_limit = kMinLimit;
-    const long kMinLimit = 64 << 20;
+    const long kMinLimit = 64 << 20, kMaxRoom = 256 << 20;
+    static long s_room = kMinLimit, s_lastCollection;
 
     /// <summary>The allocation area while one thread uses the heap (thread statics cost a call each); t_top and t_end afterwards.</summary>
     static uint s_top, s_end, s_areaEnd;
@@ -432,8 +433,14 @@ public static unsafe partial class Ref
         s_weakHolders.RemoveAll(static h => { if (h.Target is not null) return false; h.Free(); return true; });
         long live = Sweep();
         s_allocated = 0;
-        s_limit = Math.Max(kMinLimit, Math.Min(2 * live, Math.Max(live, 512L << 20))); // (V8 lets its heap grow 1.3 to 4 times)
         double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        // A program that allocates so fast that collections take a good part of its time gets more room, as V8's new
+        // space grows with what survives and its old space with the mutator's speed; one that calmed down gives it back.
+        double between = System.Diagnostics.Stopwatch.GetElapsedTime(s_lastCollection, start).TotalMilliseconds;
+        if (ms * 25 > between) s_room = Math.Min(2 * s_room, kMaxRoom);
+        else if (ms * 200 < between) s_room = Math.Max(s_room / 2, kMinLimit);
+        s_lastCollection = System.Diagnostics.Stopwatch.GetTimestamp();
+        s_limit = Math.Max(s_room, Math.Min(2 * live, Math.Max(live, 512L << 20))); // (V8 lets its heap grow 1.3 to 4 times)
         CollectionMs += ms;
         if (s_trace) Console.Error.WriteLine($"[gc {Collections}: {before >> 10} KB allocated, {live >> 10} KB live, {ms:F1} ms (mark {marked:F1}), tracked {s_tracked.Count}, slots {s_slotCount - s_freeSlotCount}]");
         if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
