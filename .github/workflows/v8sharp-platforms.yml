@@ -1,0 +1,49 @@
+# V8Sharp on the platforms it targets: the native heap experiment and the
+# engine's unit tests. See dotnet/docs/native-heap-plan.md, "Platforms".
+name: V8Sharp platforms
+
+on:
+  push:
+    branches: [claude/native-heap]
+    paths: ['dotnet/**', '!dotnet/**/*.md', '.github/workflows/v8sharp-platforms.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v8sharp-platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04 }
+          - { name: linux-arm64, os: ubuntu-24.04-arm }
+          - { name: windows-x64, os: windows-2025 }
+          - { name: windows-arm64, os: windows-11-arm }
+          - { name: macos-x64, os: macos-15-intel }
+          - { name: macos-arm64, os: macos-15 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: dotnet
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: dotnet
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: dotnet/global.json
+      - name: Build the experiment
+        run: dotnet build -c Release -o artifacts/native-heap experiments/V8Sharp.NativeHeap
+      - name: Native heap
+        run: experiments/V8Sharp.NativeHeap/check.sh "$PWD/artifacts/native-heap"
+      - name: Engine unit tests
+        if: always()
+        run: dotnet test -c Release tests/V8Sharp.Tests
