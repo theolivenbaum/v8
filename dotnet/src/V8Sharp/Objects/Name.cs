@@ -187,7 +187,12 @@ public abstract partial class JSString : Name
 public sealed class SeqString(string value) : JSString(InstanceType.SeqStringType)
 {
     public readonly string Value = value;
+#if V8SHARP_NATIVE_HEAP
+    readonly int _length = value.Length; // without going to the .NET string
+    public override int Length => _length;
+#else
     public override int Length => Value.Length;
+#endif
     public override bool IsFlat => true;
     public override string Flatten() => Value;
 }

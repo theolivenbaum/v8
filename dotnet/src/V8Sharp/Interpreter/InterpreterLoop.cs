@@ -1006,6 +1006,19 @@ public static partial class InterpreterExecution
                 case Bytecode.MulSmi:
                 case Bytecode.DivSmi:
                 case Bytecode.ModSmi:
+#if V8SHARP_NATIVE_HEAP
+                    // A remainder of a non-negative Smi by a positive one (a negative dividend can give -0).
+                    if (typeof(TS) == typeof(SingleScale) && ip == (byte)Bytecode.ModSmi && (acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        int x = (int)acc._v >> 1, y = (sbyte)Unsafe.Add(ref ip, 1);
+                        if (x >= 0 && y > 0)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)x % (uint)y << 1 | 1);
+                            ip = ref Unsafe.Add(ref ip, 3);
+                            goto starLookahead;
+                        }
+                    }
+#endif
                     acc = BinarySmiOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     continue;
@@ -1149,6 +1162,19 @@ public static partial class InterpreterExecution
                 }
                 case Bytecode.Div:
                 case Bytecode.Mod:
+#if V8SHARP_NATIVE_HEAP
+                    // A remainder of a non-negative Smi by a positive one (a negative dividend can give -0).
+                    if (typeof(TS) == typeof(SingleScale) && ip == (byte)Bytecode.Mod && (Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) & acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        int x = (int)Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) >> 1, y = (int)acc._v >> 1;
+                        if (x >= 0 && y > 0)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)x % (uint)y << 1 | 1);
+                            ip = ref Unsafe.Add(ref ip, 3);
+                            goto starLookahead;
+                        }
+                    }
+#endif
                     acc = BinaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     continue;

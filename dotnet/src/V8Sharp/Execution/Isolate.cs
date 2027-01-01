@@ -167,6 +167,10 @@ public sealed partial class Isolate
         // time proportional to their size (3.3 ms per collection with a 16 MB
         // stack); on the pinned object heap, sized to the limit, it is 0.4 ms.
         RegisterStack = GC.AllocateArray<JSValue>(Math.Min(kRegisterStackSize, RegisterStackLimit + 1024), pinned: true);
+#if V8SHARP_NATIVE_HEAP
+        Ref.Enable();
+        Ref.AddRegisterStack(RegisterStack, () => Math.Max(RegisterStackTop, RegisterStackDirtyEnd));
+#endif
         InitializeInterpreter();
     }
 

@@ -532,6 +532,12 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
     public override SyntaxNode? Visit(SyntaxNode? n)
     {
         if (n is not ExpressionSyntax x) return base.Visit(n);
+        if (Tracked(x) is { } held)
+        {
+            Rule("track");
+            string heldName = Skeleton.Name(held).Replace("global::System.WeakReference<", "global::V8Sharp.Objects.HeapWeakReference<").Replace("global::System.Runtime.CompilerServices.ConditionalWeakTable<", "global::V8Sharp.Objects.EphemeronTable<");
+            return Parse($"{R}Track<{heldName}>({base.Visit(x)!.WithoutTrivia()})", x);
+        }
         if (x is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression } b && IsObject(b.Left) && IsObject(b.Right)) { Rule("object identity"); return Parse($"{(b.IsKind(SyntaxKind.NotEqualsExpression) ? "!" : "")}{R}SameObject({V(b.Left)}, {V(b.Right)})", b); }
         if (x is InvocationExpressionSyntax { ArgumentList.Arguments: [var l, var r] } c && model.GetSymbolInfo(c).Symbol is { Name: "ReferenceEquals", ContainingType.SpecialType: SpecialType.System_Object } && (IsObject(l.Expression) || IsObject(r.Expression))) { Rule("object identity"); return Parse($"{R}SameObject({V(l.Expression)}, {V(r.Expression)})", c); }
         if (x is MemberAccessExpressionSyntax m && model.GetSymbolInfo(m).Symbol is IPropertySymbol { Name: "Instance", ContainingType.Name: "ReferenceEqualityComparer" } && model.GetTypeInfo(m).ConvertedType is INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Object }] }) { Rule("object identity"); return Parse($"{R}ByIdentity", m); }
@@ -547,7 +553,38 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
             string name = Skeleton.Name(to);
             return Parse(to.SpecialType == SpecialType.System_Object ? $"{R}Box({base.Visit(x)!.WithoutTrivia()})" : $"(({name}){R}Box({base.Visit(x)!.WithoutTrivia()})!)", x);
         }
+        if (model.GetTypeInfo(x) is { Type: { } value, ConvertedType.SpecialType: SpecialType.System_Object } && e.IsValue(value) && x is not (ParenthesizedExpressionSyntax or LiteralExpressionSyntax) && x.Parent is not (MemberAccessExpressionSyntax or PostfixUnaryExpressionSyntax))
+        {
+            Rule("box value");
+            return Parse($"{R}BoxValue({base.Visit(x)!.WithoutTrivia()})", x);
+        }
         return base.Visit(n);
     }
+
+    /// <summary>
+    /// Whether the expression makes a .NET object that holds references, which the collector has to know:
+    /// a collection, an object with such a field, a closure. A weak table keeps its own values alive.
+    /// </summary>
+    ITypeSymbol? Tracked(ExpressionSyntax x)
+    {
+        var info = model.GetTypeInfo(x);
+        switch (x)
+        {
+            case BaseObjectCreationExpressionSyntax or ArrayCreationExpressionSyntax or ImplicitArrayCreationExpressionSyntax or CollectionExpressionSyntax or WithExpressionSyntax or InvocationExpressionSyntax:
+                ITypeSymbol? t = info.Type ?? info.ConvertedType;
+                if (x is InvocationExpressionSyntax i && (model.GetSymbolInfo(i).Symbol is not IMethodSymbol m || SymbolEqualityComparer.Default.Equals((m.ReducedFrom ?? m).ContainingAssembly, e.Compilation.Assembly) || m.MethodKind == MethodKind.DelegateInvoke || m.ReturnsByRef || !(m.Name.StartsWith("To") || m.ReturnType.TypeKind == TypeKind.Interface))) return null;
+                if (t is not { IsReferenceType: true } || t.TypeKind == TypeKind.Delegate || Heap(t) || e.IsHeapArray(t)) return null;
+                if (t.Name is "WeakReference" or "ConditionalWeakTable" || t.ContainingType?.Name == "JSWeakCollection" || t is { Name: "Entries", ContainingType.Name: "DependentCode" } or { Name: "SharedState" }) return null;
+                if (e.Holds(t)) return t;
+                for (ITypeSymbol? c = t; c is INamedTypeSymbol n && n.Locations.Any(static l => l.IsInSource); c = c.BaseType)
+                    if (n.GetMembers().OfType<IFieldSymbol>().Any(f => !f.IsStatic && f.Type.IsValueType | Heap(f.Type) | e.IsHeapArray(f.Type) && (e.Holds(f.Type) || e.IsHeapArray(f.Type)))) return t;
+                return null;
+            case AnonymousFunctionExpressionSyntax f when info.ConvertedType is { TypeKind: TypeKind.Delegate } d && !f.Modifiers.Any(SyntaxKind.StaticKeyword):
+                var flow = f.Body is BlockSyntax b ? model.AnalyzeDataFlow(b) : model.AnalyzeDataFlow((ExpressionSyntax)f.Body);
+                return flow!.DataFlowsIn.Any(s => s switch { ILocalSymbol v => e.Holds(v.Type) || e.IsHeapArray(v.Type), IParameterSymbol p => e.Holds(p.Type) || e.IsHeapArray(p.Type), _ => false } && !f.Span.Contains(s.DeclaringSyntaxReferences[0].Span)) ? d : null;
+            default: return null;
+        }
+    }
+
     bool IsObject(ExpressionSyntax x) => x is not LiteralExpressionSyntax && model.GetTypeInfo(x).Type is { SpecialType: SpecialType.System_Object };
 }

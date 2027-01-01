@@ -1,0 +1,655 @@
+// The collector of the native heap: V8's src/heap/mark-compact.cc without
+// compaction, and src/heap/conservative-stack-visitor-inl.h. Objects never
+// move, so addresses serve as identity hashes and neither C# nor generated
+// code needs handles.
+//
+// Roots: the machine stack and registers, conservatively; the register stacks
+// of the isolates; static fields; and the .NET objects that can hold
+// references (lists of values, closures, builders), which the translator
+// hands to Track where they are made. A .NET object is read as raw words, so
+// a word that looks like a reference keeps the object it points into.
+//
+// Simplified against V8: one generation, stop-the-world, and a collection runs
+// only while a single thread has used the heap.
+using System.Collections;
+using System.Numerics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using V8Sharp.Codegen;
+
+namespace V8Sharp.Objects;
+
+/// <summary>Something that holds references weakly and wants to know which died.</summary>
+interface IWeakHolder
+{
+    /// <summary>Marks the values of entries whose keys are marked; true if that marked anything.</summary>
+    bool MarkEphemerons() => false;
+    void ClearDead();
+}
+
+public static unsafe partial class Ref
+{
+    const int kPageBits = 18, kPageSize = 1 << kPageBits, kPages = 1 << (32 - kPageBits);
+    /// <summary>Stop a runaway script before it takes the machine's memory.</summary>
+    const int kMaxPages = (int)((5L << 29) >> kPageBits);
+    const uint kMark = 1u << 16;
+    /// <summary>The type number of a hole between objects: its size follows the header.</summary>
+    static uint FreeType => Dispatch.ArrayType + 1;
+    const int kMediumObject = 2048, kMaxRegular = kPageSize / 4, kMinSpan = 256;
+
+    static readonly Lock s_lock = new();
+    /// <summary>0: free; 1: objects one after the other; 2 + n: page n of the run of one large object.</summary>
+    static readonly int[] s_pageKind = new int[kPages];
+    static int s_pageCount = 1;                             // page 0 holds the unmapped part and the number tag
+    static readonly BitArray s_dirtyPages = new(kPages);    // used before: not zero any more
+    static int s_freePages;
+    readonly record struct Span32(uint Start, uint End);
+    static readonly List<Span32> s_spans = [], s_bigSpans = []; // holes to allocate in
+    static readonly Dictionary<uint, Span32> s_open = [];   // the areas threads allocate in now, by a number
+    static uint s_openCount;
+    static readonly Dictionary<uint, long> s_large = [];
+    static uint s_mediumTop, s_mediumEnd;
+    static long s_allocated, s_limit = kMinLimit;
+    const long kMinLimit = 48 << 20;
+
+    [ThreadStatic] static uint t_top, t_end;
+    [ThreadStatic] static uint t_open;                      // the number of this thread's area in s_open, or 0
+    static readonly List<WeakReference<Thread>> s_threads = [];
+    [ThreadStatic] static bool t_known;
+    [ThreadStatic] static nint t_stackBase;
+
+    /// <summary>How many collections have run.</summary>
+    public static int Collections { get; private set; }
+    public static double CollectionMs { get; private set; }
+    /// <summary>Diagnosis: collect at every n-th allocation.</summary>
+    static readonly int s_stress = int.TryParse(Environment.GetEnvironmentVariable("V8SHARP_GC_STRESS"), out int n) ? n : 0;
+    static int s_stressCount;
+    static readonly bool s_trace = Environment.GetEnvironmentVariable("V8SHARP_TRACE_GC") is not null;
+
+    // ---- Allocation ------------------------------------------------------------------------------------
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint Allocate(uint type, int size)
+    {
+        uint top = t_top, end = top + (((uint)size + 7) & ~7u);
+        if (end > t_end) return AllocateSlow(type, size);
+        t_top = end;
+        *(uint*)(s_base + top) = type;
+        return top;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static uint AllocateSlow(uint type, int size)
+    {
+        size = (size + 7) & ~7;
+        if (!t_known) EnterThread();
+        if (s_stress > 0 ? ++s_stressCount % s_stress == 0 : s_allocated > s_limit) Collect();
+        if (size > kMaxRegular) return AllocateLarge(type, size);
+        lock (s_lock)
+        {
+            if (size > kMediumObject)
+            {
+                while (s_mediumTop + (uint)size > s_mediumEnd)
+                {
+                    Close(s_mediumTop, s_mediumEnd);
+                    (s_mediumTop, s_mediumEnd) = Take(big: true);
+                }
+                uint p = s_mediumTop;
+                s_mediumTop += (uint)size;
+                // (the rest of the area has to be walkable: other threads' areas are in s_open, this one is not)
+                if (s_mediumTop < s_mediumEnd) { *(uint*)(s_base + s_mediumTop) = 0; }
+                *(uint*)(s_base + p) = type;
+                return p;
+            }
+            uint end = s_stress > 0 && t_open != 0 ? s_open[t_open].End : t_end;
+            if (t_top + (uint)size > end)
+            {
+                if (t_open != 0) { Close(t_top, end); s_open.Remove(t_open); }
+                var span = Take(big: false);
+                while (span.End - span.Start < (uint)size) { Close(span.Start, span.End); span = Take(big: false); }
+                s_open.Add(t_open = ++s_openCount, span);
+                (t_top, end) = (span.Start, span.End);
+            }
+            uint top = t_top;
+            t_top += (uint)size;
+            t_end = s_stress > 0 ? t_top : end;             // under stress every allocation comes here
+            *(uint*)(s_base + top) = type;
+            if (s_watch != 0 && s_watch >= top && s_watch < t_top) Console.Error.WriteLine($"[{top:x} {Name(top)} at collection {Collections}]\n{new System.Diagnostics.StackTrace()}");
+            return top;
+        }
+    }
+    /// <summary>Diagnosis, with V8SHARP_GC_STRESS: who allocates at an address (hexadecimal).</summary>
+    static readonly uint s_watch = Convert.ToUInt32(Environment.GetEnvironmentVariable("V8SHARP_GC_WATCH") ?? "0", 16);
+
+    /// <summary>A zeroed area. The caller allocates in it from its start.</summary>
+    static Span32 Take(bool big)
+    {
+        List<Span32> from = big || s_spans.Count == 0 ? s_bigSpans : s_spans;
+        Span32 span;
+        if (from.Count > 0)
+        {
+            span = from[^1];
+            from.RemoveAt(from.Count - 1);
+            Unsafe.InitBlock(s_base + span.Start, 0, span.End - span.Start);
+        }
+        else
+        {
+            uint page = (uint)TakePages(1);
+            s_pageKind[page] = 1;
+            span = new(page << kPageBits, (page << kPageBits) + kPageSize);
+        }
+        s_allocated += span.End - span.Start;
+        return span;
+    }
+
+    static void Close(uint from, uint to)
+    {
+        if (from >= to) return;
+        *(uint*)(s_base + from) = FreeType;
+        *(uint*)(s_base + from + 4) = to - from;
+    }
+
+    /// <summary>A run of zeroed pages.</summary>
+    static int TakePages(int n)
+    {
+        int page = -1;
+        if (s_freePages >= n)
+            for (int i = 1, run = 0; i < s_pageCount; i++)
+            {
+                run = s_pageKind[i] == 0 ? run + 1 : 0;
+                if (run == n) { page = i - n + 1; break; }
+            }
+        if (page >= 0) s_freePages -= n;
+        else
+        {
+            page = s_pageCount;
+            if (page + n > kMaxPages) throw new OutOfMemoryException("V8Sharp: the native heap is full");
+            s_pageCount += n;
+            Platform.Commit(s_base + ((long)page << kPageBits), (ulong)n << kPageBits);
+        }
+        for (int i = page; i < page + n; i++)
+        {
+            if (s_dirtyPages[i]) Unsafe.InitBlock(s_base + ((long)i << kPageBits), 0, kPageSize);
+            s_dirtyPages[i] = true;
+        }
+        return page;
+    }
+
+    /// <summary>An array: header, length, elements. Zeroed.</summary>
+    public static uint AllocateArray(uint type, int length, int elementSize)
+    {
+        long size = HeapArray<uint>.kData + (long)length * elementSize;
+        uint p = size <= kMaxRegular ? Allocate(type, (int)size) : AllocateLarge(type, size);
+        *(int*)(s_base + p + HeapArray<uint>.kLength) = length;
+        return p;
+    }
+
+    static uint AllocateLarge(uint type, long size)
+    {
+        if (!t_known) EnterThread();
+        if (s_allocated > s_limit) Collect();
+        lock (s_lock)
+        {
+            int n = (int)((size + kPageSize - 1) >> kPageBits), page = TakePages(n);
+            for (int i = 0; i < n; i++) s_pageKind[page + i] = 2 + i;
+            s_allocated += size;
+            uint p = (uint)page << kPageBits;
+            s_large[p] = size;
+            *(uint*)(s_base + p) = type;
+            return p;
+        }
+    }
+
+    static void EnterThread()
+    {
+        t_known = true;
+        Platform.GetStackBounds(out _, out byte* high);
+        t_stackBase = (nint)high;
+        lock (s_lock) s_threads.Add(new(Thread.CurrentThread));
+    }
+
+    // ---- What .NET objects hold ------------------------------------------------------------------------
+
+    static readonly List<object> s_new = [];                // made since the last collection
+    static readonly List<object> s_newBoxes = [];
+    static readonly List<GCHandle> s_tracked = [];
+    static readonly List<GCHandle> s_weakHolders = [];
+    static readonly List<(uint Array, Func<int> Used)> s_registerStacks = [];
+
+    /// <summary>A .NET object that holds references: a root for as long as it lives.</summary>
+    public static T Track<T>(T x) where T : class?
+    {
+        if (x is not null) lock (s_new) s_new.Add(x);
+        return x;
+    }
+
+    /// <summary>A box of a reference: its holder is traced, but while it is new it may have none yet.</summary>
+    public static object BoxValue(JSValue v) => NewBox(v);
+    static object NewBox(object box)
+    {
+        lock (s_new) s_newBoxes.Add(box);
+        return box;
+    }
+
+    internal static void TrackWeak(IWeakHolder x) { lock (s_new) s_weakHolders.Add(GCHandle.Alloc(x, GCHandleType.Weak)); }
+
+    /// <summary>An isolate's register stack; only its first <paramref name="used"/> slots are looked at.</summary>
+    public static void AddRegisterStack<T>(HeapArray<T> a, Func<int> used) where T : unmanaged { lock (s_new) s_registerStacks.Add((a.Ptr, used)); }
+
+    /// <summary>Holds collections off: code that keeps references in objects nobody tracks (the parser's tree).</summary>
+    public static int s_noCollection = 1;                   // (until the first isolate: static initializers depend on each other)
+    static int s_enabled;
+    public static void Enable() { if (Interlocked.Exchange(ref s_enabled, 1) == 0) { FindStatics(); Interlocked.Decrement(ref s_noCollection); } }
+    public readonly struct NoCollectionScope : IDisposable
+    {
+        public NoCollectionScope() => Interlocked.Increment(ref s_noCollection);
+        public void Dispose() => Interlocked.Decrement(ref s_noCollection);
+    }
+
+    // ---- Collection ------------------------------------------------------------------------------------
+
+    static readonly Stack<uint> s_work = new();
+    static ulong* s_starts;                                 // per page a bit for the start of each object
+    static readonly int[] s_startsEpoch = new int[kPages], s_pageMarked = new int[kPages]; // the collection that last built the bits, or marked something there
+    static FieldInfo[]? s_statics;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool Collect()
+    {
+        if (!t_known) EnterThread();
+        if (s_noCollection != 0) return false;
+        lock (s_lock)
+        {
+            s_threads.RemoveAll(static t => !t.TryGetTarget(out Thread? x) || !x.IsAlive);
+            if (s_threads.Count > 1) return false;
+        }
+        long start = System.Diagnostics.Stopwatch.GetTimestamp(), before = s_allocated;
+        Collections++;
+        if (s_starts == null) s_starts = (ulong*)Platform.Reserve((ulong)kPages * kPageSize / 64, 1 << 16);
+
+        MarkRoots();
+        double marked = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        foreach (GCHandle h in s_weakHolders) if (h.Target is IWeakHolder w) w.ClearDead();
+        s_weakHolders.RemoveAll(static h => { if (h.Target is not null) return false; h.Free(); return true; });
+        long live = Sweep();
+        s_allocated = 0;
+        s_limit = Math.Max(kMinLimit, live);
+        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        CollectionMs += ms;
+        if (s_trace) Console.Error.WriteLine($"[gc {Collections}: {before >> 10} KB allocated, {live >> 10} KB live, {ms:F1} ms (mark {marked:F1}), tracked {s_tracked.Count}, slots {s_slotCount - s_freeSlotCount}]");
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void Mark(uint p)
+    {
+        ref uint header = ref *(uint*)(s_base + p);
+        if ((header & kMark) != 0 || p < kPageSize) return;
+        if (s_stress > 0) CheckObject(p);
+        header |= kMark;
+        s_pageMarked[p >> kPageBits] = Collections;
+        s_work.Push(p);
+    }
+
+    static uint s_holder;                                   // for the message
+    static void CheckObject(uint p)
+    {
+        uint type = *(uint*)(s_base + p);
+        if (type != 0 && type <= Dispatch.ArrayType && s_pageKind[p >> kPageBits] != 0) return;
+        string holder = s_holder == 0 ? "a root" : Name(s_holder);
+        if (s_holder != 0) { uint* w = (uint*)(s_base + s_holder); for (int i = 0; i < 12; i++) holder += $" {w[i]:x}{(w[i] == p ? "<--" : "")}"; }
+        throw new InvalidOperationException($"V8Sharp: {holder} refers to freed memory at {p:x} ({type:x})");
+    }
+    static string Name(uint p) { uint type = *(ushort*)(s_base + p); return type == Dispatch.ArrayType ? "array" : type < Dispatch.ArrayType ? Dispatch.Types[type].ToString() : "free"; }
+
+    /// <summary>The word of a value or a reference.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void MarkWord(uint v) { if ((v & 1) == 0 && v != 0) Mark(v); }
+
+    /// <summary>A word that may be anything: marks the object it points into, if there is one.</summary>
+    static void MarkCandidate(uint v)
+    {
+        if (v < kPageSize) return;
+        uint page = v >> kPageBits;
+        int kind = s_pageKind[page];
+        if (kind == 0) return;
+        if (kind > 1) { Mark((page - (uint)(kind - 2)) << kPageBits); return; }
+        ulong* starts = s_starts + page * (kPageSize / 512);
+        if (s_startsEpoch[page] != Collections) FindStarts(page, starts);
+        int bit = (int)(v & (kPageSize - 1)) >> 3, word = bit >> 6;
+        ulong w = starts[word] & (ulong.MaxValue >> (63 - (bit & 63)));
+        while (w == 0) { if (--word < 0) return; w = starts[word]; }
+        uint p = (page << kPageBits) + (uint)((word << 6) + 63 - BitOperations.LeadingZeroCount(w)) * 8;
+        uint type = *(ushort*)(s_base + p);
+        if (type != 0 && type != FreeType) Mark(p);
+    }
+
+    static void FindStarts(uint page, ulong* starts)
+    {
+        s_startsEpoch[page] = Collections;
+        Platform.Commit((byte*)starts, kPageSize / 64);
+        Unsafe.InitBlock(starts, 0, kPageSize / 64);
+        for (uint p = page << kPageBits, end = p + kPageSize; p < end;)
+        {
+            int bit = (int)(p & (kPageSize - 1)) >> 3;
+            starts[bit >> 6] |= 1UL << (bit & 63);          // (also of a hole, so that nothing before it is found)
+            p += SizeAt(p);
+        }
+    }
+
+    /// <summary>The bytes to the next object of a page.</summary>
+    static uint SizeAt(uint p)
+    {
+        uint type = *(ushort*)(s_base + p);
+        if (type == FreeType) return *(uint*)(s_base + p + 4);
+        if (type == Dispatch.ArrayType) return (HeapArray<uint>.kData + *(uint*)(s_base + p + 4) * 4 + 7) & ~7u;
+        if (type != 0) return ((uint)Dispatch.Sizes[type] + 7) & ~7u;
+        // Not allocated yet: the rest of somebody's area.
+        if (p >= s_mediumTop && p < s_mediumEnd) return s_mediumEnd - p;
+        // (Areas can lie in holes of older ones.)
+        uint end = uint.MaxValue;
+        foreach (Span32 x in s_open.Values) if (p >= x.Start && p < x.End) end = Math.Min(end, x.End);
+        return end != uint.MaxValue ? end - p : throw new InvalidOperationException($"V8Sharp: no object at {p:x}, after {Before(p)}");
+    }
+
+    static string Before(uint p)
+    {
+        string last = "";
+        for (uint q = p & ~(uint)(kPageSize - 1); q < p; q += SizeAt(q)) { uint t = *(ushort*)(s_base + q); last = $"{last[^Math.Min(last.Length, 150)..]} {q:x}:{(t == Dispatch.ArrayType ? "array" : t == FreeType ? "free" : Dispatch.Types[t].Name)}"; }
+        return last;
+    }
+
+    static void MarkRoots()
+    {
+        s_holder = 0;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        foreach (var (array, used) in s_registerStacks)
+        {
+            *(uint*)(s_base + array) |= kMark;              // (not through the work list: most of it is unused)
+            uint* p = (uint*)(s_base + array + HeapArray<uint>.kData), end = p + Math.Min(used() + 256, *(int*)(s_base + array + 4));
+            for (; p < end; p++) if ((*p & 1) == 0) MarkCandidate(*p);
+        }
+        foreach (uint p in s_permanent) Mark(p);
+        foreach (FieldInfo f in s_statics!) TraceObject(f.GetValue(null));
+        double statics = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
+        foreach (object x in s_new) { s_tracked.Add(GCHandle.Alloc(x, GCHandleType.Weak)); TraceObject(x); }
+        int kept = 0;
+        for (int i = 0; i < s_tracked.Count; i++)
+        {
+            GCHandle h = s_tracked[i];
+            if (h.Target is not { } x) { h.Free(); continue; }
+            s_tracked[kept++] = h;
+            TraceObject(x);
+        }
+        s_tracked.RemoveRange(kept, s_tracked.Count - kept);
+        foreach (object x in s_newBoxes) TraceObject(x);
+        s_new.Clear(); s_newBoxes.Clear();
+        double tracked = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
+        Platform.IterateStack(&ScanStack);
+        if (s_trace) Console.Error.WriteLine($"statics {statics:F2} tracked {tracked:F2} stack {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2}");
+        do Trace(); while (MarkEphemerons());
+    }
+
+    static readonly List<uint> s_permanent = [];
+    /// <summary>An object that lives as long as the process.</summary>
+    internal static uint Permanent(uint p) { lock (s_new) s_permanent.Add(p); return p; }
+
+    static bool MarkEphemerons()
+    {
+        bool any = false;
+        foreach (GCHandle h in s_weakHolders) if (h.Target is IWeakHolder w) any |= w.MarkEphemerons();
+        return any;
+    }
+
+    /// <summary>Whether the object was reached; valid between marking and sweeping.</summary>
+    internal static bool IsMarked(uint p) => p < kPageSize || (*(uint*)(s_base + p) & kMark) != 0;
+    /// <summary>Marks what an ephemeron's value holds.</summary>
+    internal static bool TraceValue(object? x) { int n = s_work.Count; TraceObject(x); return s_work.Count > n; }
+
+    [UnmanagedCallersOnly]
+    static void ScanStack(nint sp)
+    {
+        uint cage = (uint)((ulong)s_base >> 32);
+        for (ulong* p = (ulong*)sp, end = (ulong*)t_stackBase; p < end; p++)
+        {
+            ulong w = *p;
+            uint low = (uint)w, high = (uint)(w >> 32);
+            MarkCandidate(low & ~1u);                       // a full address or a reference
+            if (high == cage) { MarkCandidate(low - 1); continue; } // (an address can be the end of an array in a loop over it)
+            MarkCandidate(high & ~1u);
+        }
+    }
+
+    static void Trace()
+    {
+        uint arrayType = Dispatch.ArrayType;
+        while (s_work.TryPop(out uint p))
+        {
+            byte* o = s_base + p;
+            s_holder = p;
+            uint type = *(ushort*)o;
+            if (type == arrayType)
+            {
+                uint* x = (uint*)(o + HeapArray<uint>.kData);
+                for (uint* end = x + *(uint*)(o + 4); x < end; x++) MarkWord(*x);
+                continue;
+            }
+            foreach (short at in Dispatch.Pointers[type])
+                if (at >= 0) MarkWord(*(uint*)(o + at)); else MarkCandidate(*(uint*)(o - at));
+            foreach (short at in Dispatch.Traced[type])
+                if (*(int*)(o + at) is not 0 and int slot) TraceObject(Slot(slot));
+        }
+    }
+
+    // ---- .NET objects as raw words ----
+
+    sealed class Raw { public byte Data; }
+    static readonly Dictionary<Type, FieldInfo[]> s_inner = [];
+
+    /// <summary>Marks what the fields of a .NET object, or the elements of an array, refer to.</summary>
+    static void TraceObject(object? x)
+    {
+        switch (x)
+        {
+            case null or string or IWeakHolder: return;
+            case object?[] a:
+                foreach (object? y in a) if (y is IHeapRef r) MarkWord(r.Address); else if (y is JSValue v) MarkWord(v._v);
+                return;
+            case Delegate d:
+                if (d.Target is { } target && target != (object)d) TraceObject(target);
+                return;
+        }
+        Type type = x.GetType();
+        ref byte data = ref Unsafe.As<Raw>(x).Data;
+        // The method table: component size in the first word, then the size of an object without components.
+        uint* table = (uint*)Unsafe.As<byte, nint>(ref Unsafe.Subtract(ref data, sizeof(nint)));
+        long size = table[1] - 2 * sizeof(nint);
+        if (x is Array array) size += (long)array.LongLength * (*table & 0xFFFF);
+        int words = (int)(size >> 2);
+        for (int i = 0; i < words; i++)
+        {
+            uint v = Unsafe.Add(ref Unsafe.As<byte, uint>(ref data), i);
+            if ((v & 7) == 0) MarkCandidate(v);
+        }
+        if (array_(type)) return;
+        if (!s_inner.TryGetValue(type, out FieldInfo[]? inner)) s_inner[type] = inner = InnerFields(type);
+        foreach (FieldInfo f in inner) if (f.GetValue(x) is { } y) TraceObject(y);
+        static bool array_(Type t) => t.IsArray;
+    }
+
+    /// <summary>The arrays and nodes a collection of .NET keeps its elements in, and the outer closures of a closure.</summary>
+    static FieldInfo[] InnerFields(Type type)
+    {
+        bool collection = type.Namespace?.StartsWith("System") == true && type.IsGenericType;
+        bool closure = type.IsDefined(typeof(CompilerGeneratedAttribute), false);
+        if (!collection && !closure) return [];
+        var found = new List<FieldInfo>();
+        for (Type? t = type; t is not null && t != typeof(object); t = t.BaseType)
+            foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                if (collection ? f.FieldType.IsArray && !f.FieldType.GetElementType()!.IsPrimitive || f.FieldType.IsNested && f.FieldType.IsClass && f.FieldType.Name.Contains("Node")
+                    : f.FieldType.IsDefined(typeof(CompilerGeneratedAttribute), false)) found.Add(f);
+        return [.. found];
+    }
+
+    static void FindStatics()
+    {
+        var found = new List<FieldInfo>();
+        foreach (Assembly a in new[] { typeof(Ref).Assembly }.Concat(s_rootAssemblies))
+            foreach (Type t in a.GetTypes())
+            {
+                if (t.ContainsGenericParameters) continue;
+                bool any = false;
+                foreach (FieldInfo f in t.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                    if (!f.IsLiteral && f.FieldType.IsValueType && HoldsReference(f.FieldType, 0)) { found.Add(f); any = true; }
+                if (any) RuntimeHelpers.RunClassConstructor(t.TypeHandle);
+            }
+        s_statics = [.. found];
+    }
+    static readonly List<Assembly> s_rootAssemblies = [];
+
+    static bool HoldsReference(Type t, int depth)
+    {
+        if (!t.IsValueType || t.IsPrimitive || t.IsEnum || t.IsByRefLike || depth > 4) return false;
+        if (typeof(IHeapRef).IsAssignableFrom(t) || t == typeof(JSValue)) return true;
+        foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)) if (HoldsReference(f.FieldType, depth + 1)) return true;
+        return false;
+    }
+
+    // ---- Sweeping ----
+
+    static long Sweep()
+    {
+        long live = 0;
+        s_spans.Clear(); s_bigSpans.Clear();
+        SweepSlots();
+        foreach (Span32 x in s_open.Values) s_pageMarked[x.Start >> kPageBits] = Collections;
+        if (s_mediumTop < s_mediumEnd) s_pageMarked[s_mediumTop >> kPageBits] = Collections;
+        // The holes at the end of the open areas belong to their threads, so they are not among the spans.
+        for (uint page = (uint)s_pageCount - 1; page > 0; page--)
+        {
+            if (s_pageKind[page] != 1) continue;
+            if (s_pageMarked[page] != Collections) { s_pageKind[page] = 0; s_freePages++; continue; }
+            uint start = page << kPageBits, end = start + kPageSize, hole = start;
+            bool used = false;
+            for (uint p = start; p < end;)
+            {
+                uint header = *(uint*)(s_base + p), type = header & 0xFFFF, size = SizeAt(p);
+                if ((header & kMark) != 0 || type == 0)
+                {
+                    if (type != 0) { *(uint*)(s_base + p) = header & ~kMark; live += size; }
+                    used = true;
+                    Hole(hole, p);
+                    hole = p + size;
+                }
+                p += size;
+            }
+            if (!used) { s_pageKind[page] = 0; s_freePages++; continue; }
+            Hole(hole, end);
+        }
+        foreach (var (p, size) in s_large)
+        {
+            ref uint header = ref *(uint*)(s_base + p);
+            if ((header & kMark) != 0) { header &= ~kMark; live += size; continue; }
+            int page = (int)(p >> kPageBits), n = (int)((size + kPageSize - 1) >> kPageBits);
+            s_pageKind.AsSpan(page, n).Clear();
+            s_freePages += n;
+            s_large.Remove(p);
+            if (size > 1 << 20)
+            {
+                // Give a big one back to the system instead of clearing it later.
+                Platform.Decommit(s_base + p, (ulong)n << kPageBits);
+                Platform.Commit(s_base + p, (ulong)n << kPageBits);
+                if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows()) for (int i = 0; i < n; i++) s_dirtyPages[page + i] = false;
+            }
+        }
+        return live;
+    }
+
+    static void Hole(uint from, uint to)
+    {
+        if (from >= to) return;
+        Close(from, to);
+        uint size = to - from;
+        if (size >= kMinSpan) (size > 4 * kMediumObject ? s_bigSpans : s_spans).Add(new(from, to));
+    }
+
+    /// <summary>Frees the slots of dead objects; before anything else, while their headers still tell.</summary>
+    static void SweepSlots()
+    {
+        for (int slot = s_slotCount; slot > 0; slot--)
+        {
+            ref uint owner = ref s_slotOwners[slot >> kSlotBits][slot & ((1 << kSlotBits) - 1)];
+            if (owner == 0 || (*(uint*)(s_base + owner) & kMark) != 0) continue;
+            owner = 0;
+            Slot(slot) = null;
+            if (s_freeSlotCount == s_freeSlots.Length) Array.Resize(ref s_freeSlots, s_freeSlots.Length * 2);
+            s_freeSlots[s_freeSlotCount++] = slot;
+        }
+    }
+    static readonly uint[][] s_slotOwners = new uint[1 << 17][];
+    static int[] s_freeSlots = new int[1024];
+    static int s_freeSlotCount;
+
+    static int TakeSlot(uint p)
+    {
+        int slot = TakeSlot();
+        s_slotOwners[slot >> kSlotBits][slot & ((1 << kSlotBits) - 1)] = p;
+        return slot;
+    }
+
+    static int TakeSlot()
+    {
+        // Slots are only freed while nothing else runs.
+        if (Volatile.Read(ref s_freeSlotCount) > 0)
+        {
+            int i = Interlocked.Decrement(ref s_freeSlotCount);
+            if (i >= 0) return s_freeSlots[i];
+            Interlocked.Increment(ref s_freeSlotCount);
+        }
+        int slot = Interlocked.Increment(ref s_slotCount);
+        if (Volatile.Read(ref s_slotOwners[slot >> kSlotBits]) is null) Interlocked.CompareExchange(ref s_slotOwners[slot >> kSlotBits], new uint[1 << kSlotBits], null);
+        if (Volatile.Read(ref s_slots[slot >> kSlotBits]) is null) Interlocked.CompareExchange(ref s_slots[slot >> kSlotBits], new object?[1 << kSlotBits], null);
+        return slot;
+    }
+}
+
+/// <summary>WeakReference to a heap object.</summary>
+public sealed class HeapWeakReference<T> : IWeakHolder where T : struct, IHeapRef<T>
+{
+    T _target;
+    public HeapWeakReference(T target) { _target = target; Ref.TrackWeak(this); }
+    public bool TryGetTarget(out T t) { t = _target; return t.Ptr != 0; }
+    public void SetTarget(T t) => _target = t;
+    void IWeakHolder.ClearDead() { if (!Ref.IsMarked(_target.Ptr)) _target = default; }
+}
+
+/// <summary>ConditionalWeakTable with heap references as keys or values.</summary>
+public sealed class EphemeronTable<K, V> : IWeakHolder, IEnumerable<KeyValuePair<K, V>> where K : notnull
+{
+    readonly Dictionary<K, V> _entries = new(typeof(K).IsValueType ? null : (IEqualityComparer<K>)(object)ReferenceEqualityComparer.Instance);
+    public EphemeronTable() => Ref.TrackWeak(this);
+
+    static uint KeyOf(K k) => k is IHeapRef r ? r.Address : 0;
+    bool IWeakHolder.MarkEphemerons()
+    {
+        bool any = false;
+        foreach (var (k, v) in _entries) if (Ref.IsMarked(KeyOf(k))) any |= Ref.TraceValue(v);
+        return any;
+    }
+    void IWeakHolder.ClearDead() { foreach (K k in _entries.Keys) if (!Ref.IsMarked(KeyOf(k))) _entries.Remove(k); }
+
+    public bool TryGetValue(K k, out V v) { lock (_entries) return _entries.TryGetValue(k, out v!); }
+    public void Add(K k, V v) { lock (_entries) _entries.Add(k, v); }
+    public bool TryAdd(K k, V v) { lock (_entries) return _entries.TryAdd(k, v); }
+    public void AddOrUpdate(K k, V v) { lock (_entries) _entries[k] = v; }
+    public bool Remove(K k) { lock (_entries) return _entries.Remove(k); }
+    public bool Remove(K k, out V v) { lock (_entries) return _entries.Remove(k, out v!); }
+    public void Clear() { lock (_entries) _entries.Clear(); }
+    public V GetValue(K k, Func<K, V> f) => GetOrAdd(k, f);
+    public V GetOrAdd(K k, Func<K, V> f) { lock (_entries) return _entries.TryGetValue(k, out V? v) ? v : _entries[k] = f(k); }
+    public V GetOrAdd(K k, V v) { lock (_entries) return _entries.TryGetValue(k, out V? old) ? old : _entries[k] = v; }
+    public V GetOrCreateValue(K k) => GetOrAdd(k, static _ => Activator.CreateInstance<V>());
+    public IEnumerator<KeyValuePair<K, V>> GetEnumerator() { lock (_entries) return ((IEnumerable<KeyValuePair<K, V>>)_entries.ToArray()).GetEnumerator(); }
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}

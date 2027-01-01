@@ -414,9 +414,14 @@ namespace V8Sharp
         public void CollectGarbage()
         {
             ClearStaleFrameRecords();
+#if V8SHARP_NATIVE_HEAP
+            GC.Collect(); // objects of .NET that hold references are roots until they are gone
+            Ref.Collect();
+#else
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
+#endif
             ProcessWeakCells();
         }
 
@@ -428,10 +433,16 @@ namespace V8Sharp
             _trackedFinalizationRegistries.Add(new WeakReference<JSFinalizationRegistry>(finalizationRegistry));
         }
 
+#if V8SHARP_NATIVE_HEAP
+        static int HeapCollections => Ref.Collections;
+#else
+        static int HeapCollections => GC.CollectionCount(0);
+#endif
+
         void ProcessWeakCellsIfCollected()
         {
             if (_trackedFinalizationRegistries.Count == 0) return;
-            int count = GC.CollectionCount(0);
+            int count = HeapCollections;
             if (count == _lastObservedGcCount) return;
             ProcessWeakCells();
         }
@@ -443,7 +454,7 @@ namespace V8Sharp
         /// </summary>
         public void ProcessWeakCells()
         {
-            _lastObservedGcCount = GC.CollectionCount(0);
+            _lastObservedGcCount = HeapCollections;
             for (int i = _trackedFinalizationRegistries.Count - 1; i >= 0; i--)
             {
                 if (!_trackedFinalizationRegistries[i].TryGetTarget(out JSFinalizationRegistry? finalizationRegistry))

@@ -294,6 +294,10 @@ namespace V8Sharp.Codegen
         /// <summary>CompileToplevel (compiler.cc).</summary>
         static SharedFunctionInfo CompileToplevel(Isolate isolate, ParseInfo parseInfo, Script script, ScopeInfo? outerScopeInfo)
         {
+#if V8SHARP_NATIVE_HEAP
+            // The syntax tree and the bytecode builders keep references the collector cannot see.
+            using var noCollection = new Ref.NoCollectionScope();
+#endif
             if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) isolate.StackOverflow();
 
             // parsing::ParseProgram, keeping the parser for
@@ -484,6 +488,10 @@ namespace V8Sharp.Codegen
         public static bool Compile(Isolate isolate, SharedFunctionInfo shared)
         {
             if (shared.IsCompiled) return true;
+#if V8SHARP_NATIVE_HEAP
+            // The syntax tree and the bytecode builders keep references the collector cannot see.
+            using var noCollection = new Ref.NoCollectionScope();
+#endif
             if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) isolate.StackOverflow();
 
             Script script = shared.Script!;

@@ -468,6 +468,9 @@ public static partial class RuntimeTest
     public static JSValue CollectGarbage()
     {
         GC.Collect();
+#if V8SHARP_NATIVE_HEAP
+        Ref.Collect();
+#endif
         return JSValue.Undefined;
     }
 }

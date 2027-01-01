@@ -98,7 +98,7 @@ sealed class Engine
                 _slots[member] = new Slot(offset, m is null, size);
                 offset += size;
             }
-            _sizes[t] = offset;
+            _sizes[t] = t.Name == "NumberTag" ? 24 : offset;   // (a heap number has its double at 16: NativeValue)
             foreach (var d in all.Where(x => SymbolEqualityComparer.Default.Equals(x.BaseType, t)).OrderBy(static x => x.ToDisplayString(), StringComparer.Ordinal)) Number(d);
             _numbers[t] = (first, next);
         }
@@ -132,6 +132,17 @@ sealed class Engine
         size = (Math.Max(size, 1) + align - 1) / align * align;
         if (n.GetAttributes().FirstOrDefault(static a => a.AttributeClass?.Name == "InlineArrayAttribute") is { } inline) size *= (int)inline.ConstructorArguments[0].Value!;
         return (size, align);
+    }
+
+    /// <summary>
+    /// Where a field of the heap has references: offsets of words the collector can trust, and negated those
+    /// in structs whose layout is the CLR's business, which it checks first.
+    /// </summary>
+    public IEnumerable<int> Pointers(ITypeSymbol t, Slot s)
+    {
+        if (s.Managed || !Holds(t) && !IsHeapArray(t) && !(t is ITypeParameterSymbol p && IsHeapLike(p))) yield break;
+        if (t is not INamedTypeSymbol { IsValueType: true } || IsValue(t)) { yield return s.Offset; yield break; }
+        for (int at = s.Offset; at < s.Offset + s.Size; at += 4) yield return -at;
     }
 
     public IEnumerable<INamedTypeSymbol> Types()

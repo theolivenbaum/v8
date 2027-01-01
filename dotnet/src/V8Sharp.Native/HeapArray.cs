@@ -100,7 +100,7 @@ public unsafe struct HeapArray<T> : IHeapRef<HeapArray<T>>, IReadOnlyList<T> whe
 
 public static class HeapArray
 {
-    static class Shared<T> where T : unmanaged { public static readonly HeapArray<T> Empty = new(0); }
+    static class Shared<T> where T : unmanaged { public static readonly HeapArray<T> Empty = Make(); static HeapArray<T> Make() { var a = new HeapArray<T>(0); Ref.Permanent(a.Ptr); return a; } }
 
     public static HeapArray<T> Empty<T>() where T : unmanaged => Shared<T>.Empty;
     public static HeapArray<T> Create<T>(ReadOnlySpan<T> items) where T : unmanaged

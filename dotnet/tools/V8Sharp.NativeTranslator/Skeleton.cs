@@ -126,6 +126,8 @@ static class Skeleton
         b.Append("return \"?\"; }\n");
         b.Append($"public const uint ArrayType = {heap.Count + 1};\npublic static readonly global::System.Type[] Types = new global::System.Type[" + (heap.Count + 2) + "];\npublic static readonly int[] Sizes = new int[" + (heap.Count + 2) + "];\n");
         b.Append("/// <summary>Offsets of the fields that live in the table of managed references: negative for the boxed ones.</summary>\npublic static readonly int[][] Managed = new int[" + (heap.Count + 2) + "][];\n");
+        b.Append("/// <summary>Offsets of references, negative where the word may be something else.</summary>\npublic static readonly short[][] Pointers = new short[" + (heap.Count + 2) + "][];\n");
+        b.Append("/// <summary>Offsets of slots whose .NET object can hold references.</summary>\npublic static readonly short[][] Traced = new short[" + (heap.Count + 2) + "][];\n");
         b.Append("static void Check<T>(int n) { int size = global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>(); if (size != n) throw new global::System.InvalidOperationException($\"layout: {typeof(T)} has {size} bytes, not {n}\"); }\n");
         b.Append("static Dispatch() {\nTypes[ArrayType] = typeof(HeapArray<>); Managed[ArrayType] = [];\n");
         foreach (var (name, n) in e.Assumed) b.Append($"Check<{name}>({n});\n");
@@ -136,6 +138,10 @@ static class Skeleton
             for (INamedTypeSymbol? y = x; y is not null && e.IsHeapType(y); y = y.BaseType)
                 foreach (var (m, type) in e.Fields(y)) if (e.SlotOf(m) is { Managed: true } s) b.Append((type.IsReferenceType ? s.Offset : -s.Offset) + ", ");
             b.Append("];\n");
+            var fields = new List<(ITypeSymbol Type, Engine.Slot Slot)>();
+            for (INamedTypeSymbol? y = x; y is not null && e.IsHeapType(y); y = y.BaseType) foreach (var (m, type) in e.Fields(y)) fields.Add((type, e.SlotOf(m)));
+            bool MayHold(ITypeSymbol t) => e.Holds(t) || t.SpecialType == SpecialType.System_Object || t is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Object };
+            b.Append($"Pointers[{k}] = [{string.Join(", ", fields.SelectMany(f => e.Pointers(f.Type, f.Slot)))}]; Traced[{k}] = [{string.Join(", ", fields.Where(f => f.Slot.Managed && MayHold(f.Type)).Select(static f => f.Slot.Offset))}];\n");
         }
         b.Append("} } }\n");
     }
