@@ -85,7 +85,7 @@ public static partial class BuiltinsString
             // we simple return the original string; there is no reason to keep
             // two identical strings alive.
             if (!hasChangedCharacter) return s;
-            return new SeqString(new string(buffer, 0, written));
+            return new SeqString(buffer.AsSpan(0, written));
         }
         finally
         {

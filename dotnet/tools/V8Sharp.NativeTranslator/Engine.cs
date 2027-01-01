@@ -42,7 +42,7 @@ sealed class Engine
     }
 
     /// <summary>An array whose elements are values or heap references: a HeapArray&lt;T&gt; of the native heap.</summary>
-    public bool IsHeapArray(ITypeSymbol? t) => t is IArrayTypeSymbol { Rank: 1, ElementType: var x } && (x.SpecialType == SpecialType.System_Double || x.Name == "PropertyDetails" || IsValue(x) || IsHeapType(x) || IsHeapArray(x) || x is ITypeParameterSymbol p && IsHeapLike(p));
+    public bool IsHeapArray(ITypeSymbol? t) => t is IArrayTypeSymbol { Rank: 1, ElementType: var x } && (x.SpecialType == SpecialType.System_Double || x.Name is "PropertyDetails" or "CharPair" || IsValue(x) || IsHeapType(x) || IsHeapArray(x) || x is ITypeParameterSymbol p && IsHeapLike(p));
 
     /// <summary>A type parameter that stands for heap objects.</summary>
     public bool IsHeapLike(ITypeParameterSymbol p) => p.ConstraintTypes.Any(IsHeapType);

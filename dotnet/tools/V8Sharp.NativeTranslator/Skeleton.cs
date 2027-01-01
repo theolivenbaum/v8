@@ -129,7 +129,7 @@ static class Skeleton
         b.Append("/// <summary>Offsets of references, negative where the word may be something else.</summary>\npublic static readonly short[][] Pointers = new short[" + (heap.Count + 4) + "][];\n");
         b.Append("/// <summary>Offsets of slots whose .NET object can hold references.</summary>\npublic static readonly short[][] Traced = new short[" + (heap.Count + 4) + "][];\n");
         b.Append("static void Check<T>(int n) { int size = global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>(); if (size != n) throw new global::System.InvalidOperationException($\"layout: {typeof(T)} has {size} bytes, not {n}\"); }\n");
-        b.Append("static Dispatch() {\nTypes[ArrayType] = typeof(HeapArray<>); Managed[ArrayType] = []; Types[ArrayType + 1] = typeof(HeapArray<double>); Managed[ArrayType + 1] = []; Pointers[ArrayType + 1] = []; Traced[ArrayType + 1] = []; Types[ArrayType + 2] = typeof(HeapArray<PropertyDetails>); Managed[ArrayType + 2] = []; Pointers[ArrayType + 2] = []; Traced[ArrayType + 2] = []; Check<PropertyDetails>(4);\n");
+        b.Append("static Dispatch() {\nTypes[ArrayType] = typeof(HeapArray<>); Managed[ArrayType] = []; Types[ArrayType + 1] = typeof(HeapArray<double>); Managed[ArrayType + 1] = []; Pointers[ArrayType + 1] = []; Traced[ArrayType + 1] = []; Types[ArrayType + 2] = typeof(HeapArray<PropertyDetails>); Managed[ArrayType + 2] = []; Pointers[ArrayType + 2] = []; Traced[ArrayType + 2] = []; Check<PropertyDetails>(4); Check<CharPair>(4);\n");
         foreach (var (name, n) in e.Assumed) b.Append($"Check<{name}>({n});\n");
         foreach (var x in heap)
         {

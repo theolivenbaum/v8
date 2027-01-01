@@ -42,7 +42,7 @@ public sealed class StringTable
         foreach (SeqString s in roots)
         {
             uint hash = s.EnsureRawHash();
-            if (Find(s.Value, hash) is null) Add(s, hash);
+            if (Find(s.Chars, hash) is null) Add(s, hash);
         }
     }
 
@@ -63,7 +63,7 @@ public sealed class StringTable
         {
             ref Slot slot = ref slots[i];
             if (slot.String is not { } s) return null;
-            if (slot.Hash == rawHashField && chars.SequenceEqual(s.Value)) return s;
+            if (slot.Hash == rawHashField && chars.SequenceEqual(s.Chars)) return s;
         }
     }
 
@@ -107,9 +107,8 @@ public sealed class StringTable
     {
         if (str.IsInternalized) return str;
         if (str.InternalizedForward.AsJSString() is { } forward) return forward;
-        string flat = str.Flatten();
         uint hash = str.EnsureRawHash();
-        if (Find(flat, hash) is { } existing)
+        if (Find(str.FlatSpan(), hash) is { } existing)
         {
             str.InternalizedForward = existing;
             return existing;
@@ -121,7 +120,7 @@ public sealed class StringTable
             Add(seq, hash);
             return seq;
         }
-        SeqString result = AddNew(flat, hash);
+        SeqString result = AddNew(str.Flatten(), hash);
         str.InternalizedForward = result;
         return result;
     }
@@ -156,7 +155,7 @@ public sealed class StringTable
     {
         if (str.IsInternalized) return str;
         if (str.InternalizedForward.AsJSString() is { } forward) return forward;
-        if (Find(str.Flatten(), str.EnsureRawHash()) is { } existing)
+        if (Find(str.FlatSpan(), str.EnsureRawHash()) is { } existing)
         {
             str.InternalizedForward = existing;
             return existing;

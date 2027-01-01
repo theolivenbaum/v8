@@ -4467,7 +4467,9 @@ internal static class NativeLayout
         HeapObjectHashField = FieldOffsets.Of(array, ref array.RawHashField);
         HeapObjectHeaderFlags = FieldOffsets.Of(array, ref array.RawHeaderFlags);
         var seq = (SeqString)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(SeqString));
+#if !V8SHARP_NATIVE_HEAP // (its strings have no .NET string to read)
         SeqStringValue = FieldOffsets.Of(seq, ref System.Runtime.CompilerServices.Unsafe.AsRef(in seq.Value));
+#endif
         var vector = (FeedbackVector)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(FeedbackVector));
         FeedbackVectorMaglevCode = FieldOffsets.Of(vector, ref vector.MaglevCode);
         var code = (MaglevCode)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MaglevCode));

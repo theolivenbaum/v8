@@ -23,14 +23,18 @@ public abstract partial class JSString
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public char Get(int index)
     {
-        if (this.AsSeqString() is { } s) return s.Value[index];
+        if (this.AsSeqString() is { } s) return s.CharAt(index);
         return GetSlow(index);
     }
 
     char GetSlow(int index)
     {
-        if (this.AsSlicedString() is { } sl) return sl.Parent.Flatten()[sl.Offset + index];
+        if (this.AsSlicedString() is { } sl) return sl.AsSpan()[index];
+#if V8SHARP_NATIVE_HEAP
+        return FlatSpan()[index];
+#else
         return Flatten()[index];
+#endif
     }
 
     /// <summary>
@@ -51,7 +55,11 @@ public abstract partial class JSString
     public ReadOnlySpan<char> FlatSpan()
     {
         if (this.AsSlicedString() is { } sl) return sl.AsSpan();
+#if V8SHARP_NATIVE_HEAP
+        return (this.AsSeqString() ?? Unsafe.As<ConsString>(this).FlatSeq()).Chars;
+#else
         return Flatten().AsSpan();
+#endif
     }
 
     /// <summary>
@@ -187,7 +195,14 @@ public abstract partial class JSString
         if (ReferenceEquals(one, two)) return true;
         if (one.IsInternalized && two.IsInternalized) return false;
         // Two flat strings, without the virtual Length and Get of the general case.
-        if (one.AsSeqString() is { } a && two.AsSeqString() is { } b) return string.Equals(a.Value, b.Value);
+        if (one.AsSeqString() is { } a && two.AsSeqString() is { } b)
+        {
+#if V8SHARP_NATIVE_HEAP
+            return a.Chars.SequenceEqual(b.Chars);
+#else
+            return string.Equals(a.Value, b.Value);
+#endif
+        }
         return one.SlowEquals(two);
     }
 

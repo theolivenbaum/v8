@@ -103,7 +103,7 @@ public sealed class IncrementalStringBuilder(Isolate isolate)
             }
             if (length == 0) return ReadOnlyRoots.empty_string;
             if (length == 1) return _isolate.Factory.LookupSingleCharacterStringFromCode(buffer[0]);
-            return new SeqString(new string(buffer, 0, length));
+            return new SeqString(buffer.AsSpan(0, length));
         }
         finally
         {

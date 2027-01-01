@@ -2,6 +2,7 @@
 // representation classes of src/objects/string.h (SeqString, ConsString,
 // SlicedString). String operations are in String.cs.
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using V8Sharp.Strings;
 
 namespace V8Sharp.Objects;
@@ -184,18 +185,91 @@ public abstract partial class JSString : Name
 }
 
 /// <summary>A flat string (V8's SeqTwoByteString; one-byte storage is not modelled).</summary>
-public sealed class SeqString(string value) : JSString(InstanceType.SeqStringType)
+public sealed class SeqString : JSString
 {
-    public readonly string Value = value;
 #if V8SHARP_NATIVE_HEAP
-    readonly int _length = value.Length; // without going to the .NET string
+    // The text is in the heap; a .NET string is made for the callers that need one, and kept if it is long.
+    const int kKeepValue = 128;
+    readonly CharPair[] _chars;
+    readonly int _length;
+    string? _value;
+
+    public SeqString(string value) : this(value, default)
+    {
+        if (value.Length >= kKeepValue) _value = value;
+    }
+
+    public SeqString(ReadOnlySpan<char> value) : this(value, default) { }
+
+    /// <summary>The concatenation of two texts.</summary>
+    public SeqString(ReadOnlySpan<char> first, ReadOnlySpan<char> second) : this(first.Length + second.Length)
+    {
+        Span<char> chars = Writable;
+        first.CopyTo(chars);
+        second.CopyTo(chars[first.Length..]);
+    }
+
+    /// <summary>A string whose text the caller writes (<see cref="Writable"/>) before anything reads it.</summary>
+    internal SeqString(int length) : base(InstanceType.SeqStringType)
+    {
+        _length = length;
+        _chars = new CharPair[(length + 1) >> 1];
+    }
+
+    internal Span<char> Writable => MemoryMarshal.Cast<CharPair, char>(_chars.AsSpan())[.._length];
+
+    public ReadOnlySpan<char> Chars
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<CharPair, char>(ref MemoryMarshal.GetArrayDataReference(_chars)), _length);
+    }
+
+    public string Value
+    {
+        get
+        {
+            if (_value is { } known) return known;
+            string value = Chars.ToString();
+            if (_length >= kKeepValue) _value = value;
+            return value;
+        }
+    }
+
     public override int Length => _length;
 #else
+    public readonly string Value;
+
+    public SeqString(string value) : base(InstanceType.SeqStringType) => Value = value;
+    public SeqString(ReadOnlySpan<char> value) : this(new string(value)) { }
+    public SeqString(ReadOnlySpan<char> first, ReadOnlySpan<char> second) : this(string.Concat(first, second)) { }
+
+    public ReadOnlySpan<char> Chars
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Value.AsSpan();
+    }
+
     public override int Length => Value.Length;
 #endif
     public override bool IsFlat => true;
     public override string Flatten() => Value;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal char CharAt(int index) =>
+#if V8SHARP_NATIVE_HEAP
+        Chars[index];
+#else
+        Value[index];
+#endif
 }
+
+#if V8SHARP_NATIVE_HEAP
+/// <summary>Two code units: the element of a string's text, so that it is an array of the heap's 4-byte elements.</summary>
+public readonly struct CharPair
+{
+    readonly uint _pair;
+}
+#endif
 
 /// <summary>
 /// A rope produced by concatenation (V8's ConsString). Flattening replaces the
@@ -209,7 +283,9 @@ public sealed class ConsString : JSString
 
     JSString _first;
     JSString? _second;
+#if !V8SHARP_NATIVE_HEAP
     string? _flat;
+#endif
     readonly int _length;
 
     public ConsString(JSString first, JSString second) : base(InstanceType.ConsStringType)
@@ -220,10 +296,14 @@ public sealed class ConsString : JSString
     }
 
     public override int Length => _length;
+    // ConsString::IsFlat: second()->length() == 0.
+#if V8SHARP_NATIVE_HEAP
+    public override bool IsFlat => _second is null || _second.Length == 0;
+#else
     /// <summary>The contents once flattened, else null.</summary>
     internal string? FlatOrNull => _flat;
-    // ConsString::IsFlat: second()->length() == 0.
     public override bool IsFlat => _flat is not null || _second is null || _second.Length == 0;
+#endif
     public JSString First => _first;
     public JSString? Second => _second;
 
@@ -231,16 +311,43 @@ public sealed class ConsString : JSString
     public void SetFirst(JSString first)
     {
         _first = first;
+#if !V8SHARP_NATIVE_HEAP
         _flat = null;
+#endif
     }
 
     /// <summary>ConsString::set_second. Does not update the length, as in V8.</summary>
     public void SetSecond(JSString second)
     {
         _second = second;
+#if !V8SHARP_NATIVE_HEAP
         _flat = null;
+#endif
     }
 
+#if V8SHARP_NATIVE_HEAP
+    public override string Flatten() => FlatSeq().Value;
+
+    /// <summary>The flat string with the contents, which is the first child from now on.</summary>
+    internal SeqString FlatSeq()
+    {
+        SeqString flat;
+        if (_second is null || _second.Length == 0)
+        {
+            if (_first.AsSeqString() is { } first) { _second = null; return first; }
+            flat = new SeqString(_first.FlatSpan());
+        }
+        else if (_first.Length == 0 && _second.AsSeqString() is { } second) flat = second;
+        else
+        {
+            flat = new SeqString(_length);
+            WriteToFlat(this, flat.Writable);
+        }
+        _first = flat;
+        _second = null;
+        return flat;
+    }
+#else
     public override string Flatten()
     {
         if (_flat is not null) return _flat;
@@ -263,6 +370,7 @@ public sealed class ConsString : JSString
         _second = null;
         return flat;
     }
+#endif
 
     /// <summary>
     /// String::WriteToFlat for a cons string: copies the characters of
@@ -276,11 +384,13 @@ public sealed class ConsString : JSString
         {
             if (source.AsConsString() is { } cons)
             {
+#if !V8SHARP_NATIVE_HEAP
                 if (cons._flat is not null)
                 {
                     cons._flat.AsSpan().CopyTo(sink);
                     return;
                 }
+#endif
                 JSString first = cons._first;
                 JSString? second = cons._second;
                 if (second is null)
@@ -306,7 +416,7 @@ public sealed class ConsString : JSString
             }
             if (source.AsSeqString() is { } seq)
             {
-                seq.Value.AsSpan().CopyTo(sink);
+                seq.Chars.CopyTo(sink);
                 return;
             }
             source.FlatSpan().CopyTo(sink);
@@ -326,7 +436,9 @@ public sealed class SlicedString : JSString
     readonly JSString _parent;
     readonly int _offset;
     readonly int _length;
+#if !V8SHARP_NATIVE_HEAP
     string? _flat;
+#endif
 
     public SlicedString(JSString parent, int offset, int length) : base(InstanceType.SlicedStringType)
     {
@@ -342,9 +454,15 @@ public sealed class SlicedString : JSString
     public override bool IsFlat => true;
 
     /// <summary>The characters, without materialising a new string.</summary>
+#if V8SHARP_NATIVE_HEAP
+    public ReadOnlySpan<char> AsSpan() => _parent.FlatSpan().Slice(_offset, _length);
+
+    public override string Flatten() => AsSpan().ToString();
+#else
     public ReadOnlySpan<char> AsSpan() => _parent.Flatten().AsSpan(_offset, _length);
 
     public override string Flatten() => _flat ??= _parent.Flatten().Substring(_offset, _length);
+#endif
 }
 
 public sealed class Symbol : Name

@@ -130,7 +130,7 @@ public static class BuiltinFastPaths
                             return true;
                         }
                         if (id == Builtin.StringPrototypeCodePointAt) break;
-                        char c = s.AsSeqString() is { } seq ? seq.Value[index] : s.Get(index);
+                        char c = s.AsSeqString() is { } seq ? seq.CharAt(index) : s.Get(index);
                         result = id == Builtin.StringPrototypeCharCodeAt
                             ? JSValue.FromInt(c)
                             : BuiltinsString.StringFromSingleCharCode(isolate, c);

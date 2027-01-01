@@ -181,7 +181,7 @@ public sealed partial class Factory(Isolate isolate)
         // If the resulting string is small make a flat string.
         if (length < ConsString.kMinLength)
         {
-            return new SeqString(string.Concat(left.FlatSpan(), right.FlatSpan()));
+            return new SeqString(left.FlatSpan(), right.FlatSpan());
         }
 
         return new ConsString(left, right);
@@ -191,7 +191,7 @@ public sealed partial class Factory(Isolate isolate)
     {
         // V8 looks the pair up in the string table first (without inserting).
         Span<char> pair = [c1, c2];
-        return _isolate.StringTable.TryLookupExisting(pair) ?? new SeqString(new string(pair));
+        return _isolate.StringTable.TryLookupExisting(pair) ?? new SeqString(pair);
     }
 
     /// <summary>Factory::NewSubString.</summary>
@@ -219,7 +219,7 @@ public sealed partial class Factory(Isolate isolate)
 
         if (length < SlicedString.kMinLength)
         {
-            return new SeqString(new string(str.FlatSpan().Slice(begin, length)));
+            return new SeqString(str.FlatSpan().Slice(begin, length));
         }
 
         // Slices of slices point at the parent's parent.

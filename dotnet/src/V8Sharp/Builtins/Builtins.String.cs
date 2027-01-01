@@ -640,7 +640,7 @@ public static partial class BuiltinsString
             }
         }
         receiver.CopyTo(variant == kStringPadStart ? buffer.AsSpan(padLength) : buffer.AsSpan(0, stringLength));
-        return new SeqString(new string(buffer));
+        return new SeqString(buffer);
     }
 
     public static JSValue StringPrototypePadStart(Isolate isolate, in BuiltinArguments args) =>
@@ -790,7 +790,7 @@ public static partial class BuiltinsString
                 result[i] = '�';
             }
         }
-        return new SeqString(new string(result));
+        return new SeqString(result);
     }
 
     /// <summary>has_unpaired_surrogate (unibrow::Utf16::HasUnpairedSurrogate).</summary>
