@@ -586,7 +586,9 @@ sealed unsafe class GraphBuilder
             {
                 if (fb is null) { Unreached(); return; }
                 Node o = Get(n.A), key = Get(n.B), v = Acc;
-                if (fb.Kind == Kind.Smi && IsArrays(fb) && n.Op == Bytecode.SetKeyedProperty)
+                if (n.Op == Bytecode.StaInArrayLiteral && key.IsConst && _env.Fields.GetValueOrDefault((o, JSObj.kElements)) is { Op: Op.Alloc } e && key.Value >> 1 < (uint)(e.Imm - FixedArrays.kHeader) / 4)
+                    StoreField(e, FixedArrays.kHeader + 2 * (int)key.Value, v);
+                else if (fb.Kind == Kind.Smi && IsArrays(fb))
                 {
                     CheckMaps(o, [.. fb.Maps.Select(Map.InfoOf)]); CheckSmi(key);
                     EmitCheck(new Node(Op.StoreElement, o, key, v) { NoBarrier = (TypeOf(v) & T.Smi) != 0 });
@@ -695,6 +697,15 @@ sealed unsafe class GraphBuilder
             case Bytecode.CallUndefinedReceiver2: Call(fb, Get(n.A), Const(Odd.Undefined), [n.B, n.C]); break;
             case Bytecode.Construct: Construct(fb, Get(n.A), [.. Enumerable.Range(n.B, n.C).Select(Get)]); break;
             case Bytecode.CreateRegExpLiteral: Acc = Helper(Helpers.RegExpLiteral, false, Const((uint)f.Id << 1), Const((uint)pc << 1)); break;
+            case Bytecode.CallRuntime when ((V8Sharp.Runtime.FunctionId)n.A).ToString().Contains("Throw"): Unreached(); break;
+            case Bytecode.SetPendingMessage: Acc = Const(Odd.Hole); break;
+            case Bytecode.ForInEnumerate: Acc = Helper(Helpers.ForInEnumerate, false, Get(n.A)); Acc.Type = T.Heap; break;
+            case Bytecode.ForInPrepare: { Node keys = Acc; _env.Regs[n.A] = _env.Regs[n.A + 1] = keys; _env.Regs[n.A + 2] = LoadField(keys, FixedArrays.kLength, T.Smi); break; }
+            case Bytecode.ForInNext: Acc = Helper(Helpers.ForInNext, false, Get(n.A), Get(n.C + 1), Get(n.B)); break;
+            case Bytecode.ForInStep: CheckSmi(Get(n.A)); _env.Regs[n.A] = EmitCheck(new Node(Op.SmiAdd, Get(n.A), Const(2)) { Type = T.Smi }); break;
+            case Bytecode.JumpIfForInDone or Bytecode.JumpIfForInDoneConstant: JumpIf(Condition(CondKind.Equal, Get(n.B), Get(n.C)), true, n.Target, pc + 1); break;
+            case Bytecode.GetEnumeratedKeyedProperty: Acc = Helper(Helpers.GetKeyed, true, Get(n.A), Acc); break;
+            case Bytecode.ToObject: _env.Regs[n.A] = Object(Acc) ? Acc : Helper(Helpers.ToObject, false, Acc); break;
             default: throw new NotCompilable(n.Op.ToString());
         }
     }
@@ -967,7 +978,8 @@ sealed unsafe class GraphBuilder
                 Node n = new(Op.CharCodeAt, args[0], args[1]) { Imm = outside ? 1 : 0, Type = outside ? T.None : T.Smi };
                 Acc = outside ? Emit(n) : EmitCheck(n);
                 return;
-            case Builtin.Slice when args.Length == 3 && (TypeOf(args[0]) & T.String) != 0 && ((TypeOf(args[1]) & TypeOf(args[2])) & T.Smi) != 0: Acc = Helper(Helpers.Slice, false, args); Acc.Type = T.Heap | T.String; return;
+            case Builtin.Slice when args.Length == 3 && (TypeOf(args[0]) & T.String) != 0: Acc = Helper(Helpers.Slice, false, args); Acc.Type = T.Heap | T.String; return;
+            case Builtin.Test when args.Length == 2 && _env.Maps.TryGetValue(args[0], out var m) && m is [{ Type: InstanceType.JSRegExp }]: Acc = Helper(Helpers.RegExpTest, false, args); Acc.Type = T.Heap | T.Bool; return;
             case Builtin.Push when args.Length == 2 && _env.Maps.TryGetValue(args[0], out var m) && m is [var a] && a.Map == Map.Array:
                 foreach (var key in _env.Fields.Keys.Where(static k => k.Item2 is JSObj.kArrayLength or JSObj.kElements).ToList()) _env.Fields.Remove(key);
                 Acc = Emit(new Node(Op.ArrayPush, args) { Type = T.Smi, NoBarrier = (TypeOf(args[1]) & T.Smi) != 0 }); return;
@@ -1042,7 +1054,7 @@ sealed unsafe class GraphBuilder
 
 enum Helpers
 {
-    NewContext, NewClosure, ObjectLiteral, ArrayLiteral, RegExpLiteral, GetKeyed, SetKeyed, GetNamed, SetNamed, Delete, InstanceOf, Throw, TypeofGlobal, ToNumber, StackGuard, Add, StrictEquals, LooseEquals, Less, LessEqual, Greater, GreaterEqual,
+    NewContext, NewClosure, ObjectLiteral, ArrayLiteral, RegExpLiteral, RegExpTest, GetKeyed, SetKeyed, GetNamed, SetNamed, Delete, InstanceOf, Throw, TypeofGlobal, ToNumber, ToObject, ForInEnumerate, ForInNext, StackGuard, Add, StrictEquals, LooseEquals, Less, LessEqual, Greater, GreaterEqual,
     ToBoolean, Slice, TypeOf,
     // called with every register saved
     Sub, Mul, And, Or, Shl, Sar, Mod, Div,

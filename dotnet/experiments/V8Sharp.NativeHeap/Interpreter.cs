@@ -86,6 +86,9 @@ static unsafe class Interpreter
         while (true)
         {
             ref Insn n = ref code[pc];
+#if COUNT
+            System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(Jit.Entries, "interpreted " + f.Id + " " + f.Name, out _)++;
+#endif
             switch (n.Op)
             {
                 case Bytecode.LdaUndefined: acc = Odd.Undefined; break;

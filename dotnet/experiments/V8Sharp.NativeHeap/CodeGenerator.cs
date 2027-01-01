@@ -529,7 +529,7 @@ sealed unsafe class CodeGenerator(CompiledCode code, GraphBuilder graph, Registe
                 for (int i = 0; i < n.In.Length; i++) if (n.StateLocs![i] != Loc.R(to[i])) moves.Add((Loc.R(to[i]), n.StateLocs[i]));
                 Moves(moves);
                 if ((Helpers)n.Imm == Helpers.GetKeyed) _a.Movq(rax, Jit.GetKeyedAddress);
-                else if ((Helpers)n.Imm == Helpers.Slice) _a.Movq(rax, Jit.SliceAddress);
+                else if ((Helpers)n.Imm is Helpers.Slice or Helpers.GetNamed or Helpers.SetNamed or Helpers.RegExpTest) _a.Movq(rax, (Helpers)n.Imm switch { Helpers.Slice => Stubs.Slice, Helpers.GetNamed => Stubs.Load, Helpers.SetNamed => Stubs.Store, _ => Stubs.Test });
                 else { _a.Movl(Register.rcx, n.Imm); _a.Movq(rax, Jit.HelperAddress); }
                 _a.Call(rax); Site(n);
                 _a.Cmpl(rax, -1); _a.J(Condition.equal, _throw);

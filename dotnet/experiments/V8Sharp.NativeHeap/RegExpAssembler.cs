@@ -30,6 +30,8 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
     const int kStackSize = 64 << 20;
     static readonly byte* s_stack = (byte*)NativeMemory.Alloc(kStackSize);
 
+    public static byte* BacktrackStack => s_stack;
+
     readonly Assembler _a = new();
     readonly Dictionary<Target, Label> _labels = new(ReferenceEqualityComparer.Instance);
     readonly List<Target> _backtracks = [];

@@ -131,6 +131,8 @@ static unsafe class Jit
             *(nint*)((byte*)Heap.R + kStubTable + 8 * (int)h) = ExecutableMemory.Add(a.Code);
         }
         foreach (Helpers h in new[] { Helpers.Add, Helpers.Sub, Helpers.Mul, Helpers.And, Helpers.Or, Helpers.Less, Helpers.LessEqual, Helpers.Greater, Helpers.GreaterEqual }) NumberStub(h);
+        for (int c = 0; c < 256; c++) Str.FromCode(c);
+        Stubs.Init();
         foreach (FunctionInfo f in FunctionInfo.All) Register(f);
     }
 
@@ -363,6 +365,7 @@ static unsafe class Jit
         {
 #if COUNT
             Counts[id]++;
+            if ((Helpers)id is Helpers.SetKeyed) CollectionsMarshal.GetValueRefOrAddDefault(Entries, "SetKeyed " + (Num.IsSmi(a) ? "smi" : Map.Type(a)) + " " + (Num.IsSmi(b) ? "smi " + (Map.Type(a) == InstanceType.JSArray ? (int)(b >> 1) - (int)(Heap.At(a, JSObj.kArrayLength) >> 1) : 0) : Map.Type(b)), out _)++;
             if ((Helpers)id is Helpers.GetNamed or Helpers.SetNamed) CollectionsMarshal.GetValueRefOrAddDefault(Entries, (Helpers)id + " " + Str.ToString(b) + " map " + (Num.IsSmi(a) ? "smi" : Map.Type(a) + " " + Map.InfoOf(Heap.At(a, 0)).Count + (Map.InfoOf(Heap.At(a, 0)).Folded ? " folded" : "") + " " + (Heap.At(a, 0) & 0xFFFFF)), out _)++;
 #endif
             switch ((Helpers)id)
@@ -396,10 +399,14 @@ static unsafe class Jit
                 case Helpers.Push: return Runtime.Push(a, b);
                 case Helpers.CharCodeAt: return (uint)Str.CharAt(a, (int)b >> 1) << 1;
                 case Helpers.RegExpLiteral: { FunctionInfo f = FunctionInfo.All[Num.ToInt(a)]; ref Insn n = ref f.Code[Num.ToInt(b)]; return Runtime.NewRegExp(f.Constants[n.A]!.ToString()!, (V8Sharp.RegExp.RegExpFlags)n.B); }
+                case Helpers.RegExpTest: return Odd.Bool(Runtime.Test(a, b));
                 case Helpers.Delete: Runtime.Delete(a, b); return Odd.True;
                 case Helpers.InstanceOf: return Odd.Bool(Runtime.InstanceOf(a, b));
                 case Helpers.Throw: throw Runtime.Throw(a);
                 case Helpers.TypeofGlobal: return Runtime.Globals.ContainsKey(a) ? Runtime.LoadGlobal(a) : Odd.Undefined;
+                case Helpers.ForInEnumerate: return Runtime.ForInKeys(a);
+                case Helpers.ForInNext: { uint key = Heap.At(b, FixedArrays.kHeader + 2 * (int)c); return Runtime.Has(a, key) ? key : Odd.Undefined; }
+                case Helpers.ToObject: return Runtime.ToObject(a);
                 case Helpers.ToNumber: return Num.From(Runtime.ToNumber(a));
                 case Helpers.Mod: return Num.From(Runtime.ToNumber(a) % Runtime.ToNumber(b));
                 case Helpers.Div: return Num.From(Runtime.ToNumber(a) / Runtime.ToNumber(b));

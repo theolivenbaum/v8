@@ -232,6 +232,8 @@ static unsafe partial class Runtime
             var info = new RegExpInfo { Source = source, Flags = flags, Captures = data.CaptureCount };
             info.SourceString = Str.Intern(source.Length == 0 ? "(?:)" : source);
             info.FlagsString = Str.Intern(FlagText(flags));
+            if (id >= Stubs.kMaxRegExps) throw new NotSupportedException("too many regular expressions");
+            Stubs.RegExps[id].Slow = (flags & (RegExpFlags.Global | RegExpFlags.Sticky)) != 0 ? 1 : 0;
             s_regExps.Add(info); s_regExpCache[(source, flags)] = id;
         }
         uint r = Heap.Alloc(JSObj.kHeader + 8);
@@ -277,8 +279,13 @@ static unsafe partial class Runtime
         // (/g goes through the caller's loop; the code stops after one match.)
         if (!RegExpEngine.CompileIrregexp(data, info.Flags & ~RegExpFlags.Global, sample, info.Source.Length, ref limit, false, !two, true, static (mode, registers) => new RegExpAssembler(mode, registers)))
             throw new JsError("SyntaxError: " + data.Error);
-        return info.Code[two ? 1 : 0] = (RegExpAssembler.Code)data.OtherCode!;
+        var code = (RegExpAssembler.Code)data.OtherCode!;
+        ref Stubs.RegExpEntry entry = ref Stubs.RegExps[s_regExps.IndexOf(info)];
+        if (two) entry.TwoByte = code.Address; else entry.OneByte = code.Address;
+        return info.Code[two ? 1 : 0] = code;
     }
+
+    public static bool Test(uint r, uint s) => ExecMatch(RegExpThis(r), ToStr(s));
 
     /// <summary>RegExpBuiltinExec up to the result: the match is in Captures.</summary>
     static bool ExecMatch(uint r, uint subject)

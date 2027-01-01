@@ -76,7 +76,7 @@ sealed class MapInfo(uint map, InstanceType type, int header, int inObject)
     public readonly Dependents Properties = new(), Stores = new(), Stable = new();
     /// <summary>No object has left this map for another (V8: Map::is_stable).</summary>
     public bool IsStable { get; private set; } = true;
-    public void Fold() { if (Folded) return; Folded = true; Stores.Invalidate("a store to a prototype"); }
+    public void Fold() { if (Folded) return; Folded = true; StubCache.ClearStores(); Stores.Invalidate("a store to a prototype"); }
     public void Changed() { if (!Folded) return; Folded = false; StubCache.Clear(); Properties.Invalidate("a prototype"); }
     public void Leave() { if (!IsStable) return; IsStable = false; Stable.Invalidate("a stable map"); }
     public int Constructions;                               // in-object slack tracking, on a constructor's initial map
@@ -215,7 +215,6 @@ static unsafe class Str
     public const int kHash = 4, kLength = 8, kChars = 12, kParent = 12, kOffset = 16, kSlicedSize = 20, kMinSliced = 13;
     static uint[] s_table = new uint[1 << 14];
     static int s_count;
-    static readonly uint[] s_single = new uint[256];
 
     public static bool Is(uint v) => (v & 1) != 0 && Map.Type(v) is >= InstanceType.OneByteString and <= InstanceType.TwoByteSliced;
     public static bool IsInternalized(uint v) => (v & 1) != 0 && Map.Type(v) is InstanceType.OneByteInternalized or InstanceType.TwoByteInternalized;
@@ -254,7 +253,7 @@ static unsafe class Str
     /// <summary>A string of one character (Latin-1 ones are shared: V8's single_character_string_table).</summary>
     public static uint FromCode(int c)
     {
-        if (c < 256) return s_single[c] != 0 ? s_single[c] : s_single[c] = Intern(((char)c).ToString());
+        if (c < 256) return Stubs.SingleCharacters[c] != 0 ? Stubs.SingleCharacters[c] : Stubs.SingleCharacters[c] = Intern(((char)c).ToString());
         return From([(char)c]);
     }
 

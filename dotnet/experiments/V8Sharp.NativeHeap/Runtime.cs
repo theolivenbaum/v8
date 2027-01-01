@@ -176,19 +176,6 @@ sealed unsafe class FunctionInfo
 /// <summary>A global variable: {map, value} in permanent memory (V8's PropertyCell).</summary>
 sealed class GlobalCell { public uint Cell; public int Writes; public bool Folded; public readonly Dependents Code = new(); }
 
-/// <summary>src/ic/stub-cache.h: (map, name) to a field offset; negative in the properties array, 0 for an absent property.</summary>
-static unsafe class StubCache
-{
-    struct Entry { public uint Map, Name; public int Offset; }
-    const int kSize = 4096;
-    static readonly Entry* s_entries = (Entry*)NativeMemory.AllocZeroed(kSize, (nuint)sizeof(Entry));
-    [MethodImpl(MethodImplOptions.AggressiveInlining)] static Entry* At(uint map, uint name) => s_entries + ((map >> 4 ^ name >> 2) & kSize - 1);
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool TryGet(uint map, uint name, out int offset) { Entry* e = At(map, name); offset = e->Offset; return e->Map == map && e->Name == name; }
-    public static void Set(uint map, uint name, int offset) { Entry* e = At(map, name); e->Map = map; e->Name = name; e->Offset = offset; }
-    public static void Clear() => NativeMemory.Clear(s_entries, (nuint)(kSize * sizeof(Entry)));
-}
-
 static unsafe partial class Runtime
 {
     public static readonly Dictionary<uint, GlobalCell> Globals = [];
@@ -333,6 +320,7 @@ static unsafe partial class Runtime
         }
         int i = m.Find(name);
         bool relied = m.Folded;
+        MapInfo from = m;
         if (i < 0)
         {
             i = m.Count;
@@ -347,6 +335,8 @@ static unsafe partial class Runtime
         if (i < m.InObject) Heap.Store(o, m.Header + 4 * i, value);
         else Heap.Store(Heap.At(o, JSObj.kProperties), FixedArrays.kHeader + 4 * (i - m.InObject), value);
         if (relied) m.Changed();
+        else if (from == m) StubCache.SetStore(m.Map, name, i < m.InObject ? m.Header + 4 * i : -(FixedArrays.kHeader + 4 * (i - m.InObject)), 0);
+        else if (i < m.InObject) StubCache.SetStore(from.Map, name, m.Header + 4 * i, m.Map);
     }
 
     public static void GrowProperties(uint o, int index)
