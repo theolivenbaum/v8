@@ -1,6 +1,6 @@
 # Plan: moving V8Sharp to its own heap
 
-Status: approved, all stages. In progress: stage 0.
+Status: approved, all stages. In progress: stage 0 (translation measured, nothing translated has run yet).
 
 `experiments/V8Sharp.NativeHeap` showed that a JavaScript heap of our own, with x64 code generated
 directly against it, runs acorn at the speed of V8's full JIT (3.4x V8Sharp today) and esprima about
@@ -92,6 +92,34 @@ what they need from `LookupIterator` and `Elements`.
 - **Measure** how many lines had to change, and array and string built-ins against today's engine.
 - **Stop or rethink if** more than one line in ten had to change by hand, or those built-ins are slower
   than today.
+
+**Result so far: the amount of hand work.** `tools/V8Sharp.NativeTranslator check` rewrites the whole engine in
+memory for heap references that are structs, using the compiler's own type information, and compiles the
+result against generated declarations. About 6,900 rewrites are automatic. What is left:
+
+| Area | Lines | Errors | Warnings | By hand |
+|---|---|---|---|---|
+| whole engine | 195,408 | 523 | 940 | 0.75% |
+| `Objects` | 38,847 | 194 | 301 | 1.3% |
+| `Builtins` | 33,839 | 107 | 157 | 0.8% |
+| `IC` | 4,924 | 32 | 114 | 3.0% |
+
+The warnings are places that would compile and mean something else. Many are false alarms, so the share is
+an upper estimate for translation. It is **not** the cost of the whole move:
+
+- The generated declarations have no bodies. Nothing translated has run yet.
+- The compiler may report more errors once these are fixed.
+- Code written for the .NET layout is replaced, not translated: field access, allocation, the dispatch
+  loop, the inline caches and the code generators.
+- About 90 C# classes outside the heap hold values and need tracing or registered roots, as do 737 static fields.
+
+The gate's first half (at most one line in ten) is met. The second half, the built-ins running under
+stress at today's speed or better, is open.
+
+**Consequence for stage 1.** Editing the engine by hand would be slower and less safe than translating it:
+with structs, `ReferenceEquals(a, b)` is always false and `x is { } y` always true, without an error.
+So the second layer is generated from the engine's source at build time. The engine's source changes
+only where the translator has no rule, and today's engine keeps compiling from the same files.
 
 ### Stage 1: make the engine independent of the representation
 

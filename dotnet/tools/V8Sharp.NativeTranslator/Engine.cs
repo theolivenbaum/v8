@@ -35,6 +35,9 @@ sealed class Engine
         return t is null && false;
     }
 
+    /// <summary>A type parameter that stands for heap objects.</summary>
+    public bool IsHeapLike(ITypeParameterSymbol p) => p.ConstraintTypes.Any(IsHeapType);
+
     public bool IsValue(ITypeSymbol? t) => SymbolEqualityComparer.Default.Equals(t, Value);
 
     /// <summary>Whether a variable of the type holds JavaScript values: itself, in an element, or in a type argument or field of a struct.</summary>
