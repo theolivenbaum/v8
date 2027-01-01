@@ -298,6 +298,17 @@ public sealed partial class MaglevGraphBuilder
                     return info;
                 }
                 return null;
+            case LoadHandler.Kind.kAccessorPair:
+                // An own accessor of a fast object: the map's descriptors name the getter.
+                if (!map.IsDictionaryMap && !ICMaps.IsPrimitiveMap(map) && !Map.IsSpecialReceiverMap(map) &&
+                    h.Data.HeapObjectOrNull is AccessorPair pair &&
+                    pair.Getter.HeapObjectOrNull is JSFunction { Shared.IsClassConstructor: false } ownGetter && ownGetter.Map.IsCallable)
+                {
+                    info.AccessKind = PropertyAccessInfo.Kind.AccessorConstant;
+                    info.Constant = pair.Getter;
+                    return info;
+                }
+                return null;
             default:
                 return null;
         }

@@ -340,7 +340,10 @@ public static partial class BaselineBuiltins
             {
                 int field = FeedbackNexus.DecodeOwnField(in slots[slot + 1]);
                 if (field >= 0) return obj.FieldAt(field);
+#if !V8SHARP_NATIVE_HEAP
+                // (Not in the native engine: LoadNamedIC puts the handler where machine code finds it.)
                 if (slots[slot + 1]._obj.AsLoadHandler() is { IsPrototypeConstant: true, IsValid: true } handler) return handler.Data;
+#endif
             }
             else if (feedback.AsFixedArray() is { } polymorphic)
             {
@@ -349,8 +352,10 @@ public static partial class BaselineBuiltins
                 {
                     if (!ReferenceEquals(data[i]._obj, map)) continue;
                     int field = FeedbackNexus.DecodeOwnField(in data[i + 1]);
+#if !V8SHARP_NATIVE_HEAP
                     if (field >= 0) return obj.FieldAt(field);
                     if (data[i + 1]._obj.AsLoadHandler() is { IsPrototypeConstant: true, IsValid: true } handler) return handler.Data;
+#endif
                     break;
                 }
             }
@@ -359,8 +364,13 @@ public static partial class BaselineBuiltins
     }
 
     [MethodImpl(Outline)]
-    static JSValue LoadNamedIC(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, JSValue name) =>
-        LoadIC.LoadNamed(isolate, fv, slot, receiver, Unsafe.As<Name>(name._obj!));
+    static JSValue LoadNamedIC(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, JSValue name)
+    {
+#if V8SHARP_NATIVE_HEAP
+        Maglev.MaglevBuiltins.CacheNamedForMachine(isolate, fv, slot, receiver, Unsafe.As<Name>(name._obj!));
+#endif
+        return LoadIC.LoadNamed(isolate, fv, slot, receiver, Unsafe.As<Name>(name._obj!));
+    }
 
     [MethodImpl(Outline)]
     public static void SetNamedPropertySlow(Isolate isolate, FeedbackVector fv, int slot, JSValue obj, JSValue name, JSValue value) =>

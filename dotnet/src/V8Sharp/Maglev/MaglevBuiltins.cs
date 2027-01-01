@@ -1022,9 +1022,44 @@ public static class MaglevBuiltins
 #if V8SHARP_NATIVE_HEAP
     static void CacheForMachine(Isolate isolate, Name name, Map map, LoadHandler handler)
     {
-        if (handler.OwnFieldIndex >= 0) MachineHooks.CacheLoad?.Invoke(isolate, name, map, handler.OwnFieldIndex, default);
-        else if (handler.IsPrototypeConstant && handler.IsValid) MachineHooks.CacheLoad?.Invoke(isolate, name, map, -1, handler.Data);
-        else if (handler.IsNonExistent && handler.IsValid) MachineHooks.CacheLoad?.Invoke(isolate, name, map, -1, default);
+        if (MachineHooks.CacheLoad is not { } cache) return;
+        if (handler.OwnFieldIndex >= 0) { cache(isolate, name, map, handler.OwnFieldIndex, default); return; }
+        if (!handler.IsValid) return;
+        if (map.IsDictionaryMap)
+        {
+            if (!Map.HasOrdinaryNamedLookup(map)) return;
+            switch (handler.HandlerKind)
+            {
+                case LoadHandler.Kind.kConstantFromPrototype: cache(isolate, name, map, MachineHooks.kUnlessInDictionary, handler.Data); break;
+                case LoadHandler.Kind.kNonExistent: cache(isolate, name, map, MachineHooks.kUnlessInDictionary, default); break;
+                case LoadHandler.Kind.kNormal when handler.Holder is null: cache(isolate, name, map, MachineHooks.kUnlessInDictionary, JSValue.TheHole); break;
+            }
+            return;
+        }
+        if (handler.IsPrototypeConstant) cache(isolate, name, map, MachineHooks.kConstant, handler.Data);
+        else if (handler.IsNonExistent) cache(isolate, name, map, MachineHooks.kConstant, default);
+        else if (handler.HandlerKind == LoadHandler.Kind.kAccessorFromPrototype && handler.Data._obj.AsJSFunction() is not null)
+            cache(isolate, name, map, MachineHooks.kGetter, handler.Data);
+        else if (handler.HandlerKind == LoadHandler.Kind.kAccessorPair && handler.Data._obj.AsAccessorPair() is { } pair && pair.Getter._obj.AsJSFunction() is not null)
+            cache(isolate, name, map, MachineHooks.kAccessorPair, handler.Data);
+    }
+
+    /// <summary>A named load that the IC handles: if it has a handler for it, machine code can do the next one like it.</summary>
+    internal static void CacheNamedForMachine(Isolate isolate, FeedbackVector vector, int slot, JSValue receiver, Name name)
+    {
+        if (ICMaps.AsJSObject(receiver._obj) is not { } obj) return;
+        Map map = obj.Map;
+        JSValue[] slots = vector.Slots;
+        HeapObject? feedback = slots[slot]._obj, found = null;
+        if (ReferenceEquals(feedback, map)) found = slots[slot + 1]._obj;
+        else if (feedback.AsFixedArray() is { } polymorphic)
+        {
+            JSValue[] data = polymorphic.Data;
+            for (int i = 0; i + 1 < data.Length; i += 2)
+                if (ReferenceEquals(data[i]._obj, map)) { found = data[i + 1]._obj; break; }
+        }
+        else if (ReferenceEquals(feedback, ReadOnlyRoots.megamorphic_symbol)) found = ICIsolateState.Get(isolate).LoadStubCache.Get(name, map);
+        if (found.AsLoadHandler() is { } handler) CacheForMachine(isolate, name, map, handler);
     }
 
     /// <summary>A keyed load that took the slow path: the next one like it may not have to.</summary>
@@ -1032,9 +1067,16 @@ public static class MaglevBuiltins
     {
         if (ICMaps.AsJSObject(receiver._obj) is not { } obj || key._obj.AsName() is not { } name) return;
         Map map = obj.Map;
-        if (map.IsDictionaryMap || !Map.HasOrdinaryNamedLookup(map)) return;
+        if (!Map.HasOrdinaryNamedLookup(map)) return;
         if (name.AsSymbol() is { } symbol ? symbol.IsPrivate
             : !name.IsUniqueName || !Name.IsHashFieldComputed(name.RawHashField) || Name.IsIntegerIndex(name.RawHashField)) return;
+        if (map.IsDictionaryMap)
+        {
+            if (ICIsolateState.Get(isolate).LoadStubCache.Get(name, map).AsLoadHandler() is { } known) CacheForMachine(isolate, name, map, known);
+            else if (obj.AsJSGlobalObject() is null && obj.PropertyDictionary.FindEntry(name).IsFound)
+                MachineHooks.CacheLoad?.Invoke(isolate, name, map, MachineHooks.kUnlessInDictionary, JSValue.TheHole);
+            return;
+        }
         DescriptorArray descriptors = map.InstanceDescriptors;
         InternalIndex descriptor = descriptors.Search(name, map.NumberOfOwnDescriptors);
         if (descriptor.IsFound)

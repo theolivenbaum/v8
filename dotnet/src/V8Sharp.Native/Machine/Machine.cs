@@ -51,14 +51,18 @@ namespace V8Sharp.Machine
 
     /// <summary>
     /// The value of a property of the objects with a map: at an offset in the object, at minus the offset in its
-    /// array of fields, or (0) a constant. It is V8's stub cache for the handlers that need no code.
+    /// array of fields, or (0) a constant, or an odd number, see MachineHooks. It is V8's stub cache for the handlers that need no code.
     /// </summary>
     public struct LoadEntry
     {
         public uint Name, Map;
         public int Offset;
         public uint Value;
-        public const int kCount = 4096;
+        public const int kCount = 4096, kUnlessInDictionary = 1, kGetter = 3, kAccessorPair = 5;
+        public static int KindOf(int index) => index switch
+        {
+            MachineHooks.kConstant => 0, MachineHooks.kUnlessInDictionary => kUnlessInDictionary, MachineHooks.kGetter => kGetter, _ => kAccessorPair,
+        };
         public static uint IndexOf(uint name, uint map) => (name + map >> 3) & kCount - 1;
     }
 
@@ -204,7 +208,7 @@ namespace V8Sharp.Machine
             m->Loads[LoadEntry.IndexOf(name.Ptr, map.Ptr)] = new LoadEntry
             {
                 Name = name.Ptr, Map = map.Ptr, Value = value._v,
-                Offset = storageIndex < 0 ? 0 : storageIndex < JSObject.kPropertyArrayStorageBase
+                Offset = storageIndex < 0 ? LoadEntry.KindOf(storageIndex) : storageIndex < JSObject.kPropertyArrayStorageBase
                     ? MachineCompiler.InObject(storageIndex) : -(8 + 4 * (storageIndex - JSObject.kPropertyArrayStorageBase)),
             };
         }

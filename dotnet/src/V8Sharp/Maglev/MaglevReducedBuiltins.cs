@@ -4,6 +4,7 @@
 // ArrayIncludes* builtins. The String receivers were checked by the code.
 using System.Runtime.CompilerServices;
 using V8Sharp.Builtins;
+using V8Sharp.IC;
 using V8Sharp.Interpreter;
 using V8Sharp.Objects;
 
@@ -84,6 +85,77 @@ public static class MaglevReducedBuiltins
         BuiltinsArray.TryFastShift(isolate, receiver, out JSValue first)
             ? first
             : MaglevCalls.CallWithValues0(isolate, target, receiver, (int)ConvertReceiverMode.Any);
+
+    static JSValue Call0(Isolate isolate, JSValue target, JSValue receiver) =>
+        MaglevCalls.CallWithValues0(isolate, target, receiver, (int)ConvertReceiverMode.Any);
+
+    static JSValue Call1(Isolate isolate, JSValue target, JSValue receiver, JSValue value) =>
+        MaglevCalls.CallWithValues1(isolate, target, receiver, value, (int)ConvertReceiverMode.Any);
+
+    public static JSValue ArrayIteratorNext(Isolate isolate, JSValue target, JSValue receiver) =>
+        BuiltinsArray.TryFastIteratorNext(isolate, Unsafe.As<JSFunction>(target._obj!), receiver, out JSValue result) ? result : Call0(isolate, target, receiver);
+
+    public static JSValue MapGet(Isolate isolate, JSValue target, JSValue receiver, JSValue key)
+    {
+        if (receiver._obj is not { InstanceType: InstanceType.JSMapType } map) return Call1(isolate, target, receiver, key);
+        OrderedHashMap table = Unsafe.As<JSMap>(map).Table;
+        int entry = table.FindEntryAndHash(key, out _);
+        return entry >= 0 ? table.ValueAtRaw(entry) : JSValue.Undefined;
+    }
+
+    public static JSValue MapHas(Isolate isolate, JSValue target, JSValue receiver, JSValue key) =>
+        receiver._obj is { InstanceType: InstanceType.JSMapType } map
+            ? JSValue.FromBoolean(CollectionsBuiltins.TableHasKey(Unsafe.As<JSMap>(map).Table, key))
+            : Call1(isolate, target, receiver, key);
+
+    public static JSValue SetHas(Isolate isolate, JSValue target, JSValue receiver, JSValue key) =>
+        receiver._obj is { InstanceType: InstanceType.JSSetType } set
+            ? JSValue.FromBoolean(CollectionsBuiltins.TableHasKey(Unsafe.As<JSSet>(set).Table, key))
+            : Call1(isolate, target, receiver, key);
+
+    public static JSValue WeakMapGet(Isolate isolate, JSValue target, JSValue receiver, JSValue key)
+    {
+        if (receiver._obj is not { InstanceType: InstanceType.JSWeakMapType } map) return Call1(isolate, target, receiver, key);
+        return CollectionsBuiltins.CanBeHeldWeakly(key) ? JSWeakCollection.Get(Unsafe.As<JSWeakMap>(map), key) : JSValue.Undefined;
+    }
+
+    public static JSValue WeakMapHas(Isolate isolate, JSValue target, JSValue receiver, JSValue key) =>
+        receiver._obj is { InstanceType: InstanceType.JSWeakMapType } map
+            ? JSValue.FromBoolean(CollectionsBuiltins.CanBeHeldWeakly(key) && JSWeakCollection.Has(Unsafe.As<JSWeakMap>(map), key))
+            : Call1(isolate, target, receiver, key);
+
+    public static JSValue HasOwnProperty(Isolate isolate, JSValue target, JSValue receiver, JSValue key) =>
+        BuiltinsObject.TryHasOwnPropertyFast(isolate, receiver, key, out bool found)
+            ? JSValue.FromBoolean(found)
+            : Call1(isolate, target, receiver, key);
+
+    public static JSValue StringCodePointAt(Isolate isolate, JSValue target, JSValue receiver, JSValue position)
+    {
+        if (receiver._obj.AsJSString() is not { } s || !position.IsNumber) return Call1(isolate, target, receiver, position);
+        double x = position._num;
+        int index = (int)x;
+        if (index != x) return Call1(isolate, target, receiver, position);
+        int length = s.Length;
+        if ((uint)index >= (uint)length) return JSValue.Undefined;
+        char lead = s.AsSeqString() is { } seq ? seq.CharAt(index) : s.Get(index);
+        if (char.IsHighSurrogate(lead) && index + 1 < length && s.Get(index + 1) is var trail && char.IsLowSurrogate(trail))
+            return JSValue.FromInt(char.ConvertToUtf32(lead, trail));
+        return JSValue.FromInt(lead);
+    }
+
+    /// <summary>Reflect.get(target, key): a keyed load without feedback, once the target is an object.</summary>
+    public static JSValue ReflectGet(Isolate isolate, JSValue target, JSValue obj, JSValue key) =>
+        KeyedLoadIC.TryLoadGenericFast(isolate, obj, key, out JSValue value)
+            ? value
+            : MaglevCalls.CallWithValues2(isolate, target, JSValue.Undefined, obj, key, (int)ConvertReceiverMode.Any);
+
+    public static JSValue ReflectHas(Isolate isolate, JSValue target, JSValue obj, JSValue key) =>
+        KeyedHasIC.TryHasGenericFast(isolate, obj, key, out bool found)
+            ? JSValue.FromBoolean(found)
+            : MaglevCalls.CallWithValues2(isolate, target, JSValue.Undefined, obj, key, (int)ConvertReceiverMode.Any);
+
+    public static JSValue NumberIsNaN(Isolate isolate, JSValue value) =>
+        value.IsNumber && double.IsNaN(value._num) ? JSValue.True : JSValue.False;
 
     public static JSValue RegExpPrototypeTest(Isolate isolate, JSValue target, JSValue receiver, JSValue str)
     {

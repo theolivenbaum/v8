@@ -2079,6 +2079,35 @@ public static partial class BuiltinsArray
     }
 
     /// <summary>
+    /// %ArrayIteratorPrototype%.next for an iterator over the values of a
+    /// JSArray with fast elements, called in the builtin's realm.
+    /// </summary>
+    internal static bool TryFastIteratorNext(Isolate isolate, JSFunction next, JSValue receiver, out JSValue result)
+    {
+        result = default;
+        if (receiver._obj is not { InstanceType: InstanceType.JSArrayIteratorType } o) return false;
+        JSArrayIterator iterator = Unsafe.As<JSArrayIterator>(o);
+        if (iterator.Kind != IterationKind.Values || iterator.IteratedObject._obj.AsJSArray() is not { } array ||
+            !ReferenceEquals(next.Context.NativeContext, isolate.Context?.NativeContext))
+        {
+            return false;
+        }
+        double index = iterator.NextIndex._num;
+        if (!(index < uint.MaxValue)) return false;
+        uint index32 = (uint)index;
+        if (index32 >= (uint)array.Length.Number)
+        {
+            result = SetDone(isolate, iterator, uint.MaxValue);
+            return true;
+        }
+        JSValue value = TryLoadFastElement(isolate, array, index32, out bool loaded);
+        if (!loaded) return false;
+        iterator.NextIndex = JSValue.FromNumber(index32 + 1.0);
+        result = ArrayBuiltinsUtils.CreateIterResultObject(isolate, value, false);
+        return true;
+    }
+
+    /// <summary>
     /// set_done: the iterator never produces values again (V8 moves the index
     /// to the kind's maximum instead of clearing [[IteratedObject]]).
     /// </summary>

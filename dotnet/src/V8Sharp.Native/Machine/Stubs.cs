@@ -22,22 +22,24 @@ public static unsafe partial class Machine
                 return test == 0 ? stub : stub with { Address = test };
             }
         bool keyed = method.Name == nameof(Baseline.BaselineBuiltins.GetKeyedPropertySlow);
-        if (stub.Address == 0 || !keyed && method.Name != nameof(Maglev.MaglevBuiltins.LoadICMegamorphic)) return stub;
+        bool named = method.Name == nameof(Baseline.BaselineBuiltins.GetNamedPropertySlow);
+        if (stub.Address == 0 || !keyed && !named && method.Name != nameof(Maglev.MaglevBuiltins.LoadICMegamorphic)) return stub;
         lock (s_withLoads)
         {
-            if (!s_withLoads.TryGetValue(stub.Address, out nint address)) s_withLoads[stub.Address] = address = GenerateLoad(stub.Address, keyed);
+            if (!s_withLoads.TryGetValue(stub.Address, out nint address)) s_withLoads[stub.Address] = address = GenerateLoad(stub.Address, keyed, keyed || named ? 4 : 5);
             return address == 0 ? stub : stub with { Address = address };
         }
     }
 
-    /// <summary>(isolate, vector, slot, receiver, key) or (isolate, vector, slot, receiver, cache, name). Changes rax, r10 and r11 only.</summary>
-    static nint GenerateLoad(nint helper, bool keyed)
+    /// <summary>(isolate, vector, slot, receiver, key) or (isolate, vector, slot, receiver, cache, name).</summary>
+    static nint GenerateLoad(nint helper, bool keyed, int nameArgument)
     {
         var m = new Masm();
         Assembler a = m.A;
-        int o = Masm.Arguments[3], name = Masm.Windows ? Reg64.Rax : Masm.Arguments[keyed ? 4 : 5], x = Masm.Scratch, y = Masm.Scratch2;
-        Label slow = m.NewLabel(), constant = m.NewLabel(), fields = m.NewLabel();
-        if (Masm.Windows) m.Load(name, Masm.StackPointer, keyed ? 40 : 48);
+        int o = Masm.Arguments[3], name = Masm.Windows ? Reg64.Rax : Masm.Arguments[nameArgument], x = Masm.Scratch, y = Masm.Scratch2;
+        Label slow = m.NewLabel(), constant = m.NewLabel(), fields = m.NewLabel(), element = m.NewLabel(), special = m.NewLabel();
+        if (Masm.Windows) m.Load(name, Masm.StackPointer, 8 + 8 * nameArgument);
+        if (keyed) { m.Test(name, 1); m.Jump(Cond.NotZero, element); }
         CheckReceiver(m, o, slow);
         m.LoadHeap(y, o, Layout.JSReceiver_Map);
         a.Leal(Reg.r10, new Operand(Reg.r11, 0, (Reg)name, ScaleFactor.times_1));
@@ -53,6 +55,8 @@ public static unsafe partial class Machine
         m.CompareImmediate(y, 0);
         m.Jump(Cond.Equal, constant);
         m.Jump(Cond.Less, fields);
+        m.Test(y, 1);
+        m.Jump(Cond.NotZero, special);
         a.Addl(Reg.r11, (Reg)o);
         m.LoadHeap(Masm.Result, y, 0);
         a.Ret();
@@ -67,6 +71,110 @@ public static unsafe partial class Machine
         m.Bind(slow);
         m.Immediate64(x, helper);
         a.Jmp(Reg.r10);
+
+        m.Bind(special);
+        Label getter = m.NewLabel(), call = m.NewLabel();
+        m.CompareImmediate(y, LoadEntry.kUnlessInDictionary);
+        m.Jump(Cond.NotEqual, getter);
+        // NameDictionary::FindEntry in the dictionary, the last of the fields; rdi is the value if it is not there.
+        {
+            Label probe = m.NewLabel(), found = m.NewLabel(), missing = m.NewLabel(), leave = m.NewLabel();
+            Operand Heap(Reg p, int at) => new(Reg.r14, at, p, ScaleFactor.times_1);
+            a.Pushq(Reg.rsi); a.Pushq(Reg.rdx); a.Pushq(Reg.rdi);
+            a.Movl(Reg.r11, Heap((Reg)name, Layout.NameDictionary__hashField));
+            a.Movl(Reg.rdi, new Operand(Reg.r10, 12));
+            a.Movl(Reg.r10, Heap((Reg)o, Layout.JSObject__fields));
+            a.Testl(Reg.r11, 1); m.Jump(Cond.NotZero, leave);
+            a.Movl(Reg.rdx, Heap(Reg.r10, 4));
+            a.Testl(Reg.rdx, Reg.rdx); m.Jump(Cond.Equal, leave);
+            a.Leaq(Reg.r10, new Operand(Reg.r10, 4, Reg.rdx, ScaleFactor.times_4));
+            a.Movl(Reg.r10, Heap(Reg.r10, 0));
+            a.Testl(Reg.r10, Reg.r10); m.Jump(Cond.Equal, leave);
+            a.Movzxwl(Reg.rdx, Heap(Reg.r10, 0));
+            a.Cmpl(Reg.rdx, Layout.NameDictionary__Type); m.Jump(Cond.NotEqual, leave);
+            a.Movl(Reg.rsi, Heap(Reg.r10, Layout.NameDictionary__keys));
+            a.Movl(Reg.rdx, Heap(Reg.rsi, 4));
+            a.Subl(Reg.rdx, 1);
+            a.Leaq(Reg.rsi, Heap(Reg.rsi, 8));
+            // (On Windows the name is in rax: it goes to the dictionary's register, the dictionary onto the stack.)
+            a.Pushq(Reg.r10);
+            a.Movl(Reg.r10, (Reg)name);
+            a.Movl(Reg.rax, Reg.r11); a.Shrl(Reg.rax, Name.HashShift);
+            a.Movl(Reg.r11, 1);
+            m.Bind(probe);
+            a.Andl(Reg.rax, Reg.rdx);
+            a.Cmpl(Reg.r10, new Operand(Reg.rsi, 0, Reg.rax, ScaleFactor.times_4)); m.Jump(Cond.Equal, found);
+            a.Cmpl(new Operand(Reg.rsi, 0, Reg.rax, ScaleFactor.times_4), 0); m.Jump(Cond.Equal, missing);
+            a.Addl(Reg.rax, Reg.r11); a.Addl(Reg.r11, 1);
+            m.Jump(probe);
+            m.Bind(found);
+            a.Popq(Reg.rsi);
+            a.Movl(Reg.rdx, Heap(Reg.rsi, Layout.NameDictionary__details)); a.Leaq(Reg.rdx, Heap(Reg.rdx, 8));
+            a.Testl(new Operand(Reg.rdx, 0, Reg.rax, ScaleFactor.times_4), 1);
+            m.Jump(Cond.NotZero, leave);
+            a.Movl(Reg.rdx, Heap(Reg.rsi, Layout.NameDictionary__values)); a.Leaq(Reg.rdx, Heap(Reg.rdx, 8));
+            a.Movl(Reg.rax, new Operand(Reg.rdx, 0, Reg.rax, ScaleFactor.times_4));
+            a.Popq(Reg.rdi); a.Popq(Reg.rdx); a.Popq(Reg.rsi);
+            a.Ret();
+            m.Bind(missing);
+            a.Addq(Reg.rsp, 8);
+            a.Cmpl(Reg.rdi, (int)JSValue.TheHole._v); m.Jump(Cond.Equal, leave);
+            a.Movl(Reg.rax, Reg.rdi);
+            a.Popq(Reg.rdi); a.Popq(Reg.rdx); a.Popq(Reg.rsi);
+            a.Ret();
+            m.Bind(leave);
+            a.Popq(Reg.rdi); a.Popq(Reg.rdx); a.Popq(Reg.rsi);
+            m.Jump(slow);
+        }
+
+        // A call keeps no registers, unlike helpers.
+        m.Bind(getter);
+        m.Load(x, x, 12);
+        m.CompareImmediate(y, LoadEntry.kGetter);
+        m.Jump(Cond.Equal, call);
+        m.LoadHeap(x, x, Layout.AccessorPair_Getter);
+        m.Test(x, 1); m.Jump(Cond.NotZero, slow);
+        m.CompareImmediate(x, 0); m.Jump(Cond.Equal, slow);
+        m.LoadHeap16(y, x, 0);
+        m.CompareImmediate(y, Layout.JSFunction__Type); m.Jump(Cond.Below, slow);
+        m.CompareImmediate(y, Layout.JSFunction__Last); m.Jump(Cond.Above, slow);
+        m.Bind(call);
+        a.Pushq(Reg.rbx); a.Pushq(Reg.r12); a.Pushq(Reg.r15);
+        a.Subq(Reg.rsp, 16);
+        a.Movq(new Operand(Reg.rsp, 0), (Reg)o);
+        a.Movl(Reg.rdi, Reg.r10);
+        a.Xorl(Reg.rsi, Reg.rsi);
+        m.Call(CallAnyStub);
+        a.Addq(Reg.rsp, 16);
+        a.Popq(Reg.r15); a.Popq(Reg.r12); a.Popq(Reg.rbx);
+        a.Ret();
+
+        // KeyedLoadICGeneric's GenericElementLoad: tagged elements within the bounds of an array or an ordinary object.
+        if (keyed)
+        {
+            Label bounded = m.NewLabel();
+            m.Bind(element);
+            a.Movl(Reg.r11, (Reg)name);
+            a.Sarl(Reg.r11, 1);
+            m.Test(o, 1); m.Jump(Cond.NotZero, slow);
+            m.CompareImmediate(o, 0); m.Jump(Cond.Equal, slow);
+            m.LoadHeap16(x, o, 2);
+            m.CompareImmediate(x, (int)InstanceType.JSObjectType); m.Jump(Cond.Equal, bounded);
+            m.CompareImmediate(x, (int)InstanceType.JSArrayType); m.Jump(Cond.NotEqual, slow);
+            m.LoadHeapFloat(Masm.FloatScratch, o, Layout.JSArray__length);
+            m.FloatToInt(x, Masm.FloatScratch);
+            m.Compare(y, x); m.Jump(Cond.AboveEqual, slow);
+            m.Bind(bounded);
+            m.LoadHeap(x, o, Layout.JSObject_Elements);
+            a.Movzxwl(Reg.rax, new Operand(Reg.r14, 0, Reg.r10, ScaleFactor.times_1)); a.Cmpl(Reg.rax, Layout.FixedArray__Type); m.Jump(Cond.NotEqual, slow);
+            m.LoadHeap(x, x, Layout.FixedArray__data);
+            a.Cmpl(Reg.r11, new Operand(Reg.r14, 4, Reg.r10, ScaleFactor.times_1)); m.Jump(Cond.AboveEqual, slow);
+            a.Leaq(Reg.r10, new Operand(Reg.r10, 8, Reg.r11, ScaleFactor.times_4));
+            a.Movl(Reg.r11, new Operand(Reg.r14, 0, Reg.r10, ScaleFactor.times_1));
+            a.Cmpl(Reg.r11, (int)JSValue.TheHole._v); m.Jump(Cond.Equal, slow);
+            a.Movl(Reg.rax, Reg.r11);
+            a.Ret();
+        }
         return m.Finish();
     }
 

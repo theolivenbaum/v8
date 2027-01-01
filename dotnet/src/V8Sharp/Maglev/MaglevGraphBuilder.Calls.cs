@@ -639,6 +639,28 @@ public sealed partial class MaglevGraphBuilder
                     return CallReduced("ArrayShift", [GetConstant(target), receiver], NodeType.kUnknown, OpProperties.kGenericCall);
                 case Builtin.ArrayPrototypePop:
                     return TryReduceArrayPrototypePop(receiver);
+                case Builtin.ArrayIteratorPrototypeNext:
+                    return CallWithFastPathOn("ArrayIteratorNext", target, receiver, [], 0);
+                case Builtin.MapPrototypeGet:
+                    return CallWithFastPathOn("MapGet", target, receiver, args, 1);
+                case Builtin.MapPrototypeHas:
+                    return CallWithFastPathOn("MapHas", target, receiver, args, 1);
+                case Builtin.SetPrototypeHas:
+                    return CallWithFastPathOn("SetHas", target, receiver, args, 1);
+                case Builtin.WeakMapPrototypeGet:
+                    return CallWithFastPathOn("WeakMapGet", target, receiver, args, 1);
+                case Builtin.WeakMapPrototypeHas:
+                    return CallWithFastPathOn("WeakMapHas", target, receiver, args, 1);
+                case Builtin.ObjectPrototypeHasOwnProperty:
+                    return CallWithFastPathOn("HasOwnProperty", target, receiver, args, 1);
+                case Builtin.StringPrototypeCodePointAt:
+                    return CallWithFastPathOn("StringCodePointAt", target, receiver, args, 1);
+                case Builtin.ReflectGet:
+                    return args.Length == 2 ? CallReduced("ReflectGet", [GetConstant(target), args[0], args[1]], NodeType.kUnknown, OpProperties.kGenericCall) : null;
+                case Builtin.ReflectHas:
+                    return args.Length == 2 ? CallReduced("ReflectHas", [GetConstant(target), args[0], args[1]], NodeType.kUnknown, OpProperties.kGenericCall) : null;
+                case Builtin.NumberIsNaN:
+                    return args.Length == 1 ? CallReduced("NumberIsNaN", [args[0]], NodeType.kBoolean) : null;
                 case Builtin.MathPow:
                     if (args.Length < 2) return null;
                     return Float64Binary(Opcode.Float64Exponentiate, GetFloat64(args[0]), GetFloat64(args[1]));

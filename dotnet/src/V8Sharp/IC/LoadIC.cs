@@ -922,6 +922,17 @@ public sealed class KeyedLoadIC : IC
         return GenericPropertyLoad(isolate, vector, slot, receiver, name, key, useStubCache);
     }
 
+    /// <summary><see cref="LoadGeneric"/>'s case of an internalized name on an ordinary object, for Reflect.get.</summary>
+    internal static bool TryLoadGenericFast(Isolate isolate, JSValue obj, JSValue key, out JSValue result)
+    {
+        if (key._obj.AsJSString() is { IsInternalized: true } name && obj._obj.AsJSObject() is { } receiver)
+        {
+            return TryLoadGenericFast(receiver, name, useStubCache: false, out result);
+        }
+        result = default;
+        return false;
+    }
+
     /// <summary>
     /// KeyedLoadICGeneric's common case in one method (V8's is one stub): an
     /// internalized string that is no array index, read from an ordinary
@@ -1500,7 +1511,7 @@ public static class KeyedHasIC
     /// that is no array index looked up along a prototype chain of plain
     /// descriptors and dictionaries, and an element in bounds. False for the rest.
     /// </summary>
-    static bool TryHasGenericFast(Isolate isolate, JSValue obj, JSValue key, out bool found)
+    internal static bool TryHasGenericFast(Isolate isolate, JSValue obj, JSValue key, out bool found)
     {
         found = false;
         if (obj._obj.AsJSObject() is not { } holder) return false;

@@ -315,9 +315,14 @@ public static class MachineHooks
     public static Func<Isolate, int>? RegisterTop;
     /// <summary>
     /// A load that machine code may repeat by itself for the name and the map: the value in this storage index,
-    /// or, if it is negative, the value given, until <see cref="LoadsChanged"/>.
+    /// or, if it is negative, what it says of the value given, until <see cref="LoadsChanged"/>.
     /// </summary>
     public static Action<Isolate, Name, Map, int, JSValue>? CacheLoad;
+    /// <summary>
+    /// The value is the property's; that of objects whose own dictionary does not have it; what calling it returns; what
+    /// calling the getter of this pair returns. (Objects with a dictionary and no value: only if the dictionary has it.)
+    /// </summary>
+    public const int kConstant = -1, kUnlessInDictionary = -2, kGetter = -3, kAccessorPair = -4;
     public static Action? LoadsChanged;
     /// <summary>RegExp.prototype.test of an unmodified regexp ran here; machine code may do it the next time.</summary>
     public static Action<Isolate, JSRegExp>? RegExpTested;

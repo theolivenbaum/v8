@@ -108,6 +108,17 @@ public sealed partial class MaglevGraphBuilder
         return CallReduced(name, [GetConstant(target), receiver, args[0]], type, OpProperties.kGenericCall);
     }
 
+    /// <summary>
+    /// The same for builtins with <paramref name="count"/> arguments. V8 reduces
+    /// these to nodes of their own (TryReduceArrayIteratorPrototypeNext, TryReduceMapPrototypeGet ...);
+    /// here the helper has the builtin's fast path and no frame or arguments to build.
+    /// </summary>
+    ValueNode? CallWithFastPathOn(string name, JSFunction target, ValueNode receiver, ValueNode[] args, int count)
+    {
+        if (args.Length != count || receiver.Representation != ValueRepresentation.kTagged) return null;
+        return CallReduced(name, [GetConstant(target), receiver, .. args], NodeType.kUnknown, OpProperties.kGenericCall);
+    }
+
     static readonly Dictionary<string, MethodInfo> s_reducedBuiltins = LoadBuiltins(typeof(MaglevReducedBuiltins));
 
     ValueNode CallReduced(string name, ValueNode[] inputs, NodeType type, OpProperties properties = OpProperties.kNone)
