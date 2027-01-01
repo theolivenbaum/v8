@@ -421,6 +421,7 @@ public sealed class Assembler
 
     public void Movsd(XMMRegister dst, Operand src) => SseM(0xF2, (int)dst, src, 0x10);
     public void Movsd(Operand dst, XMMRegister src) => SseM(0xF2, (int)src, dst, 0x11);
+    public void Movupd(Operand dst, XMMRegister src) => SseM(0x66, (int)src, dst, 0x11);
     public void Movss(XMMRegister dst, Operand src) => SseM(0xF3, (int)dst, src, 0x10);
     public void Movss(Operand dst, XMMRegister src) => SseM(0xF3, (int)src, dst, 0x11);
     /// <summary>cvtss2sd: float -> double.</summary>

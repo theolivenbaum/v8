@@ -237,5 +237,13 @@ sealed class Masm
     public void Leave() { A.Movq(Reg.rsp, Reg.rbp); A.Popq(Reg.rbp); A.Ret(); }
     public void MoveStack(int by) { if (by < 0) A.Subq(Reg.rsp, -by); else A.Addq(Reg.rsp, by); }
 
+    /// <summary>Zeroes [b + from, b + to), a multiple of 8 bytes.</summary>
+    public void Clear(int b, int from, int to)
+    {
+        A.Xorpd(X(FloatScratch), X(FloatScratch));
+        for (; to - from >= 16; from += 16) A.Movupd(new Operand(R(b), from), X(FloatScratch));
+        if (from < to) A.Movsd(new Operand(R(b), from), X(FloatScratch));
+    }
+
     public nint Finish() => V8Sharp.Codegen.ExecutableMemory.Add(A.Code);
 }

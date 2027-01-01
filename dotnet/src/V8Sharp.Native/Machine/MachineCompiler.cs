@@ -67,7 +67,7 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
     uint _locked, _temps;
     int _pos, _slots, _outgoing;
     bool _again;
-    int _saveSlots;                                     // the first of 32 slots for deferred calls, or -1
+    readonly int[] _saveSlots = new int[32];            // where deferred calls save the registers, or -1
     Label _epilogue;
     BasicBlock? _next;
     List<Action> _deferred = [];
@@ -510,7 +510,7 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
         _ = new Masm();
         _notes.Clear();
         _again = false;
-        _slots = 0; _outgoing = Masm.ShadowSpace; _saveSlots = -1;
+        _slots = 0; _outgoing = Masm.ShadowSpace; Array.Fill(_saveSlots, -1);
         _deferred = []; _exits = []; _sites = []; _points = []; _pointOf = []; _speculation = [];
         _maxScratch = 0;
         foreach (Val v in _vals.Values) { v.Reg = -1; v.Slot = -1; }
@@ -523,6 +523,9 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
         _.Enter();
         int frame = _.ReserveFrame();
         Prologue();
+        Label clear = _.NewLabel(), cleared = _.NewLabel();
+        _.Jump(clear);
+        _.Bind(cleared);
         for (int i = 0; i < _blocks.Count; i++)
         {
             BasicBlock b = _blocks[i];
@@ -562,8 +565,13 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
             _.Call(Machine.DeoptStub);
             _.Jump(_epilogue);
         }
-        int size = 40 + 8 * _slots + _outgoing;
-        _.PatchFrame(frame, size + 15 & ~15);
+        int size = 40 + 8 * _slots + _outgoing + 15 & ~15;
+        _.PatchFrame(frame, size);
+        // The collector looks at every slot, and one that is not written yet would keep alive whatever an
+        // earlier call left there (Maglev's prologue clears the tagged slots too).
+        _.Bind(clear);
+        _.Clear(Masm.FramePointer, -size, MachineFrame.kFirstSlot + 8);
+        _.Jump(cleared);
     }
 
     /// <summary>The registers at a block's start, as its first edge decided.</summary>

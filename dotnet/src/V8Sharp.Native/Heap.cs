@@ -503,19 +503,34 @@ public static unsafe partial class Ref
         return last;
     }
 
+    /// <summary>Diagnosis, with V8SHARP_TRACE_GC=roots: what each kind of root keeps alive that the ones before it did not.</summary>
+    static readonly bool s_traceRoots = Environment.GetEnvironmentVariable("V8SHARP_TRACE_GC") == "roots";
+    static long s_reached;
+    static void Reached(string by)
+    {
+        if (!s_traceRoots) return;
+        long before = s_reached;
+        Trace();
+        if (s_reached - before > 20000) Console.Error.WriteLine($"  [{s_reached - before} objects from {by}]");
+    }
+
     static void MarkRoots()
     {
+        s_reached = 0;
         s_holder = 0;
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var (array, used) in s_registerStacks)
         {
             s_marks[array >> 9] |= 1UL << (int)(array >> 3 & 63); // (not through the work list: most of it is unused)
-            uint* p = (uint*)(s_base + array + HeapArray<uint>.kData), end = p + Math.Min(used() + 256, *(int*)(s_base + array + 4));
+            uint* p = (uint*)(s_base + array + HeapArray<uint>.kData), end = p + Math.Min(used(), *(int*)(s_base + array + 4));
             for (; p < end; p++) if ((*p & 1) == 0) MarkCandidate(*p);
         }
-        foreach (uint p in s_permanent) Mark(p);
+        Reached("the register stack");
+        foreach (uint p in s_permanent) { Mark(p); if (s_traceRoots) Reached($"permanent {p:x} {Name(p)}"); }
         s_moreRoots?.Invoke();
+        Reached("machine state");
         foreach (FieldInfo f in s_statics!) TraceObject(f.GetValue(null));
+        Reached("statics");
         double statics = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
         for (int i = 0; i < t_localCount; i++) TraceObject(t_locals![i]);
         // Most of what is new was a helper on the stack: let .NET say which are gone.
@@ -530,12 +545,15 @@ public static unsafe partial class Ref
             if (h.Target is not { } x) { h.Free(); continue; }
             s_tracked[kept++] = h;
             TraceObject(x);
+            if (s_traceRoots) Reached("tracked " + x.GetType());
         }
         s_tracked.RemoveRange(kept, s_tracked.Count - kept);
         foreach (object x in s_newBoxes) TraceObject(x);
         s_newBoxes.Clear();
+        Reached("boxes");
         double tracked = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
         Platform.IterateStack(&ScanStack);
+        Reached("the stack");
         if (s_trace) Console.Error.WriteLine($"statics {statics:F2} tracked {tracked:F2} stack {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2}");
         do Trace(); while (MarkEphemerons());
     }
@@ -577,6 +595,7 @@ public static unsafe partial class Ref
         {
             byte* o = s_base + p;
             s_holder = p;
+            s_reached++;
             uint type = *(ushort*)o;
             if (type == arrayType)
             {

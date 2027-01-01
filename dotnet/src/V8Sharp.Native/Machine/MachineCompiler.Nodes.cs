@@ -265,7 +265,7 @@ sealed unsafe partial class MachineCompiler
         return output >= 0 ? used & ~(1u << output) : used;
     }
 
-    int SaveSlot(int r) { if (_saveSlots < 0) { _saveSlots = _slots; _slots += 32; } return Loc.OffsetOf(_saveSlots + r); }
+    int SaveSlot(int r) { if (_saveSlots[r] < 0) _saveSlots[r] = _slots++; return Loc.OffsetOf(_saveSlots[r]); }
 
     /// <summary>
     /// A call out of line that leaves the registers as they are, except for its result. The arguments are

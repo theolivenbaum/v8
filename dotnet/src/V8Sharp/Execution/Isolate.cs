@@ -169,7 +169,8 @@ public sealed partial class Isolate
         RegisterStack = GC.AllocateArray<JSValue>(Math.Min(kRegisterStackSize, RegisterStackLimit + 1024), pinned: true);
 #if V8SHARP_NATIVE_HEAP
         Ref.Enable();
-        Ref.AddRegisterStack(RegisterStack, () => Math.Max(RegisterStackTop, RegisterStackDirtyEnd));
+        // (What returned frames left above the top is garbage.)
+        Ref.AddRegisterStack(RegisterStack, () => RegisterStackTop);
 #endif
         InitializeInterpreter();
     }
