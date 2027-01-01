@@ -15,7 +15,7 @@ namespace V8Sharp.Objects;
 public readonly struct JSValue : IEquatable<JSValue>
 {
 #if V8SHARP_NATIVE_HEAP
-    readonly uint _v;
+    internal readonly uint _v;
     /// <summary>For the code generators that know the managed format only; they do not run on this heap.</summary>
     internal long _bits => throw new NotSupportedException();
     JSValue(uint v) => _v = v;
@@ -25,6 +25,13 @@ public readonly struct JSValue : IEquatable<JSValue>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => NativeValue.Object(_v);
+    }
+
+    /// <summary>The object of a slot that never holds a Smi.</summary>
+    internal HeapObject? _ref
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => NativeValue.Reference(_v);
     }
 
     internal double _num
@@ -103,6 +110,12 @@ public readonly struct JSValue : IEquatable<JSValue>
     public bool IsIdenticalTo(in JSValue other) => _v == other._v || (_v & other._v & 1) == 0 && NativeValue.SameNumber(_v, other._v);
 #else
     internal readonly HeapObject? _obj;
+    /// <summary>The object of a slot that never holds a Smi (the native format need not test for one).</summary>
+    internal HeapObject? _ref
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _obj;
+    }
     /// <summary>
     /// The number payload as its bit pattern. A long rather than a double
     /// field: the System V x64 ABI has no callee-saved XMM registers, so the
@@ -232,12 +245,21 @@ public readonly struct JSValue : IEquatable<JSValue>
     }
 #endif
 
+#if V8SHARP_NATIVE_HEAP
+    public bool IsNull { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => _v == NativeValue.Address(Oddball.Null); }
+    public bool IsNullOrUndefined { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => _v == 0 || _v == NativeValue.Address(Oddball.Null); }
+    public bool IsTrue { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => _v == NativeValue.Address(Oddball.True); }
+    public bool IsFalse { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => _v == NativeValue.Address(Oddball.False); }
+    public bool IsBoolean => IsTrue || IsFalse;
+    public bool IsTheHole { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => _v == NativeValue.Address(Oddball.TheHole); }
+#else
     public bool IsNull => ReferenceEquals(_obj, Oddball.Null);
     public bool IsNullOrUndefined => _obj is null || ReferenceEquals(_obj, Oddball.Null);
     public bool IsTrue => ReferenceEquals(_obj, Oddball.True);
     public bool IsFalse => ReferenceEquals(_obj, Oddball.False);
     public bool IsBoolean => ReferenceEquals(_obj, Oddball.True) || ReferenceEquals(_obj, Oddball.False);
     public bool IsTheHole => ReferenceEquals(_obj, Oddball.TheHole);
+#endif
 
 #if !V8SHARP_NATIVE_HEAP
     public bool IsNumber
@@ -390,7 +412,7 @@ public readonly struct JSValue : IEquatable<JSValue>
     internal T UncheckedAs<T>() where T : HeapObject
     {
         Debug.Assert(_obj is T);
-        return Unsafe.As<T>(_obj!);
+        return Unsafe.As<T>(_ref!);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

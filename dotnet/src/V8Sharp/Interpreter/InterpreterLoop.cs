@@ -13,6 +13,8 @@ using System.Runtime.InteropServices;
 using V8Sharp.IC;
 using V8Sharp.Runtime;
 using static V8Sharp.Interpreter.Operands;
+using BOF = V8Sharp.Interpreter.BinaryOperationFeedback;
+using COF = V8Sharp.Interpreter.CompareOperationFeedback;
 
 namespace V8Sharp.Interpreter;
 
@@ -64,6 +66,13 @@ public static partial class InterpreterExecution
         bool stepped = false;
         JSValue called;
         int callLength;
+#if V8SHARP_NATIVE_HEAP
+        // The native format's fast paths work on the 32-bit words of two Smis (2i + 1) and leave every
+        // other case to the handlers: RyuJIT stops inlining in a method of this size, and then even
+        // `_obj` and `_num` are calls. Bit i: feedback i (TypeIndex) already covers Smis.
+        const uint NativeBinarySmi = 31u << (int)BOF.TypeIndex.SignedSmall | 1u << (int)BOF.TypeIndex.Any;
+        const uint NativeCompareSmi = 15u << (int)COF.TypeIndex.SignedSmall | 1u << (int)COF.TypeIndex.Any;
+#endif
         // A call or return run in this loop (InterpreterInlineCalls) switches
         // frames by updating {st} and reloading the locals here.
         goto start;
@@ -486,6 +495,17 @@ public static partial class InterpreterExecution
                 // ---- Compare operations -------------------------------------------------------------------------------
                 case Bytecode.TestEqual:
                 {
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) & acc._v & 1) != 0 && (NativeCompareSmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        bool yes = Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) == acc._v;
+                        acc = yes ? JSValue.True : JSValue.False;
+                        ip = ref Unsafe.Add(ref ip, 3);
+                        if (ip == (byte)Bytecode.JumpIfFalse) ip = ref Unsafe.Add(ref ip, yes ? 2 : Unsafe.Add(ref ip, 1));
+                        continue;
+                    }
+#endif
+#if !V8SHARP_NATIVE_HEAP
                     JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance &&
                         NumberCompareFeedbackCovered(Unsafe.Add(ref ip, 1 + S), lhs._num, acc._num))
@@ -494,12 +514,24 @@ public static partial class InterpreterExecution
                         ip = ref Unsafe.Add(ref ip, 2 + S);
                         continue;
                     }
+#endif
                     acc = TestEqual<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     continue;
                 }
                 case Bytecode.TestEqualStrict:
                 {
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) & acc._v & 1) != 0 && (NativeCompareSmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        bool yes = Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) == acc._v;
+                        acc = yes ? JSValue.True : JSValue.False;
+                        ip = ref Unsafe.Add(ref ip, 3);
+                        if (ip == (byte)Bytecode.JumpIfFalse) ip = ref Unsafe.Add(ref ip, yes ? 2 : Unsafe.Add(ref ip, 1));
+                        continue;
+                    }
+#endif
+#if !V8SHARP_NATIVE_HEAP
                     JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance &&
                         NumberCompareFeedbackCovered(Unsafe.Add(ref ip, 1 + S), lhs._num, acc._num))
@@ -508,6 +540,7 @@ public static partial class InterpreterExecution
                         ip = ref Unsafe.Add(ref ip, 2 + S);
                         continue;
                     }
+#endif
                     acc = TestEqualStrict<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     continue;
@@ -517,6 +550,20 @@ public static partial class InterpreterExecution
                 case Bytecode.TestLessThanOrEqual:
                 case Bytecode.TestGreaterThanOrEqual:
                 {
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) & acc._v & 1) != 0 && (NativeCompareSmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        int l = (int)Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))), r = (int)acc._v;
+                        bool yes = ip == (byte)Bytecode.TestLessThan ? l < r : ip == (byte)Bytecode.TestGreaterThan ? l > r : ip == (byte)Bytecode.TestLessThanOrEqual ? l <= r : l >= r;
+                        acc = yes ? JSValue.True : JSValue.False;
+                        ip = ref Unsafe.Add(ref ip, 3);
+                        if (ip == (byte)Bytecode.JumpIfFalse) ip = ref Unsafe.Add(ref ip, yes ? 2 : Unsafe.Add(ref ip, 1));
+                        continue;
+                    }
+#endif
+#if V8SHARP_NATIVE_HEAP
+                    acc = Relational<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#else
                     // The four relational comparisons share one case, so the number
                     // path is inlined once (every inlined call site costs RyuJIT
                     // locals, and the loop is at its limit): TestLessThan ..
@@ -537,6 +584,7 @@ public static partial class InterpreterExecution
                         // Also numbers whose feedback changes (Relational updates it).
                         acc = Relational<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     }
+#endif
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     continue;
                 }
@@ -801,6 +849,19 @@ public static partial class InterpreterExecution
 
                 // ---- Unary operators ------------------------------------------------------------------------------
                 case Bytecode.Inc:
+#if V8SHARP_NATIVE_HEAP
+                    if ((acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 1) & 1) != 0)
+                    {
+                        long sum = (long)(int)acc._v + 2;
+                        if (sum == (int)sum)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)(int)sum);
+                            ip = ref Unsafe.Add(ref ip, 2);
+                            goto starLookahead;
+                        }
+                    }
+#endif
+#if !V8SHARP_NATIVE_HEAP
                     if (acc._obj == NumberTag.Instance)
                     {
                         byte feedback = Unsafe.Add(ref ip, 1);
@@ -813,11 +874,25 @@ public static partial class InterpreterExecution
                             goto starLookahead;
                         }
                     }
+#endif
                     // Also numbers whose feedback changes (UnaryOp updates it).
                     acc = UnaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2);
                     goto starLookahead;
                 case Bytecode.Dec:
+#if V8SHARP_NATIVE_HEAP
+                    if ((acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 1) & 1) != 0)
+                    {
+                        long sum = (long)(int)acc._v - 2;
+                        if (sum == (int)sum)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)(int)sum);
+                            ip = ref Unsafe.Add(ref ip, 2);
+                            goto starLookahead;
+                        }
+                    }
+#endif
+#if !V8SHARP_NATIVE_HEAP
                     if (acc._obj == NumberTag.Instance)
                     {
                         byte feedback = Unsafe.Add(ref ip, 1);
@@ -830,6 +905,7 @@ public static partial class InterpreterExecution
                             goto starLookahead;
                         }
                     }
+#endif
                     // Also numbers whose feedback changes (UnaryOp updates it).
                     acc = UnaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2);
@@ -850,6 +926,19 @@ public static partial class InterpreterExecution
 
                 // ---- Binary operators with an immediate ---------------------------------------------------------
                 case Bytecode.AddSmi:
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        long sum = (long)(int)acc._v + 2 * (sbyte)Unsafe.Add(ref ip, 1);
+                        if (sum == (int)sum)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)(int)sum);
+                            ip = ref Unsafe.Add(ref ip, 3);
+                            goto starLookahead;
+                        }
+                    }
+#endif
+#if !V8SHARP_NATIVE_HEAP
                     if (acc._obj == NumberTag.Instance)
                     {
                         byte feedback = Unsafe.Add(ref ip, 1 + S);
@@ -863,11 +952,25 @@ public static partial class InterpreterExecution
                             goto starLookahead;
                         }
                     }
+#endif
                     // Also numbers whose feedback changes (BinarySmiOp updates it).
                     acc = BinarySmiOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     goto starLookahead;
                 case Bytecode.SubSmi:
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        long sum = (long)(int)acc._v - 2 * (sbyte)Unsafe.Add(ref ip, 1);
+                        if (sum == (int)sum)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)(int)sum);
+                            ip = ref Unsafe.Add(ref ip, 3);
+                            goto starLookahead;
+                        }
+                    }
+#endif
+#if !V8SHARP_NATIVE_HEAP
                     if (acc._obj == NumberTag.Instance)
                     {
                         byte feedback = Unsafe.Add(ref ip, 1 + S);
@@ -881,6 +984,7 @@ public static partial class InterpreterExecution
                             goto starLookahead;
                         }
                     }
+#endif
                     // Also numbers whose feedback changes (BinarySmiOp updates it).
                     acc = BinarySmiOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
@@ -898,10 +1002,32 @@ public static partial class InterpreterExecution
                 case Bytecode.ShiftRightSmi:
                 case Bytecode.ShiftRightLogicalSmi:
                 {
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        int x = (int)acc._v, y = (sbyte)Unsafe.Add(ref ip, 1);
+                        long z = ip == (byte)Bytecode.BitwiseAndSmi ? x & (y << 1 | 1)
+                            : ip == (byte)Bytecode.BitwiseOrSmi ? x | y << 1
+                            : ip == (byte)Bytecode.ShiftRightSmi ? x >> (y & 31) | 1
+                            : ip == (byte)Bytecode.ShiftLeftSmi ? ((long)((x >> 1) << (y & 31)) << 1) | 1
+                            : ip == (byte)Bytecode.BitwiseXorSmi ? x ^ y << 1
+                            : ((long)((uint)(x >> 1) >> (y & 31)) << 1) | 1;
+                        if (z == (int)z)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)(int)z);
+                            ip = ref Unsafe.Add(ref ip, 3);
+                            goto starLookahead;
+                        }
+                    }
+#endif
+#if V8SHARP_NATIVE_HEAP
+                    acc = BinarySmiOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#else
                     // One call site for the six operators (InterpreterBitwise.TryAnySmi).
                     JSValue result = InterpreterBitwise.TryAnySmi((Bytecode)ip, acc, Signed<TS>(ref ip, 1),
                         ref Unsafe.Add(ref ip, 1 + S));
                     acc = result._obj is not null ? result : BinarySmiOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#endif
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     continue;
                 }
@@ -909,6 +1035,19 @@ public static partial class InterpreterExecution
                 // ---- Binary operators ----------------------------------------------------------------------
                 case Bytecode.Add:
                 {
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) & acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        long sum = (long)(int)Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) + (int)acc._v - 1;
+                        if (sum == (int)sum)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)(int)sum);
+                            ip = ref Unsafe.Add(ref ip, 3);
+                            goto starLookahead;
+                        }
+                    }
+#endif
+#if !V8SHARP_NATIVE_HEAP
                     JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance)
                     {
@@ -921,6 +1060,7 @@ public static partial class InterpreterExecution
                             goto starLookahead;
                         }
                     }
+#endif
                     // Also numbers whose feedback changes (AddSlow updates it).
                     acc = AddSlow<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
@@ -928,6 +1068,19 @@ public static partial class InterpreterExecution
                 }
                 case Bytecode.Sub:
                 {
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) & acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        long sum = (long)(int)Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) - (int)acc._v + 1;
+                        if (sum == (int)sum)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)(int)sum);
+                            ip = ref Unsafe.Add(ref ip, 3);
+                            goto starLookahead;
+                        }
+                    }
+#endif
+#if !V8SHARP_NATIVE_HEAP
                     JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance)
                     {
@@ -940,6 +1093,7 @@ public static partial class InterpreterExecution
                             goto starLookahead;
                         }
                     }
+#endif
                     // Also numbers whose feedback changes (BinaryOp updates it).
                     acc = BinaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
@@ -947,6 +1101,20 @@ public static partial class InterpreterExecution
                 }
                 case Bytecode.Mul:
                 {
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) & acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        // The untagged left times the doubled right, then the tag; zero may be -0.
+                        long sum = (long)((int)Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) >> 1) * ((int)acc._v - 1) + 1;
+                        if (sum == (int)sum && sum != 1)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)(int)sum);
+                            ip = ref Unsafe.Add(ref ip, 3);
+                            goto starLookahead;
+                        }
+                    }
+#endif
+#if !V8SHARP_NATIVE_HEAP
                     JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     if (lhs._obj == NumberTag.Instance && acc._obj == NumberTag.Instance)
                     {
@@ -959,6 +1127,7 @@ public static partial class InterpreterExecution
                             goto starLookahead;
                         }
                     }
+#endif
                     // Also numbers whose feedback changes (BinaryOp updates it).
                     acc = BinaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
                     ip = ref Unsafe.Add(ref ip, 2 + S);
@@ -976,12 +1145,34 @@ public static partial class InterpreterExecution
                 case Bytecode.ShiftRight:
                 case Bytecode.ShiftRightLogical:
                 {
+#if V8SHARP_NATIVE_HEAP
+                    if (typeof(TS) == typeof(SingleScale) && (Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))) & acc._v & 1) != 0 && (NativeBinarySmi >> Unsafe.Add(ref ip, 2) & 1) != 0)
+                    {
+                        int x = (int)Unsafe.As<JSValue, uint>(ref Unsafe.Subtract(ref Unsafe.Subtract(ref fpSlot, kRegBase), (nint)(sbyte)Unsafe.Add(ref ip, 1))), y = (int)acc._v >> 1;
+                        long z = ip == (byte)Bytecode.BitwiseAnd ? x & (y << 1 | 1)
+                            : ip == (byte)Bytecode.BitwiseOr ? x | y << 1
+                            : ip == (byte)Bytecode.ShiftRight ? x >> (y & 31) | 1
+                            : ip == (byte)Bytecode.ShiftLeft ? ((long)((x >> 1) << (y & 31)) << 1) | 1
+                            : ip == (byte)Bytecode.BitwiseXor ? x ^ y << 1
+                            : ((long)((uint)(x >> 1) >> (y & 31)) << 1) | 1;
+                        if (z == (int)z)
+                        {
+                            acc = Unsafe.BitCast<uint, JSValue>((uint)(int)z);
+                            ip = ref Unsafe.Add(ref ip, 3);
+                            goto starLookahead;
+                        }
+                    }
+#endif
+#if V8SHARP_NATIVE_HEAP
+                    acc = BinaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#else
                     // One call site for the six operators (InterpreterBitwise.TryAny).
                     JSValue lhs = Reg<TS>(ref fpSlot, ref ip, 1);
                     JSValue result = acc._obj == NumberTag.Instance && lhs._obj == NumberTag.Instance
                         ? InterpreterBitwise.TryAny((Bytecode)ip, lhs._num, acc._num, ref Unsafe.Add(ref ip, 1 + S))
                         : default;
                     acc = result._obj is not null ? result : BinaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#endif
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     continue;
                 }

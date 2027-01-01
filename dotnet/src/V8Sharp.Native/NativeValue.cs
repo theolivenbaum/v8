@@ -15,6 +15,12 @@ static class NativeValue
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static HeapObject Object(uint v) { HeapObject o = default; o.Ptr = (v & 1) != 0 ? kTag : v; return o; }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static HeapObject Reference(uint v) { HeapObject o = default; o.Ptr = v; return o; }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsUndefined(JSValue v) => v._v == 0;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsObject<T>(JSValue v, T o) where T : struct, IHeapRef<T> => v._v == o.Ptr;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint Address(HeapObject o) => o.Ptr;
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Double(uint v) => Ref.At<double>(v, kValue);

@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 namespace V8Sharp.Objects;
 
 [CollectionBuilder(typeof(HeapArray), nameof(HeapArray.Create))]
-public unsafe struct HeapArray<T> : IHeapRef<HeapArray<T>> where T : unmanaged
+public unsafe struct HeapArray<T> : IHeapRef<HeapArray<T>>, IReadOnlyList<T> where T : unmanaged
 {
     internal const int kLength = 4, kData = 8;
     public uint Ptr;
@@ -77,6 +77,13 @@ public unsafe struct HeapArray<T> : IHeapRef<HeapArray<T>> where T : unmanaged
     public T[] ToManaged() => AsSpan().ToArray();
 
     public Enumerator GetEnumerator() => new(this);
+    IEnumerator<T> IEnumerable<T>.GetEnumerator()
+    {
+        for (int i = 0; i < Length; i++) yield return this[i];
+    }
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => ((IEnumerable<T>)this).GetEnumerator();
+    int IReadOnlyCollection<T>.Count => Length;
+    T IReadOnlyList<T>.this[int i] => this[i];
     public struct Enumerator(HeapArray<T> a)
     {
         int _i = -1;

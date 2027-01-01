@@ -7,6 +7,7 @@ static class NativeValue
 {
     public static HeapObject? Object(uint v) => throw new NotSupportedException();
     public static uint Address(HeapObject? o) => throw new NotSupportedException();
+    public static HeapObject? Reference(uint v) => throw new NotSupportedException();
     public static double Double(uint v) => throw new NotSupportedException();
     public static uint NewNumber(double d) => throw new NotSupportedException();
     public static bool IsHeapNumber(uint v) => throw new NotSupportedException();

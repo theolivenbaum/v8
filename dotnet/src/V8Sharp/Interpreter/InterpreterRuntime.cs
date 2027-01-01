@@ -28,19 +28,19 @@ public static class InterpreterRuntime
 
     /// <summary>The closure slot of the frame at <paramref name="fp"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static JSFunction FrameFunction(ref JSValue fp) => Unsafe.As<JSFunction>(Unsafe.Add(ref fp, kClosureOffset)._obj!);
+    public static JSFunction FrameFunction(ref JSValue fp) => Unsafe.As<JSFunction>(Unsafe.Add(ref fp, kClosureOffset)._ref!);
 
     /// <summary>The current context slot of the frame at <paramref name="fp"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Context FrameContext(ref JSValue fp) => Unsafe.As<Context>(Unsafe.Add(ref fp, kContextOffset)._obj!);
+    public static Context FrameContext(ref JSValue fp) => Unsafe.As<Context>(Unsafe.Add(ref fp, kContextOffset)._ref!);
 
     /// <summary>The bytecode array slot of the frame at <paramref name="fp"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static BytecodeArray FrameBytecode(ref JSValue fp) => Unsafe.As<BytecodeArray>(Unsafe.Add(ref fp, kBytecodeArrayOffset)._obj!);
+    public static BytecodeArray FrameBytecode(ref JSValue fp) => Unsafe.As<BytecodeArray>(Unsafe.Add(ref fp, kBytecodeArrayOffset)._ref!);
 
     /// <summary>The feedback vector slot of the frame at <paramref name="fp"/> (undefined: none).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static FeedbackVector? FrameFeedbackVector(ref JSValue fp) => Unsafe.As<FeedbackVector?>(Unsafe.Add(ref fp, kFeedbackVectorOffset)._obj);
+    public static FeedbackVector? FrameFeedbackVector(ref JSValue fp) => Unsafe.As<FeedbackVector?>(Unsafe.Add(ref fp, kFeedbackVectorOffset)._ref);
 
     /// <summary>The bytecode offset slot (a raw int) of the frame at <paramref name="fp"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

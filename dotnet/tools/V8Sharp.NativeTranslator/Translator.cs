@@ -224,7 +224,7 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
             if (m is { Name: "ReferenceEquals", ContainingType.SpecialType: SpecialType.System_Object } && a.Any(x => Heap(x.Expression)))
             {
                 Rule("ReferenceEquals");
-                if (NumberTest(a[0].Expression, a[1].Expression) is { } number) return Parse(number, n);
+                if ((NumberTest(a[0].Expression, a[1].Expression) ?? WordTest(a[0].Expression, a[1].Expression)) is { } number) return Parse(number, n);
                 return Parse($"{R}Same({V(a[0].Expression)}, {V(a[1].Expression)})", n);
             }
             if (m is { Name: "As", ContainingType.Name: "Unsafe", TypeArguments: [var to] } && Heap(to))
@@ -278,9 +278,23 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
             : a is IdentifierNameSyntax { Identifier.Text: "_obj" } ? "IsNumber" : $"global::V8Sharp.Objects.NativeValue.IsNumber({V(a)})";
     }
 
+    /// <summary>
+    /// The object of a value against null or another object: a comparison of words. (Two values' objects are
+    /// not: the objects of two Smis are the same tag.)
+    /// </summary>
+    string? WordTest(ExpressionSyntax a, ExpressionSyntax b)
+    {
+        string? Word(ExpressionSyntax x) => x is MemberAccessExpressionSyntax { Name.Identifier.Text: "_obj", Expression: var v } && e.IsValue(model.GetTypeInfo(v).Type) ? V(v).ToString()
+            : x is IdentifierNameSyntax { Identifier.Text: "_obj" } && model.GetSymbolInfo(x).Symbol is { ContainingType: { } t } && e.IsValue(t) ? "this" : null;
+        if (Word(a) is null) (a, b) = (b, a);
+        if (Word(a) is not { } word || Word(b) is not null) return null;
+        Rule("word test");
+        return b.IsKind(SyntaxKind.NullLiteralExpression) ? $"global::V8Sharp.Objects.NativeValue.IsUndefined({word})" : $"global::V8Sharp.Objects.NativeValue.IsObject({word}, {V(b)})";
+    }
+
     public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax n)
     {
-        if (n.RawKind is (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression && NumberTest(n.Left, n.Right) is { } number)
+        if (n.RawKind is (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression && (NumberTest(n.Left, n.Right) ?? WordTest(n.Left, n.Right)) is { } number)
         {
             Rule("number test");
             return Parse((n.IsKind(SyntaxKind.NotEqualsExpression) ? "!" : "") + number, n);
@@ -346,6 +360,8 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
     public override SyntaxNode? VisitIsPatternExpression(IsPatternExpressionSyntax n)
     {
         if (model.GetTypeInfo(n.Expression).Type is not { } type || !Heap(type) && !(MayBox(type) && NamesHeap(n.Pattern))) return base.VisitIsPatternExpression(n);
+        if (n.Pattern is ConstantPatternSyntax { Expression: LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression } none } && WordTest(n.Expression, none) is { } isNull) return Parse(isNull, n);
+        if (n.Pattern is UnaryPatternSyntax { Pattern: ConstantPatternSyntax { Expression: LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression } no } } && WordTest(n.Expression, no) is { } isNot) return Parse("(!" + isNot + ")", n);
         if (Pattern(V(n.Expression).ToString(), type, n.Pattern) is { } s) { Rule("is pattern"); return Parse("(" + s + ")", n); }
         Hazard(n, "pattern on a heap reference: " + n.Pattern.Kind());
         return base.VisitIsPatternExpression(n);
