@@ -1,4 +1,4 @@
-// V8Sharp.NativeHeap [--jit] [--stress N] [--nursery MB] [--runs N] file.js: runs the file, then its run() function.
+// V8Sharp.NativeHeap [--jit] [--stress N] [--nursery MB] [--runs N] [--terminate MS] file.js: runs the file, then its run() function.
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using V8Sharp.Common;
@@ -46,6 +46,13 @@ static unsafe class Program
         Runtime.Call(r[0], r + 1, 1);
         uint name = Str.Intern("run");
         r[0] = Runtime.Globals.ContainsKey(name) ? Runtime.LoadGlobal(name) : Runtime.GetNamed(Runtime.LoadGlobal(Str.Intern("globalThis")), name);
+        if (Option("--terminate", 0) is > 0 and var ms)
+        {
+            using var timer = new Timer(static _ => Runtime.RequestTermination(), null, ms, Timeout.Infinite);
+            long begin = Stopwatch.GetTimestamp();
+            try { Runtime.Call(r[0], r + 1, 1); Console.WriteLine("WRONG: it ended"); return 1; }
+            catch (OperationCanceledException) { Console.WriteLine($"{Path.GetFileName(file)}: terminated after {Stopwatch.GetElapsedTime(begin).TotalMilliseconds:f0} ms, compiles {Jit.Compiles}"); return 0; }
+        }
         var times = new List<double>();
         string? first = null;
         for (int i = 0; i < runs; i++)

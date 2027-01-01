@@ -19,7 +19,7 @@ enum Op
     Cond,                                                   // a comparison, evaluated where it is used; not in a block
     Select,                                                 // a condition as true/false
     CheckSmi, CheckMaps, CheckString, CheckValue, CheckNotHole,
-    LoadField, StoreField, StoreMap, LoadElement, StoreElement,
+    LoadField, LoadPolymorphic, StoreField, StoreMap, LoadElement, StoreElement,
     SmiAdd, SmiSub, SmiMul, SmiAnd, SmiOr, SmiShl, SmiSar,
     Alloc, CharCodeAt, ArrayPush, ArrayPop, ConstructResult,
     CompareNumbers, Arithmetic, TypeOfIs, Concat, StringEqual, InterruptCheck,       // inline for the common case, else a helper that saves the registers
@@ -41,6 +41,7 @@ sealed class Node(Op op, params Node[] inputs)
     public int Imm, Imm2;                                   // offsets, sizes, indices
     public CondKind Cond;
     public MapInfo[]? Maps;
+    public Access[]? Accesses;                              // LoadPolymorphic: by map
     public FunctionInfo? Target;
     public FrameState? State;
     public FrameState? After;                               // a call: the frame to continue in if this code is invalid by the time it returns, or throws
@@ -58,6 +59,10 @@ sealed class Node(Op op, params Node[] inputs)
     public bool IsConst => Op == Op.Const;
     public bool IsSmi => (Type & T.Smi) != 0;
 }
+
+/// <summary>How a property is read from objects of a map (src/maglev: PolymorphicAccessInfo).</summary>
+enum AccessKind { Field, OutOfObject, Constant, Slow }
+readonly record struct Access(AccessKind Kind, int Offset, uint Value, T Type = T.None);
 
 /// <summary>Where a value is: a register (>= 0), a frame slot or a constant.</summary>
 readonly record struct Loc(int Reg, int Slot, uint Value)
@@ -603,10 +608,11 @@ sealed unsafe class GraphBuilder
                 CallDynamic(load, [o]);
                 break;
             }
-            case Bytecode.ModSmi: case Bytecode.Mod: case Bytecode.Div:
+            case Bytecode.Negate: Binary(fb, Op.SmiMul, Acc, Const(unchecked((uint)-2))); break;
+            case Bytecode.ModSmi: case Bytecode.Mod: case Bytecode.Div: case Bytecode.DivSmi:
                 if (fb is null) { Unreached(); return; }
                 if ((fb.Kind & ~(Kind.Smi | Kind.Number | Kind.NotSmiResult)) != 0) throw new NotCompilable("a division of a non-number");
-                Acc = Emit(new Node(Op.Arithmetic, n.Op == Bytecode.ModSmi ? Acc : Get(n.A), n.Op == Bytecode.ModSmi ? Const((uint)n.A << 1) : Acc) { Imm = (int)(n.Op == Bytecode.Div ? Helpers.Div : Helpers.Mod), Imm2 = (int)Op.Phi });
+                Acc = Emit(new Node(Op.Arithmetic, n.Op is Bytecode.ModSmi or Bytecode.DivSmi ? Acc : Get(n.A), n.Op is Bytecode.ModSmi or Bytecode.DivSmi ? Const((uint)n.A << 1) : Acc) { Imm = (int)(n.Op is Bytecode.Div or Bytecode.DivSmi ? Helpers.Div : Helpers.Mod), Imm2 = (int)Op.Phi });
                 break;
             case Bytecode.Add: Binary(fb, Op.SmiAdd, Get(n.A), Acc); break;
             case Bytecode.Sub: Binary(fb, Op.SmiSub, Get(n.A), Acc); break;
@@ -733,6 +739,7 @@ sealed unsafe class GraphBuilder
 
     void Store(Helpers h, Node o, Node key, Node v)
     {
+        if (Jit.Trace && h == Helpers.SetNamed) Console.WriteLine($"[slow store {_f.F.Name}:{_f.Pc} {Str.ToString(key.Value)} maps {string.Join(",", (_env.Maps.GetValueOrDefault(o) ?? []).Select(static m => m.Count + "/" + m.InObject + (m.Folded ? "f" : "")))} feedback {string.Join(",", _f.F.Feedback[_f.Pc]!.Maps.Select(static m => Map.InfoOf(m)).Select(static m => m.Count + "/" + m.InObject + (m.Folded ? "f" : "")))} {(_f.F.Feedback[_f.Pc]!.Megamorphic ? "mega" : "")}]");
         v = Tagged(v);
         FrameState after = StateAfter(resultInAcc: false);
         Effect();
@@ -838,49 +845,52 @@ sealed unsafe class GraphBuilder
     {
         if (fb is null || fb.Maps.Count == 0) { Unreached(); return; }
         string key = Str.ToString(name);
-        if (fb.Megamorphic || fb.Maps.Contains(0)) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
-        MapInfo[] maps = [.. fb.Maps.Select(static m => Map.InfoOf(m))];
-        if (_env.Maps.TryGetValue(o, out var known) && known.All(m => m.Type >= InstanceType.JSObject)) maps = known;
-        if (maps.All(static m => m.Type is >= InstanceType.OneByteString and <= InstanceType.TwoByteSliced))
-        {
-            CheckString(o);
-            if (key == "length") { Acc = LoadField(o, Str.kLength, T.Smi); return; }
-            MapInfo proto = Map.InfoOf(Heap.At(Roots2.StringPrototype, 0));
-            int at = proto.Find(name);
-            if (at < 0) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
-            DependOnProperties(proto);
-            Acc = Const(Runtime.ReadField(Roots2.StringPrototype, proto, at));
-            return;
-        }
+        bool known = _env.Maps.TryGetValue(o, out var maps) && maps.All(m => m.Type >= InstanceType.JSObject);
+        if (!known && (fb.Megamorphic || fb.Maps.Contains(0))) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
+        if (!known) maps = [.. fb.Maps.Select(static m => Map.InfoOf(m))];
         if (o.IsConst && StableMap(o.Value) is { } own) maps = [own];
-        if (maps.Any(static m => m.Type is < InstanceType.JSObject or InstanceType.JSRegExp)) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
-        if (maps.All(static m => m.Type == InstanceType.JSArray) && key == "length") { CheckMaps(o, maps); Acc = LoadField(o, JSObj.kArrayLength, T.Smi); return; }
-        if (maps.Any(static m => m.Type == InstanceType.JSFunction) && key == "prototype") { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
-        int index = maps[0].Find(name);
-        if (index >= 0 && maps.All(m => m.Find(name) == index && m.InObject == maps[0].InObject && m.Header == maps[0].Header))
+        var accesses = new Access[maps!.Length];
+        for (int i = 0; i < accesses.Length; i++)
+            if ((accesses[i] = AccessOf(maps[i], name, key)).Kind == AccessKind.Slow) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
+        if (accesses.All(a => a == accesses[0]))
         {
-            CheckMaps(o, maps);
-            Acc = index < maps[0].InObject ? LoadField(o, maps[0].Header + 4 * index) : LoadField(LoadField(o, JSObj.kProperties, T.Heap), FixedArrays.kHeader + 4 * (index - maps[0].InObject));
-            return;
-        }
-        if (index < 0 && maps.Length == 1)
-        {
-            // On the prototype chain, or nowhere: constant while the prototypes stay as they are.
-            uint holder = maps[0].Prototype;
-            MapInfo? m = null;
-            while (holder != 0)
+            if (maps.All(static m => m.Type <= InstanceType.TwoByteSliced)) CheckString(o); else CheckMaps(o, maps);
+            Acc = accesses[0] switch
             {
-                m = Map.InfoOf(Heap.At(holder, 0));
-                DependOnProperties(m);
-                if ((index = m.Find(name)) >= 0) break;
-                holder = m.Prototype;
-            }
-            uint v = holder == 0 ? Odd.Undefined : Runtime.ReadField(holder, m!, index);
-            CheckMaps(o, maps);
-            Acc = Const(v);
+                { Kind: AccessKind.Constant, Value: var v } => Const(v),
+                { Kind: AccessKind.Field } a => LoadField(o, a.Offset, a.Type),
+                var a => LoadField(LoadField(o, JSObj.kProperties, T.Heap), a.Offset),
+            };
             return;
         }
-        Acc = Helper(Helpers.GetNamed, false, o, Const(name));
+        if ((TypeOf(o) & T.Smi) != 0) throw new DeadCode();
+        Acc = EmitCheck(new Node(Op.LoadPolymorphic, o) { Maps = maps, Accesses = accesses, Imm = (TypeOf(o) & T.Heap) != 0 ? 1 : 0 });
+    }
+
+    Access AccessOf(MapInfo m, uint name, string key)
+    {
+        uint holder;
+        if (m.Type is >= InstanceType.OneByteString and <= InstanceType.TwoByteSliced)
+        {
+            if (key == "length") return new(AccessKind.Field, Str.kLength, 0, T.Smi);
+            holder = Roots2.StringPrototype;
+        }
+        else if (m.Type < InstanceType.JSObject || (m.Type == InstanceType.JSFunction && key == "prototype") || (m.Type == InstanceType.JSRegExp && Runtime.IsRegExpProperty(name))) return new(AccessKind.Slow, 0, 0);
+        else if (m.Type == InstanceType.JSArray && key == "length") return new(AccessKind.Field, JSObj.kArrayLength, 0, T.Smi);
+        else
+        {
+            int i = m.Find(name);
+            if (i >= 0) return i < m.InObject ? new(AccessKind.Field, m.Header + 4 * i, 0) : new(AccessKind.OutOfObject, FixedArrays.kHeader + 4 * (i - m.InObject), 0);
+            holder = m.Prototype;
+        }
+        // On the prototype chain, or nowhere: constant while the prototypes stay as they are.
+        for (; holder != 0; holder = m.Prototype)
+        {
+            m = Map.InfoOf(Heap.At(holder, 0));
+            DependOnProperties(m);
+            if (m.Find(name) is >= 0 and var i) return Runtime.ReadField(holder, m, i) is var v && Heap.IsYoung(v) ? new(AccessKind.Slow, 0, 0) : new(AccessKind.Constant, 0, Const(v).Value);
+        }
+        return new(AccessKind.Constant, 0, Odd.Undefined);
     }
 
     void SetNamed(Feedback? fb, Node o, uint name, Node v)
@@ -888,9 +898,11 @@ sealed unsafe class GraphBuilder
         if (fb is null || fb.Maps.Count == 0) { Unreached(); return; }
         MapInfo[] maps = _env.Maps.GetValueOrDefault(o) ?? [.. fb.Maps.Select(static m => Map.InfoOf(m))];
         if (o.IsConst && StableMap(o.Value) is { } own) maps = [own];
-        if ((fb.Megamorphic && !_env.Maps.ContainsKey(o)) || maps is not [var map] || map.Folded || map.Type < InstanceType.JSObject || (map.Type != InstanceType.JSObject && Str.ToString(name) is "length" or "prototype")) { Store(Helpers.SetNamed, o, Const(name), v); return; }
-        Dependencies.Add((map.Stores, () => !map.Folded));
+        if ((fb.Megamorphic && !_env.Maps.ContainsKey(o)) || maps.Any(m => m.Folded || m.Type < InstanceType.JSObject || (m.Type != InstanceType.JSObject && Str.ToString(name) is "length" or "prototype" or "lastIndex"))) { Store(Helpers.SetNamed, o, Const(name), v); return; }
+        foreach (MapInfo m in maps) Dependencies.Add((m.Stores, () => !m.Folded));
+        MapInfo map = maps[0];
         int index = map.Find(name);
+        if (maps.Any(m => m.Find(name) != index || m.InObject != map.InObject || m.Header != map.Header) || (index < 0 && maps.Length > 1)) { Store(Helpers.SetNamed, o, Const(name), v); return; }
         if (index >= 0)
         {
             CheckMaps(o, maps);

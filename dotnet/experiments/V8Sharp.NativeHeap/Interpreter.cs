@@ -146,6 +146,8 @@ static unsafe class Interpreter
                     break;
                 }
 
+                case Bytecode.DivSmi: acc = Binary(f, pc, acc, (uint)n.A << 1, '/'); break;
+                case Bytecode.Negate: acc = Binary(f, pc, acc, unchecked((uint)-2), '*'); break;      // (-1 * x)
                 case Bytecode.ModSmi: acc = Binary(f, pc, acc, (uint)n.A << 1, '%'); break;
                 case Bytecode.Mod: acc = Binary(f, pc, r[n.A], acc, '%'); break;
                 case Bytecode.Div: acc = Binary(f, pc, r[n.A], acc, '/'); break;

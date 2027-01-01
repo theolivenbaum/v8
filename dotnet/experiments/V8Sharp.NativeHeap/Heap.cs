@@ -236,6 +236,8 @@ static unsafe class Heap
         ClosePage();
         Scavenge(promotePinned);
         if (major || s_oldBytes > s_oldLimit) MarkSweep();
+        // The pages are empty now: a stale word on the stack must not find the forwarding addresses in them.
+        for (int i = 0; i <= s_nurseryIndex; i++) *(uint*)(Base + ((long)s_nursery[i] << kPageBits) + kEnd) = ((uint)s_nursery[i] << kPageBits) + kHeader;
         SetYoungPage(0);
         GcMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
     }

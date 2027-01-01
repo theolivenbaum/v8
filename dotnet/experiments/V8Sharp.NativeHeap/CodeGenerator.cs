@@ -316,6 +316,26 @@ sealed unsafe class CodeGenerator(CompiledCode code, GraphBuilder graph, Registe
                 break;
             }
             case Op.LoadField: _a.Movl(o, Field(In(n, 0, s1), n.Imm)); break;
+            case Op.LoadPolymorphic:
+            {
+                Register v = In(n, 0, s2);
+                if (n.Imm == 0) CheckHeap(n, v);
+                _a.Movl(s1, Field(v, 0));
+                Label done = _a.NewLabel();
+                for (int i = 0; i < n.Maps!.Length; i++)
+                {
+                    Label next = _a.NewLabel();
+                    _a.Cmpl(s1, (int)n.Maps[i].Map); _a.J(Condition.not_equal, i == n.Maps.Length - 1 ? Exit(n) : next);
+                    Access x = n.Accesses![i];
+                    if (x.Kind == AccessKind.Constant) _a.Movl(o, (int)x.Value);
+                    else if (x.Kind == AccessKind.Field) _a.Movl(o, Field(v, x.Offset));
+                    else { _a.Movl(o, Field(v, JSObj.kProperties)); _a.Movl(o, Field(o, x.Offset)); }
+                    if (i < n.Maps.Length - 1) _a.Jmp(done);
+                    _a.Bind(next);
+                }
+                _a.Bind(done);
+                break;
+            }
             case Op.StoreField:
             {
                 Register obj = In(n, 0, s1);

@@ -363,6 +363,7 @@ static unsafe class Jit
         {
 #if COUNT
             Counts[id]++;
+            if ((Helpers)id is Helpers.GetNamed or Helpers.SetNamed) CollectionsMarshal.GetValueRefOrAddDefault(Entries, (Helpers)id + " " + Str.ToString(b) + " map " + (Num.IsSmi(a) ? "smi" : Map.Type(a) + " " + Map.InfoOf(Heap.At(a, 0)).Count + (Map.InfoOf(Heap.At(a, 0)).Folded ? " folded" : "") + " " + (Heap.At(a, 0) & 0xFFFFF)), out _)++;
 #endif
             switch ((Helpers)id)
             {

@@ -243,6 +243,8 @@ static unsafe partial class Runtime
     static string FlagText(RegExpFlags f) => (f.HasFlag(RegExpFlags.Global) ? "g" : "") + (f.HasFlag(RegExpFlags.IgnoreCase) ? "i" : "") + (f.HasFlag(RegExpFlags.Multiline) ? "m" : "") + (f.HasFlag(RegExpFlags.DotAll) ? "s" : "") + (f.HasFlag(RegExpFlags.Unicode) ? "u" : "") + (f.HasFlag(RegExpFlags.Sticky) ? "y" : "");
     static RegExpInfo RegExpOf(uint r) => CollectionsMarshal.AsSpan(s_regExps)[(int)Heap.At(r, JSObj.kHeader) >> 1];
 
+    public static bool IsRegExpProperty(uint name) => Str.ToString(name) is "source" or "flags" or "global" or "ignoreCase" or "multiline" or "sticky" or "unicode";
+
     /// <summary>The properties V8 has as accessors on the prototype, or 0.</summary>
     static uint RegExpProperty(uint r, uint name)
     {
