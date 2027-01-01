@@ -688,7 +688,7 @@ namespace V8Sharp.Machine
                 m->Context = (uint)fp[MachineFrame.kSavedContext / 8];
                 isolate.Context = Unsafe.BitCast<uint, Context>(m->Context);
                 if (m->Top == m->Segment->Base && m->Segment->Frame >= 0) isolate.ReleaseRegisters(m->Segment->Frame);
-                return MaglevCalls.DeoptimizeFrameless(isolate, code, exit.DeoptIndex, exit.Reason, function, argc, code.MaxScratchSize, count)._v;
+                return MaglevCalls.DeoptimizeFramelessWithCount(isolate, code, exit.DeoptIndex, exit.Reason, function, argc, code.MaxScratchSize, count)._v;
             }
             catch (Exception e) { Catch(m, e); return 0; }
         }
