@@ -34,7 +34,11 @@ static unsafe class Program
         Heap.Stress = Option("--stress", 0);
         Heap.StressMajor = args.Contains("--major");
         string file = args[^1];
+#if COUNT
+        if (Option("--watch", 0) is > 0 and var seconds) Interpreter.Watch(seconds);
+#endif
         var script = V8Sharp.Codegen.Compiler.CompileScript(isolate, isolate.Factory.NewStringFromUtf16(File.ReadAllText(file)), isolate.Factory.NewStringFromUtf16(file));
+        if (args.Contains("--census")) { Census(FunctionInfo.For(script.Shared)); return 0; }
         uint* r = Heap.JsStackTop;
         Heap.JsStackTop += 2;
         r[0] = JSObj.NewFunction(FunctionInfo.For(script.Shared), Odd.Undefined, Map.Function);
@@ -65,5 +69,25 @@ static unsafe class Program
         foreach (FunctionInfo f in FunctionInfo.All) if (f.DontOptimize) Console.WriteLine($"  never compiled: {f.Id}");
 #endif
         return 0;
+    }
+
+    /// <summary>The bytecodes and runtime functions of a script, without running it.</summary>
+    static void Census(FunctionInfo script)
+    {
+        var counts = new SortedDictionary<string, int>();
+        var seen = new HashSet<FunctionInfo>();
+        void Visit(FunctionInfo f)
+        {
+            if (!seen.Add(f)) return;
+            f.Prepare();
+            foreach (Insn n in f.Code)
+            {
+                string key = n.Op is V8Sharp.Interpreter.Bytecode.CallRuntime or V8Sharp.Interpreter.Bytecode.InvokeIntrinsic ? n.Op + ":" + (V8Sharp.Runtime.FunctionId)n.A : n.Op.ToString();
+                counts[key] = counts.GetValueOrDefault(key) + 1;
+            }
+            foreach (object? c in f.Constants) if (c is V8Sharp.Objects.SharedFunctionInfo s) Visit(FunctionInfo.For(s)); else if (c is V8Sharp.Objects.FixedArray a) for (int i = 0; i < a.Length; i++) if (a.Get(i)._obj is V8Sharp.Objects.SharedFunctionInfo t) Visit(FunctionInfo.For(t));
+        }
+        Visit(script);
+        Console.WriteLine($"{seen.Count} functions; " + string.Join(" ", counts.Select(static c => c.Key + "=" + c.Value)));
     }
 }

@@ -10,10 +10,11 @@ namespace V8Sharp.NativeHeap;
 enum InstanceType : uint
 {
     Map, Oddball, Filler, FreeSpace, HeapNumber,
-    // bit 0: two-byte; +2: internalized
-    OneByteString = 8, TwoByteString = 9, OneByteInternalized = 10, TwoByteInternalized = 11,
+    // bit 0: two-byte; +2: internalized; bit 4: a part of another string
+    OneByteString = 12, TwoByteString = 13, OneByteInternalized = 14, TwoByteInternalized = 15,
     FirstWithPointers = 16,
-    FixedArray = 16, Cell = 17, JSObject = 18, JSArray = 19, JSFunction = 20,
+    OneByteSliced = 16, TwoByteSliced = 17,
+    FixedArray = 18, Cell = 19, JSObject = 20, JSArray = 21, JSFunction = 22, JSRegExp = 23,
 }
 
 static unsafe class Map
@@ -21,7 +22,7 @@ static unsafe class Map
     // {map, type | size in bytes << 16 (0: the object has a length), info index, prototype}
     public const int kTypeAndSize = 4, kInfo = 8, kPrototype = 12, kSize = 16;
     public static readonly List<MapInfo> Infos = [];
-    public static uint Meta, OddballMap, OneWordFiller, FreeSpace, HeapNumber, OneByte, TwoByte, OneByteInt, TwoByteInt, FixedArray, Cell, Array, Function;
+    public static uint Meta, OddballMap, OneWordFiller, FreeSpace, HeapNumber, OneByte, TwoByte, OneByteInt, TwoByteInt, FixedArray, Cell, Array, Function, OneByteSliced, TwoByteSliced, RegExp, RegExpResult;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static uint TypeOf(uint map) => *(ushort*)(Heap.Base + map - 1 + kTypeAndSize);
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static InstanceType Type(uint obj) => (InstanceType)TypeOf(Heap.At(obj, 0));
@@ -70,8 +71,14 @@ sealed class MapInfo(uint map, InstanceType type, int header, int inObject)
     Dictionary<uint, int>? _index;
     public readonly Dictionary<uint, MapInfo> Transitions = [];
     public MapInfo? Parent;
-    /// <summary>The map of an object used as a prototype, whose properties code has folded (V8: a prototype validity cell).</summary>
-    public bool Folded;
+    /// <summary>The map of an object used as a prototype, whose properties (or their absence) code or the stub cache rely on (V8: a prototype validity cell).</summary>
+    public bool Folded { get; private set; }
+    public readonly Dependents Properties = new(), Stores = new(), Stable = new();
+    /// <summary>No object has left this map for another (V8: Map::is_stable).</summary>
+    public bool IsStable { get; private set; } = true;
+    public void Fold() { if (Folded) return; Folded = true; Stores.Invalidate("a store to a prototype"); }
+    public void Changed() { if (!Folded) return; Folded = false; StubCache.Clear(); Properties.Invalidate("a prototype"); }
+    public void Leave() { if (!IsStable) return; IsStable = false; Stable.Invalidate("a stable map"); }
     public int Constructions;                               // in-object slack tracking, on a constructor's initial map
 
     public uint Prototype { get => Heap.At(Map, NativeHeap.Map.kPrototype); set => Heap.Store(Map, NativeHeap.Map.kPrototype, value); }
@@ -97,6 +104,16 @@ sealed class MapInfo(uint map, InstanceType type, int header, int inObject)
         to.Parent = this;
         Transitions.Add(name, to);
         return to;
+    }
+
+    /// <summary>The map of an object of this map without one of its properties (V8 makes the object slow, or steps back a transition).</summary>
+    public MapInfo Without(uint name)
+    {
+        if (Parent is not null && Names[Count - 1] == name) return Parent;
+        MapInfo m = this;
+        while (m.Parent is not null) m = m.Parent;
+        for (int i = m.Count; i < Count; i++) if (Names[i] != name) m = m.With(Names[i]);
+        return m;
     }
 
     /// <summary>Map::CompleteInobjectSlackTracking: the unused in-object words of the whole tree go; in existing objects they hold fillers.</summary>
@@ -172,12 +189,12 @@ static unsafe class JSObj
             Heap.At(f.ClosureCell, 0) = Map.Cell;
             Heap.Store(f.ClosureCell, 4, o);
         }
-        else if (f.Closures == 2) Jit.InvalidateAll("a second closure");
+        else if (f.Closures == 2) f.OnlyClosure.Invalidate("a second closure");
         return o;
     }
 }
 
-static class Roots2 { public static uint EmptyArray, EmptyString, ObjectPrototype, FunctionPrototype, ArrayPrototype, StringPrototype; }
+static class Roots2 { public static uint EmptyArray, EmptyString, ObjectPrototype, FunctionPrototype, ArrayPrototype, StringPrototype, RegExpPrototype, ErrorPrototype; }
 
 static unsafe class Num
 {
@@ -192,20 +209,30 @@ static unsafe class Num
     public static double Value(uint v) => IsSmi(v) ? ToInt(v) : Unsafe.ReadUnaligned<double>(Heap.Address(v) + kValue);
 }
 
-/// <summary>Sequential strings {map, hash, length, characters}; property names are internalized.</summary>
+/// <summary>Strings: sequential {map, hash, length, characters}, or a part of one {map, 0, length, parent, offset}. Property names are internalized.</summary>
 static unsafe class Str
 {
-    public const int kHash = 4, kLength = 8, kChars = 12;
+    public const int kHash = 4, kLength = 8, kChars = 12, kParent = 12, kOffset = 16, kSlicedSize = 20, kMinSliced = 13;
     static uint[] s_table = new uint[1 << 14];
     static int s_count;
+    static readonly uint[] s_single = new uint[256];
 
-    public static bool Is(uint v) => (v & 1) != 0 && Map.Type(v) is >= InstanceType.OneByteString and <= InstanceType.TwoByteInternalized;
+    public static bool Is(uint v) => (v & 1) != 0 && Map.Type(v) is >= InstanceType.OneByteString and <= InstanceType.TwoByteSliced;
     public static bool IsInternalized(uint v) => (v & 1) != 0 && Map.Type(v) is InstanceType.OneByteInternalized or InstanceType.TwoByteInternalized;
     public static bool IsTwoByte(uint s) => ((uint)Map.Type(s) & 1) != 0;
     public static int Length(uint s) => (int)Heap.At(s, kLength) >> 1;
-    public static char CharAt(uint s, int i) => IsTwoByte(s) ? ((char*)(Heap.Address(s) + kChars))[i] : (char)(Heap.Address(s) + kChars)[i];
-    static ReadOnlySpan<byte> Bytes(uint s) => new(Heap.Address(s) + kChars, Length(s) << (IsTwoByte(s) ? 1 : 0));
-    public static string ToString(uint s) => IsTwoByte(s) ? new string((char*)(Heap.Address(s) + kChars), 0, Length(s)) : System.Text.Encoding.Latin1.GetString(Bytes(s));
+
+    /// <summary>The characters. They stay where they are until the next allocation in the heap.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static byte* Chars(uint s, out bool twoByte)
+    {
+        InstanceType type = Map.Type(s);
+        twoByte = ((uint)type & 1) != 0;
+        if (type < InstanceType.OneByteSliced) return Heap.Address(s) + kChars;
+        return Heap.Address(Heap.At(s, kParent)) + kChars + ((int)Heap.At(s, kOffset) >> 1 << (twoByte ? 1 : 0));
+    }
+    public static char CharAt(uint s, int i) { byte* p = Chars(s, out bool two); return two ? ((char*)p)[i] : (char)p[i]; }
+    public static string ToString(uint s) { byte* p = Chars(s, out bool two); return two ? new string((char*)p, 0, Length(s)) : System.Text.Encoding.Latin1.GetString(p, Length(s)); }
 
     public static uint New(int length, bool twoByte)
     {
@@ -214,25 +241,57 @@ static unsafe class Str
         return s;
     }
 
-    public static uint From(string text)
+    public static uint From(ReadOnlySpan<char> text)
     {
         if (text.Length == 0 && Roots2.EmptyString != 0) return Roots2.EmptyString;
-        bool two = text.AsSpan().ContainsAnyExceptInRange('\0', '\xFF');
+        bool two = text.ContainsAnyExceptInRange('\0', '\xFF');
         uint s = New(text.Length, two);
         if (two) text.CopyTo(new Span<char>(Heap.Address(s) + kChars, text.Length));
         else System.Text.Encoding.Latin1.GetBytes(text, new Span<byte>(Heap.Address(s) + kChars, text.Length));
         return s;
     }
 
+    /// <summary>A string of one character (Latin-1 ones are shared: V8's single_character_string_table).</summary>
+    public static uint FromCode(int c)
+    {
+        if (c < 256) return s_single[c] != 0 ? s_single[c] : s_single[c] = Intern(((char)c).ToString());
+        return From([(char)c]);
+    }
+
+    /// <summary>Factory::NewProperSubString.</summary>
     public static uint Slice(uint s, int from, int to)
     {
-        if (to <= from) return Roots2.EmptyString;
+        int n = to - from;
+        if (n <= 0) return Roots2.EmptyString;
         if (from == 0 && to == Length(s)) return s;
-        bool two = IsTwoByte(s);
-        int shift = two ? 1 : 0;
-        uint r = New(to - from, two);
-        Unsafe.CopyBlockUnaligned(Heap.Address(r) + kChars, Heap.Address(s) + kChars + (from << shift), (uint)(to - from) << shift);
-        return r;
+        if (n == 1) return FromCode(CharAt(s, from));
+        bool two;
+        if (n >= kMinSliced)
+        {
+            uint r = Heap.Alloc(kSlicedSize);
+            two = IsTwoByte(s);
+            uint parent = s;
+            int offset = from;
+            if (Map.Type(s) >= InstanceType.OneByteSliced) { parent = Heap.At(s, kParent); offset += (int)Heap.At(s, kOffset) >> 1; }
+            Heap.At(r, 0) = two ? Map.TwoByteSliced : Map.OneByteSliced; Heap.At(r, kHash) = 0; Heap.At(r, kLength) = (uint)n << 1;
+            Heap.At(r, kParent) = parent; Heap.At(r, kOffset) = (uint)offset << 1;
+            return r;
+        }
+        byte* p = Chars(s, out two);
+        if (two) { char* copy = stackalloc char[kMinSliced]; new Span<char>((char*)p + from, n).CopyTo(new Span<char>(copy, n)); return From(new ReadOnlySpan<char>(copy, n)); }
+        uint t = New(n, false);
+        p = Chars(s, out _);                                // (the allocation may have moved an unpinned parent)
+        Unsafe.CopyBlockUnaligned(Heap.Address(t) + kChars, p + from, (uint)n);
+        return t;
+    }
+
+    static void CopyTo(uint s, byte* to, bool twoByte)
+    {
+        byte* p = Chars(s, out bool two);
+        int n = Length(s);
+        if (two == twoByte) Unsafe.CopyBlockUnaligned(to, p, (uint)(n << (two ? 1 : 0)));
+        else if (twoByte) for (int i = 0; i < n; i++) ((char*)to)[i] = (char)p[i];
+        else for (int i = 0; i < n; i++) to[i] = (byte)((char*)p)[i];
     }
 
     public static uint Concat(uint a, uint b)
@@ -242,26 +301,65 @@ static unsafe class Str
         if (m == 0) return a;
         bool two = IsTwoByte(a) || IsTwoByte(b);
         uint r = New(n + m, two);
-        for (int part = 0; part < 2; part++)
-        {
-            uint s = part == 0 ? a : b;
-            int at = part == 0 ? 0 : n;
-            if (!two) Bytes(s).CopyTo(new Span<byte>(Heap.Address(r) + kChars + at, Length(s)));
-            else for (int i = 0; i < Length(s); i++) ((char*)(Heap.Address(r) + kChars))[at + i] = CharAt(s, i);
-        }
+        CopyTo(a, Heap.Address(r) + kChars, two);
+        CopyTo(b, Heap.Address(r) + kChars + (n << (two ? 1 : 0)), two);
         return r;
     }
 
-    public static bool Equals(uint a, uint b) =>
-        a == b || (!(IsInternalized(a) && IsInternalized(b)) && Length(a) == Length(b) && IsTwoByte(a) == IsTwoByte(b) && Bytes(a).SequenceEqual(Bytes(b)));
+    public static bool Equals(uint a, uint b)
+    {
+        if (a == b) return true;
+        int n = Length(a);
+        if (n != Length(b) || (IsInternalized(a) && IsInternalized(b))) return false;
+        byte* p = Chars(a, out bool ta), q = Chars(b, out bool tb);
+        if (ta == tb) return new ReadOnlySpan<byte>(p, n << (ta ? 1 : 0)).SequenceEqual(new ReadOnlySpan<byte>(q, n << (ta ? 1 : 0)));
+        for (int i = 0; i < n; i++) if ((ta ? ((char*)p)[i] : p[i]) != (tb ? ((char*)q)[i] : q[i])) return false;
+        return true;
+    }
 
+    public static int IndexOf(uint s, uint pattern, int from)
+    {
+        int n = Length(s), m = Length(pattern);
+        from = Math.Min(from, n);
+        if (m == 0) return from;
+        byte* p = Chars(s, out bool two), q = Chars(pattern, out bool patternTwo);
+        if (!two && patternTwo) return -1;
+        int i;
+        if (!two) i = new ReadOnlySpan<byte>(p + from, n - from).IndexOf(new ReadOnlySpan<byte>(q, m));
+        else
+        {
+            char[] wide = new char[m];
+            fixed (char* w = wide) CopyTo(pattern, (byte*)w, true);
+            i = new ReadOnlySpan<char>((char*)p + from, n - from).IndexOf(wide);
+        }
+        return i < 0 ? -1 : i + from;
+    }
+
+    public static int LastIndexOf(uint s, uint pattern, int from)
+    {
+        int m = Length(pattern);
+        for (int i = Math.Min(from, Length(s) - m); i >= 0; i--)
+        {
+            int j = 0;
+            while (j < m && CharAt(s, i + j) == CharAt(pattern, j)) j++;
+            if (j == m) return i;
+        }
+        return -1;
+    }
+
+    /// <summary>Of the characters, whatever their width; kept in sequential strings.</summary>
     static uint Hash(uint s)
     {
         uint h = Heap.At(s, kHash);
         if (h != 0) return h;
         h = 2166136261;
-        foreach (byte b in Bytes(s)) h = (h ^ b) * 16777619;
-        return Heap.At(s, kHash) = (h ^ h >> 15) | 1;
+        byte* p = Chars(s, out bool two);
+        int n = Length(s);
+        if (two) for (int i = 0; i < n; i++) h = (h ^ ((char*)p)[i]) * 16777619;
+        else for (int i = 0; i < n; i++) h = (h ^ p[i]) * 16777619;
+        h = (h ^ h >> 15) | 1;
+        if (Map.Type(s) < InstanceType.OneByteSliced) Heap.At(s, kHash) = h;
+        return h;
     }
 
     /// <summary>The internalized string equal to s, or 0 if there is none and add is false.</summary>
@@ -272,10 +370,11 @@ static unsafe class Str
         int mask = s_table.Length - 1, i = (int)hash & mask;
         for (; s_table[i] != 0; i = i + 1 & mask) if (Heap.At(s_table[i], kHash) == hash && Equals(s_table[i], s)) return s_table[i];
         if (!add) return 0;
-        int size = Map.SizeOf(Heap.Address(s));
-        uint r = Heap.AllocPermanent(size);
-        Unsafe.CopyBlock(Heap.Address(r), Heap.Address(s), (uint)size);
-        Heap.At(r, 0) = IsTwoByte(s) ? Map.TwoByteInt : Map.OneByteInt;
+        bool two = IsTwoByte(s);
+        if (two) { byte* p = Chars(s, out _); two = new ReadOnlySpan<char>(p, Length(s)).ContainsAnyExceptInRange('\0', '\xFF'); }
+        uint r = Heap.AllocPermanent((kChars + (Length(s) << (two ? 1 : 0)) + 3) & ~3);
+        Heap.At(r, 0) = two ? Map.TwoByteInt : Map.OneByteInt; Heap.At(r, kHash) = hash; Heap.At(r, kLength) = Heap.At(s, kLength);
+        CopyTo(s, Heap.Address(r) + kChars, two);
         s_table[i] = r;
         if (++s_count * 2 > s_table.Length)
         {
@@ -292,4 +391,17 @@ static unsafe class Str
         return r;
     }
     public static uint Intern(string s) => Internalize(From(s));
+}
+
+/// <summary>Code that relies on something, to be thrown away when that changes (V8: DependentCode).</summary>
+sealed class Dependents
+{
+    List<CompiledCode>? _code;
+    public void Add(CompiledCode c) => (_code ??= []).Add(c);
+    public void Invalidate(string why)
+    {
+        if (_code is not { } list) return;
+        _code = null;
+        Jit.Invalidate(list, why);
+    }
 }

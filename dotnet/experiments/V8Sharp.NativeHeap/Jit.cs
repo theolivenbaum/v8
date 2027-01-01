@@ -208,6 +208,7 @@ static unsafe class Jit
         }
     }
 
+    public static void Invalidate(List<CompiledCode> list, string why) => InvalidateAll(why);
     public static void InvalidateAll(string why)
     {
         bool any = false;

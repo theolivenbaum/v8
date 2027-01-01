@@ -736,7 +736,7 @@ sealed unsafe class GraphBuilder
             CheckString(o);
             if (key == "length") { Acc = LoadField(o, Str.kLength, T.Smi); return; }
             MapInfo proto = Map.InfoOf(Heap.At(Roots2.StringPrototype, 0));
-            Acc = Const(Runtime.ReadField(Roots2.StringPrototype, proto, proto.Find(name))); proto.Folded = true;
+            Acc = Const(Runtime.ReadField(Roots2.StringPrototype, proto, proto.Find(name))); proto.Fold();
             return;
         }
         if (maps.Any(static m => m.Type < InstanceType.JSObject)) { Acc = Helper(Helpers.GetNamed, false, o, Const(name)); return; }
@@ -757,7 +757,7 @@ sealed unsafe class GraphBuilder
             while (holder != 0)
             {
                 m = Map.InfoOf(Heap.At(holder, 0));
-                m.Folded = true;
+                m.Fold();
                 if ((index = m.Find(name)) >= 0) break;
                 holder = m.Prototype;
             }

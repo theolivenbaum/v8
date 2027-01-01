@@ -7,6 +7,11 @@ namespace V8Sharp.NativeHeap;
 
 static unsafe class Interpreter
 {
+#if COUNT
+    public static readonly Stack<string> Stack = [];
+    public static void Watch(int seconds) { var t = new Thread(() => { Thread.Sleep(seconds * 1000); while (true) try { Console.WriteLine("at " + string.Join(" < ", Stack.Take(30))); Environment.Exit(3); } catch (InvalidOperationException) { } }) { IsBackground = true }; t.Start(); }
+#endif
+
     /// <summary>Runs a function from its start. newTarget is the function for a construct call, else 0.</summary>
     public static uint Run(FunctionInfo f, uint function, uint* args, int argc, uint newTarget)
     {
@@ -18,8 +23,22 @@ static unsafe class Interpreter
         for (int i = f.Params; i < f.FrameSize; i++) r[i] = Odd.Undefined;
         r[f.Context] = Heap.At(function, JSObj.kContext);
         r[f.Closure] = function;
+        if (f.UsesArguments)
+        {
+            int n = Math.Max(0, argc - 1);
+            uint list = JSObj.NewArray(n, n);
+            for (int i = 0; i < n; i++) Heap.Store(Heap.At(list, JSObj.kElements), FixedArrays.kHeader + 4 * i, args[i + 1]);
+            r[f.FrameSize - 1] = list;
+        }
         if (f.NewTarget >= 0) r[f.NewTarget] = newTarget == 0 ? Odd.Undefined : newTarget;
-        uint result = Resume(f, r, 0);
+#if COUNT
+        Stack.Push(f.Name);
+#endif
+        uint result;
+        try { result = Resume(f, r, 0); } catch (Exception) { Console.WriteLine("  in " + f.Name + "@" + f.Shared!.StartPosition()); throw; }
+#if COUNT
+        Stack.Pop();
+#endif
         Heap.JsStackTop = r;
         return result;
     }
@@ -44,6 +63,23 @@ static unsafe class Interpreter
     /// <summary>Runs from a bytecode on; the frame is filled in, the accumulator included.</summary>
     public static uint Resume(FunctionInfo f, uint* r, int pc)
     {
+        if (f.Handlers.Length == 0) return Loop(f, r, ref pc);
+        uint* top = Heap.JsStackTop;
+        while (true)
+        {
+            JsError error;
+            try { return Loop(f, r, ref pc); }
+            catch (JsError e) when (f.HandlerFor(pc) >= 0) { error = e; }
+            Heap.JsStackTop = top;
+            var h = f.Handlers[f.HandlerFor(pc)];
+            r[f.Acc] = Runtime.Caught(error);
+            r[f.Context] = r[h.Data];
+            pc = h.Handler;
+        }
+    }
+
+    static uint Loop(FunctionInfo f, uint* r, ref int pc)
+    {
         Insn[] code = f.Code;
         int ctx = f.Context;
         ref uint acc = ref r[f.Acc];
@@ -56,7 +92,7 @@ static unsafe class Interpreter
                 case Bytecode.LdaNull: acc = Odd.Null; break;
                 case Bytecode.LdaTrue: acc = Odd.True; break;
                 case Bytecode.LdaFalse: acc = Odd.False; break;
-                case Bytecode.LdaTheHole: acc = Odd.Hole; break;
+                case Bytecode.LdaTheHole or Bytecode.LdaTdzHole: acc = Odd.Hole; break;
                 case Bytecode.LdaZero: acc = 0; break;
                 case Bytecode.LdaSmi: acc = (uint)n.A << 1; break;
                 case Bytecode.LdaConstant: acc = f.Values[n.A]; break;
@@ -65,6 +101,7 @@ static unsafe class Interpreter
                 case Bytecode.Mov: r[n.B] = r[n.A]; break;
                 case Bytecode.LdaGlobal: acc = Runtime.LoadGlobal(f.Values[n.A]); break;
                 case Bytecode.StaGlobal: Runtime.StoreGlobal(f.Values[n.A], acc); break;
+                case Bytecode.LdaGlobalInsideTypeof: acc = Runtime.Globals.ContainsKey(f.Values[n.A]) ? Runtime.LoadGlobal(f.Values[n.A]) : Odd.Undefined; break;
                 case Bytecode.PushContext: r[n.A] = r[ctx]; r[ctx] = acc; break;
                 case Bytecode.PopContext: r[ctx] = r[n.A]; break;
                 case Bytecode.LdaCurrentContextSlotNoCell or Bytecode.LdaImmutableCurrentContextSlot or Bytecode.LdaCurrentContextSlot: acc = Heap.At(r[ctx], FixedArrays.kHeader + 4 * n.A); break;
@@ -79,6 +116,39 @@ static unsafe class Interpreter
                 case Bytecode.GetKeyedProperty: { var fb = f.Slot(pc); fb.AddMap(r[n.A]); fb.AddKind(acc); acc = Runtime.GetKeyed(r[n.A], acc); break; }
                 case Bytecode.SetKeyedProperty or Bytecode.StaInArrayLiteral: { var fb = f.Slot(pc); fb.AddMap(r[n.A]); fb.AddKind(r[n.B]); Runtime.SetKeyed(r[n.A], r[n.B], acc); break; }
 
+                case Bytecode.DefineKeyedOwnProperty: Runtime.SetKeyed(r[n.A], r[n.B], acc); break;
+                case Bytecode.DeletePropertyStrict or Bytecode.DeletePropertySloppy: Runtime.Delete(r[n.A], acc); acc = Odd.True; break;
+                case Bytecode.SetPrototypeProperties: Runtime.SetPrototypeProperties(f, r[ctx], acc, n.A); break;
+                case Bytecode.CreateBlockContext: acc = Runtime.NewContext(((V8Sharp.Objects.ScopeInfo)f.Constants[n.A]!).ContextLength(), r[ctx]); break;
+                case Bytecode.CreateCatchContext: { uint c = Runtime.NewContext(3, r[ctx]); Heap.Store(c, FixedArrays.kHeader + 8, r[n.A]); acc = c; break; }
+                case Bytecode.CreateRegExpLiteral: acc = Runtime.NewRegExp(f.Constants[n.A]!.ToString()!, (V8Sharp.RegExp.RegExpFlags)n.B); break;
+                case Bytecode.CreateUnmappedArguments: acc = r[f.FrameSize - 1]; break;
+                case Bytecode.Throw or Bytecode.ReThrow: throw Runtime.Throw(acc);
+                case Bytecode.SetPendingMessage: acc = Odd.Hole; break;
+                case Bytecode.ToObject: r[n.A] = Runtime.ToObject(acc); break;
+                case Bytecode.TestInstanceOf: f.Slot(pc).AddMap(acc); acc = Odd.Bool(Runtime.InstanceOf(r[n.A], acc)); break;
+                case Bytecode.ForInEnumerate: acc = Runtime.ForInKeys(r[n.A]); break;
+                case Bytecode.ForInPrepare: r[n.A] = r[n.A + 1] = acc; r[n.A + 2] = Heap.At(acc, FixedArrays.kLength); break;
+                case Bytecode.ForInNext:
+                {
+                    uint key = Heap.At(r[n.C + 1], FixedArrays.kHeader + 2 * (int)r[n.B]);
+                    acc = Runtime.Has(r[n.A], key) ? key : Odd.Undefined;        // (V8 skips this while the map is the cached one)
+                    break;
+                }
+                case Bytecode.ForInStep: r[n.A] += 2; break;
+                case Bytecode.JumpIfForInDone or Bytecode.JumpIfForInDoneConstant: if (r[n.B] == r[n.C]) { pc = n.Target; continue; } break;
+                case Bytecode.GetEnumeratedKeyedProperty: acc = Runtime.GetKeyed(r[n.A], acc); break;
+                case Bytecode.GetIterator:
+                {
+                    uint m = Runtime.GetNamed(r[n.A], Runtime.IteratorSymbol);
+                    if (m == Odd.Undefined) throw new NotSupportedException("an iterator of " + Runtime.Describe(r[n.A]));
+                    acc = Invoke(f.Slot(pc), m, r[n.A], r, 0, 0);
+                    break;
+                }
+
+                case Bytecode.ModSmi: acc = Binary(f, pc, acc, (uint)n.A << 1, '%'); break;
+                case Bytecode.Mod: acc = Binary(f, pc, r[n.A], acc, '%'); break;
+                case Bytecode.Div: acc = Binary(f, pc, r[n.A], acc, '/'); break;
                 case Bytecode.Add: acc = Binary(f, pc, r[n.A], acc, '+'); break;
                 case Bytecode.Sub: acc = Binary(f, pc, r[n.A], acc, '-'); break;
                 case Bytecode.Mul: acc = Binary(f, pc, r[n.A], acc, '*'); break;
@@ -116,6 +186,8 @@ static unsafe class Interpreter
                 case Bytecode.JumpIfFalse or Bytecode.JumpIfFalseConstant: if (acc == Odd.False) { pc = n.Target; continue; } break;
                 case Bytecode.JumpIfToBooleanTrue or Bytecode.JumpIfToBooleanTrueConstant: f.Slot(pc).AddKind(acc); if (Runtime.ToBoolean(acc)) { pc = n.Target; continue; } break;
                 case Bytecode.JumpIfToBooleanFalse or Bytecode.JumpIfToBooleanFalseConstant: f.Slot(pc).AddKind(acc); if (!Runtime.ToBoolean(acc)) { pc = n.Target; continue; } break;
+                case Bytecode.JumpIfUndefinedOrNull or Bytecode.JumpIfUndefinedOrNullConstant: if (acc == Odd.Undefined || acc == Odd.Null) { pc = n.Target; continue; } break;
+                case Bytecode.JumpIfJSReceiver or Bytecode.JumpIfJSReceiverConstant: if (!Num.IsSmi(acc) && Map.Type(acc) >= InstanceType.JSObject) { pc = n.Target; continue; } break;
                 case Bytecode.JumpIfNull: if (acc == Odd.Null) { pc = n.Target; continue; } break;
                 case Bytecode.JumpIfNotNull: if (acc != Odd.Null) { pc = n.Target; continue; } break;
                 case Bytecode.JumpIfUndefined: if (acc == Odd.Undefined) { pc = n.Target; continue; } break;
@@ -140,7 +212,7 @@ static unsafe class Interpreter
                 case Bytecode.Construct:
                 {
                     Feedback fb = f.Slot(pc);
-                    FunctionInfo t = Runtime.Function(r[n.A]);
+                    FunctionInfo t = Runtime.Callable(r[n.A]);
                     if (fb.Target is null) fb.Target = t; else if (fb.Target != t) fb.TargetsDiffer = true;
                     uint* args = Heap.JsStackTop;
                     Heap.JsStackTop += n.C + 1;
@@ -177,6 +249,8 @@ static unsafe class Interpreter
             '+' => Runtime.Add(a, b),
             '-' => Num.From(Runtime.ToNumber(a) - Runtime.ToNumber(b)),
             '*' => Num.From(Runtime.ToNumber(a) * Runtime.ToNumber(b)),
+            '/' => Num.From(Runtime.ToNumber(a) / Runtime.ToNumber(b)),
+            '%' => Num.From(Runtime.ToNumber(a) % Runtime.ToNumber(b)),
             '&' => Num.From(Runtime.ToInt32(a) & Runtime.ToInt32(b)),
             '|' => Num.From(Runtime.ToInt32(a) | Runtime.ToInt32(b)),
             '<' => Num.From(Runtime.ToInt32(a) << Runtime.ToInt32(b)),

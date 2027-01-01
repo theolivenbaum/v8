@@ -272,7 +272,8 @@ public static class RegExpEngine
     /// </summary>
     public static bool CompileIrregexp(RegExpCompileData data, RegExpFlags flags, ReadOnlySpan<char> sampleSubject,
         int originalSourceLength, ref uint backtrackLimit, bool isLinearExecutable, bool isOneByte = false,
-        bool peepholeOptimization = true)
+        bool peepholeOptimization = true,
+        Func<RegExpMacroAssembler.Mode, int, RegExpMacroAssembler>? createAssembler = null)
     {
         if (RegistersForCaptureCount(data.CaptureCount) > RegExpMacroAssembler.kMaxRegisterCount)
         {
@@ -308,7 +309,11 @@ public static class RegExpEngine
         RegExpMacroAssembler.Mode assemblerMode = isOneByte ? RegExpMacroAssembler.Mode.LATIN1
             : RegExpMacroAssembler.Mode.UC16;
         RegExpMacroAssembler macroAssembler;
-        if (data.CompilationTarget == CompilationTarget.kNative)
+        if (createAssembler is not null)
+        {
+            macroAssembler = createAssembler(assemblerMode, RegistersForCaptureCount(data.CaptureCount));
+        }
+        else if (data.CompilationTarget == CompilationTarget.kNative)
         {
             // Native regexp implementation.
             int outputRegisterCount = RegistersForCaptureCount(data.CaptureCount);
@@ -353,6 +358,7 @@ public static class RegExpEngine
 
         data.Code = result.Code as byte[];
         data.NativeCode = result.Code as RegExpILCode;
+        data.OtherCode = createAssembler is null ? null : result.Code;
         data.RegisterCount = result.NumRegisters;
 
         return result.Succeeded;
