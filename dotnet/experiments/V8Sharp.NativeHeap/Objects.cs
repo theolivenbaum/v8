@@ -102,6 +102,7 @@ sealed class MapInfo(uint map, InstanceType type, int header, int inObject)
     /// <summary>Map::CompleteInobjectSlackTracking: the unused in-object words of the whole tree go; in existing objects they hold fillers.</summary>
     public void ShrinkTo(int inObject)
     {
+        StubCache.Clear();
         InObject = inObject;
         ref uint w = ref Heap.At(Map, NativeHeap.Map.kTypeAndSize);
         w = w & 0xFFFF | (uint)(Header + 4 * inObject) << 16;

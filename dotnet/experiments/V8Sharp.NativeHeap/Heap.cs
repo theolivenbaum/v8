@@ -36,7 +36,7 @@ static unsafe class Heap
     const int kPages = 1 << (32 - kPageBits);
 
     public static readonly byte* Base = Reserve();
-    public static readonly Roots* R = (Roots*)NativeMemory.AllocZeroed(Jit.kStubTable + 64);
+    public static readonly Roots* R = (Roots*)NativeMemory.AllocZeroed(Jit.kStubTable + 256);
 
     static readonly int[] s_owner = new int[kPages];        // page -> first page of its object run, 0 = free
     static int s_nextPage = 1;
@@ -44,6 +44,7 @@ static unsafe class Heap
     static readonly List<int> s_old = [], s_permanent = [], s_large = [];
     static int[] s_nursery = [];
     static int s_nurseryIndex;
+    static List<int> s_quarantine = [];                     // young pages kept for their pinned objects
     static uint s_permTop, s_permEnd, s_oldTop, s_oldEnd;
     static readonly Stack<(uint, uint)> s_spans = new();
     static long s_oldBytes, s_oldLimit = 64 << 20;
@@ -59,6 +60,7 @@ static unsafe class Heap
     public static double GcMs;
     /// <summary>The stress test: every n-th allocation from a slow path collects, and every allocation takes the slow path.</summary>
     public static int Stress;
+    public static bool StressMajor;
     static int s_stressCount;
 
     [DllImport("libc", SetLastError = true)] static extern nint mmap(nint addr, nuint length, int prot, int flags, int fd, nint offset);
@@ -129,7 +131,7 @@ static unsafe class Heap
     public static uint AllocSlow(int bytes)
     {
         if (bytes > kMaxRegular) return AllocLarge(bytes);
-        if (Stress > 0 && ++s_stressCount % Stress == 0) Collect();
+        if (Stress > 0 && ++s_stressCount % Stress == 0) Collect(major: StressMajor && s_stressCount / Stress % 8 == 0);
         else if (*(uint*)(PageOf(R->Top - 1) + kEnd) is var end && R->Top + (uint)bytes > end)
         {
             if (s_nurseryIndex + 1 < s_nursery.Length) { ClosePage(); SetYoungPage(s_nurseryIndex + 1); }
@@ -226,11 +228,11 @@ static unsafe class Heap
     static bool s_scanAll;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Collect(bool major = false)
+    public static void Collect(bool major = false, bool promotePinned = false)
     {
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         ClosePage();
-        Scavenge();
+        Scavenge(promotePinned);
         if (major || s_oldBytes > s_oldLimit) MarkSweep();
         SetYoungPage(0);
         GcMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
@@ -255,7 +257,7 @@ static unsafe class Heap
         int owner = s_owner[address >> kPageBits];
         if (owner == 0 || (address & 3) > 1) return;
         uint flags = *(uint*)(Base + ((long)owner << kPageBits));
-        if (s_scanAll ? (flags & (kOld | kPermanent)) == kOld : (flags & kYoung) != 0) s_candidates.Add(address);
+        if (s_scanAll ? (flags & kPermanent) == 0 : (flags & kYoung) != 0) s_candidates.Add(address);
     }
 
     static void CollectCandidates(bool all)
@@ -306,11 +308,12 @@ static unsafe class Heap
 
     /// <summary>Scavenger::ScavengeObject: the new value of a slot.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static void Scavenge(uint* slot)
+    static bool Scavenge(uint* slot)
     {
         uint t = *slot;
-        if ((t & 1) == 0 || (Flags(t) & kYoung) == 0) return;
-        *slot = Evacuate(t);
+        if ((t & 1) == 0 || (Flags(t) & kYoung) == 0) return false;
+        uint to = *slot = Evacuate(t);
+        return to == t;                                     // pinned: it stays young, so the slot stays in the remembered set
     }
 
     static uint Evacuate(uint t)
@@ -328,7 +331,7 @@ static unsafe class Heap
         return to | 1;
     }
 
-    static void Scavenge()
+    static void Scavenge(bool promotePinned)
     {
         Scavenges++;
         CollectCandidates(all: false);
@@ -341,7 +344,7 @@ static unsafe class Heap
             byte* p = Base + ((long)page << kPageBits);
             if (*(uint*)(p + kDirty) == 0) continue;
             *(uint*)(p + kDirty) = 0;
-            VisitSlots(((uint)page << kPageBits) + kHeader, mark: false);
+            if (VisitSlots(((uint)page << kPageBits) + kHeader, mark: false)) *(uint*)(p + kDirty) = 1;
         }
         while (s_work.Count > 0)
         {
@@ -349,17 +352,26 @@ static unsafe class Heap
             s_work.RemoveAt(s_work.Count - 1);
             VisitSlots(o, mark: false);
         }
-        // Pages with pinned objects become old pages in place (V8's quarantined pages); the others are empty now.
+        // Pages with pinned objects are set aside, still young: at the next scavenge what is not pinned any more moves out
+        // (V8's quarantined pages). For code that embeds addresses they become old pages in place instead.
+        List<int> before = s_quarantine;
+        s_quarantine = [];
+        foreach (int page in before)
+            if (HasMarks(page)) KeepPinned(page, promotePinned); else { s_owner[page] = 0; s_freePages.Push(page); }
         for (int i = 0; i <= s_nurseryIndex; i++)
         {
-            int page = s_nursery[i];
-            byte* marks = Base + ((long)page << kPageBits) + kMarks;
-            if (!new ReadOnlySpan<byte>(marks, kPageSize / 32).ContainsAnyExcept((byte)0)) continue;
-            *(uint*)(Base + ((long)page << kPageBits)) = kOld;
-            s_old.Add(page);
-            Sweep(page);
+            if (!HasMarks(s_nursery[i])) continue;
+            KeepPinned(s_nursery[i], promotePinned);
             s_nursery[i] = NewPage(kYoung);
         }
+    }
+
+    static bool HasMarks(int page) => new ReadOnlySpan<byte>(Base + ((long)page << kPageBits) + kMarks, kPageSize / 32).ContainsAnyExcept((byte)0);
+
+    static void KeepPinned(int page, bool promote)
+    {
+        if (promote) { *(uint*)(Base + ((long)page << kPageBits)) = kOld; s_old.Add(page); } else s_quarantine.Add(page);
+        Sweep(page, old: promote);
     }
 
     static void ScavengeSlots(List<int> pages)
@@ -372,33 +384,43 @@ static unsafe class Heap
             ulong* bits = (ulong*)(p + kSlots);
             for (int w = 0; w < kPageSize / 256; w++)
             {
-                for (ulong b = bits[w]; b != 0; b &= b - 1) Scavenge((uint*)p + w * 64 + System.Numerics.BitOperations.TrailingZeroCount(b));
-                bits[w] = 0;
+                ulong keep = 0;
+                for (ulong b = bits[w]; b != 0; b &= b - 1)
+                    if (Scavenge((uint*)p + w * 64 + System.Numerics.BitOperations.TrailingZeroCount(b))) keep |= b & (0 - b);
+                if ((bits[w] = keep) != 0) *(uint*)(p + kDirty) = 1;
             }
         }
     }
 
-    static void VisitSlots(uint address, bool mark)
+    /// <summary>Visits an object's slots; true if one of a scavenge still points to a young (pinned) object.</summary>
+    static bool VisitSlots(uint address, bool mark)
     {
         byte* o = Base + address;
         uint type = Map.TypeOf(*(uint*)o);
-        if (type < (uint)InstanceType.FirstWithPointers) return;
+        if (type == (uint)InstanceType.Map)
+        {
+            if (mark) MarkValue(((uint*)o)[Map.kPrototype / 4]);
+            return false;
+        }
+        if (type < (uint)InstanceType.FirstWithPointers) return false;
         uint* p = (uint*)o + 1, end = (uint*)(o + Map.SizeOf(o));
-        if (!mark) { for (; p < end; p++) Scavenge(p); return; }
-        for (; p < end; p++) MarkValue(*p);
+        if (mark) { for (; p < end; p++) MarkValue(*p); return false; }
+        bool young = false, record = (Flags(address) & (kYoung | kLarge)) == 0;
+        for (; p < end; p++) if (Scavenge(p)) { young = true; if (record) Record(address | 1, (int)((byte*)p - o)); }
+        return young;
     }
 
     static void MarkValue(uint t) { if ((t & 1) != 0 && (Flags(t) & kPermanent) == 0) MarkObject(t - 1); }
     static void MarkObject(uint address) { if ((Flags(address) & kPermanent) == 0 && TryMark(address)) s_work.Add(address); }
 
-    /// <summary>A full collection of the old space, right after a scavenge: the young generation is empty.</summary>
+    /// <summary>A full collection, right after a scavenge: of the young generation only quarantined pages are left.</summary>
     static void MarkSweep()
     {
         Majors++;
         Filler(s_oldTop, s_oldEnd);
         s_oldTop = s_oldEnd = 0;
         s_spans.Clear();
-        foreach (int page in s_old.Concat(s_large)) Unsafe.InitBlock(Base + ((long)page << kPageBits) + kMarks, 0, kPageSize / 32);
+        foreach (int page in s_old.Concat(s_large).Concat(s_quarantine)) Unsafe.InitBlock(Base + ((long)page << kPageBits) + kMarks, 0, kPageSize / 32);
         CollectCandidates(all: true);
         ForEachCandidateObject(&MarkObject);
         for (uint* p = JsStack; p < JsStackTop; p++) MarkValue(*p);
@@ -414,10 +436,11 @@ static unsafe class Heap
             s_work.RemoveAt(s_work.Count - 1);
             VisitSlots(o, mark: true);
         }
+        foreach (int page in s_quarantine) Unsafe.InitBlock(Base + ((long)page << kPageBits) + kMarks, 0, kPageSize / 32);   // (the next scavenge frees what is dead there)
         s_oldBytes = 0;
         s_old.RemoveAll(static page =>
         {
-            if (Sweep(page)) return false;
+            if (Sweep(page, old: true)) return false;
             s_owner[page] = 0; s_freePages.Push(page);
             return true;
         });
@@ -433,18 +456,18 @@ static unsafe class Heap
     }
 
     /// <summary>Turns unmarked objects into free spans; false if nothing on the page is marked.</summary>
-    static bool Sweep(int page)
+    static bool Sweep(int page, bool old)
     {
         byte* p = Base + ((long)page << kPageBits);
         uint at = ((uint)page << kPageBits) + kHeader, used = *(uint*)(p + kEnd), end = (uint)(page + 1) << kPageBits, free = at;
         bool any = false;
         int spans = s_spans.Count;
-        void Free(uint from, uint to) { Filler(from, to); if (to - from >= 64) s_spans.Push((from, to)); }
+        void Free(uint from, uint to) { Filler(from, to); if (old && to - from >= 64) s_spans.Push((from, to)); }
         while (at < used)
         {
             uint map = *(uint*)(Base + at);
             uint size = (uint)((map & 1) == 0 ? Map.SizeOf(Base + map) : Map.SizeOf(Base + at));
-            if (Marked(at)) { any = true; s_oldBytes += size; if (at > free) Free(free, at); free = at + size; }
+            if (Marked(at)) { any = true; if (old) s_oldBytes += size; if (at > free) Free(free, at); free = at + size; }
             at += size;
         }
         if (!any) { while (s_spans.Count > spans) s_spans.Pop(); return false; }
@@ -457,7 +480,7 @@ static unsafe class Heap
     /// <summary>The stress test's check: every pointer of every reachable page leads to an object with a map.</summary>
     public static void Verify()
     {
-        foreach (int page in s_old.Concat(s_permanent))
+        foreach (int page in s_old.Concat(s_permanent).Concat(s_quarantine))
         {
             uint at = ((uint)page << kPageBits) + kHeader, end = *(uint*)(Base + ((long)page << kPageBits) + kEnd);
             while (at < end)

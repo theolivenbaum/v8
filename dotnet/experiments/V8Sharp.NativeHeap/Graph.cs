@@ -21,11 +21,12 @@ enum Op
     LoadField, StoreField, StoreMap, LoadElement, StoreElement,
     SmiAdd, SmiSub, SmiMul, SmiAnd, SmiOr, SmiShl, SmiSar,
     Alloc, CharCodeAt, ArrayPush, ArrayPop, ConstructResult,
+    CompareNumbers, Arithmetic, TypeOfIs, Concat, StringEqual,                       // inline for the common case, else a helper that saves the registers
     Call, CallDynamic, CallHelper,
     Jump, Branch, Switch, Return, Deopt,
 }
 
-enum CondKind { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, Truthy, Falsy }
+enum CondKind { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, Truthy, Falsy, Nullish, NotNullish }
 
 [Flags] enum T { None = 0, Smi = 1, Heap = 2, String = 4, Bool = 8 }
 
@@ -427,6 +428,7 @@ sealed unsafe class GraphBuilder
         CondKind.Equal => CondKind.NotEqual, CondKind.NotEqual => CondKind.Equal,
         CondKind.Less => CondKind.GreaterEqual, CondKind.GreaterEqual => CondKind.Less,
         CondKind.Greater => CondKind.LessEqual, CondKind.LessEqual => CondKind.Greater,
+        CondKind.Nullish => CondKind.NotNullish, CondKind.NotNullish => CondKind.Nullish,
         CondKind.Truthy => CondKind.Falsy, CondKind.Falsy => CondKind.Truthy,
         _ => throw new NotCompilable("negated typeof"),
     };
@@ -530,8 +532,8 @@ sealed unsafe class GraphBuilder
             case Bytecode.ShiftRightSmi: Binary(fb, Op.SmiSar, Acc, Const((uint)n.A << 1)); break;
             case Bytecode.ToNumeric or Bytecode.ToNumber:
                 if (fb is null) { Unreached(); return; }
-                if (fb.Kind != Kind.Smi) throw new NotCompilable("ToNumeric of a non-Smi");
-                CheckSmi(Acc); break;
+                if (fb.Kind == Kind.Smi) CheckSmi(Acc); else throw new NotCompilable("ToNumeric of a non-Smi");
+                break;
 
             case Bytecode.TestEqual: Compare(fb, CondKind.Equal, Get(n.A), Acc, loose: true); break;
             case Bytecode.TestEqualStrict: Compare(fb, CondKind.Equal, Get(n.A), Acc); break;
@@ -542,7 +544,13 @@ sealed unsafe class GraphBuilder
             case Bytecode.TestGreaterThanOrEqual: Compare(fb, CondKind.GreaterEqual, Get(n.A), Acc); break;
             case Bytecode.TestUndefined: Acc = Condition(CondKind.Equal, Acc, Const(Odd.Undefined)); break;
             case Bytecode.TestNull: Acc = Condition(CondKind.Equal, Acc, Const(Odd.Null)); break;
-            case Bytecode.TestTypeOf when (TestTypeOfFlags.LiteralFlag)n.A == TestTypeOfFlags.LiteralFlag.Function: Acc = Helper(Helpers.TypeOfFunction, false, Acc); break;
+            case Bytecode.TestUndetectable:
+            {
+                Node v = Acc;
+                Acc = (TypeOf(v) & (T.Smi | T.String | T.Bool)) != 0 || _env.Maps.ContainsKey(v) ? Const(Odd.False) : v.IsConst ? Const(Odd.Bool(v.Value == Odd.Undefined || v.Value == Odd.Null)) : Condition(CondKind.Nullish, v, Const(Odd.Undefined));
+                break;
+            }
+            case Bytecode.TestTypeOf: Acc = TypeOfIs(Acc, (TestTypeOfFlags.LiteralFlag)n.A); break;
             case Bytecode.LogicalNot:
             {
                 Node v = _env.Regs[f.Acc]!;
@@ -590,8 +598,17 @@ sealed unsafe class GraphBuilder
             case Bytecode.CallUndefinedReceiver1: Call(fb, Get(n.A), Const(Odd.Undefined), [n.B]); break;
             case Bytecode.CallUndefinedReceiver2: Call(fb, Get(n.A), Const(Odd.Undefined), [n.B, n.C]); break;
             case Bytecode.Construct: Construct(fb, Get(n.A), [.. Enumerable.Range(n.B, n.C).Select(Get)]); break;
+            case Bytecode.CreateRegExpLiteral: Unreached(); break;      // (the interpreter has no regular expressions either)
             default: throw new NotCompilable(n.Op.ToString());
         }
+    }
+
+    Node TypeOfIs(Node v, TestTypeOfFlags.LiteralFlag type)
+    {
+        bool number = type == TestTypeOfFlags.LiteralFlag.Number;
+        if (number && (TypeOf(v) & T.Smi) != 0) return Const(Odd.True);
+        if (!number && type != TestTypeOfFlags.LiteralFlag.Function) return Helper(Helpers.TypeOf, false, v, Const((uint)type << 1));
+        return Emit(new Node(Op.TypeOfIs, v) { Imm = number ? 1 : 0, Type = T.Heap | T.Bool });
     }
 
     Node Same(Node v, uint constant) =>
@@ -627,8 +644,19 @@ sealed unsafe class GraphBuilder
         if (fb is null) { Unreached(); return; }
         if (fb.Kind != Kind.Smi)
         {
-            if (op != Op.SmiAdd) throw new NotCompilable("arithmetic on non-Smis");
-            Acc = Helper(Helpers.Add, false, a, b);
+            if (op != Op.SmiAdd || (fb.Kind & ~(Kind.Smi | Kind.Number | Kind.NotSmiResult)) == 0)
+            {
+                // Smis inline while the result is one; otherwise doubles, boxed again (there is no untagged representation here)
+                Helpers h = op switch { Op.SmiAdd => Helpers.Add, Op.SmiSub => Helpers.Sub, Op.SmiMul => Helpers.Mul, Op.SmiAnd => Helpers.And, Op.SmiOr => Helpers.Or, Op.SmiShl => Helpers.Shl, _ => Helpers.Sar };
+                Acc = Emit(new Node(Op.Arithmetic, a, b) { Imm = (int)h, Imm2 = (int)op });
+                return;
+            }
+            if ((fb.Kind & ~(Kind.String | Kind.Internalized | Kind.NotSmiResult)) == 0)
+            {
+                CheckString(a); CheckString(b);
+                Acc = Emit(new Node(Op.Concat, a, b) { Imm = (int)Helpers.Add, Type = T.Heap | T.String });
+            }
+            else Acc = Helper(Helpers.Add, false, a, b);
             return;
         }
         CheckSmi(a); CheckSmi(b);
@@ -658,22 +686,39 @@ sealed unsafe class GraphBuilder
             {
                 // Two objects, or oddballs: identity, when one side is known to be neither a number nor a string.
                 Node known = _env.Maps.ContainsKey(a) || a.IsConst ? a : b;
-                CheckReceiver(known, loose);
-                if (loose) CheckReceiver(known == a ? b : a, loose);
+                CheckReceiver(known, loose ? 1 : 0);
+                if (loose) CheckReceiver(known == a ? b : a, 1);
                 Acc = Condition(k, a, b); return;
             }
+            // An object against objects, null and undefined.
+            Node? receiver = Object(a) ? a : Object(b) ? b : null;
+            if (loose && receiver is not null && (fb.Kind & ~(Kind.Receiver | Kind.Oddball)) == 0)
+            {
+                CheckReceiver(receiver == a ? b : a, 2);
+                Acc = Condition(k, a, b); return;
+            }
+            if ((fb.Kind & ~(Kind.String | Kind.Internalized)) == 0)
+            {
+                CheckString(a); CheckString(b);
+                Acc = Condition(CondKind.Equal, Emit(new Node(Op.StringEqual, a, b) { Type = T.Heap | T.Bool }), Const(Odd.True));
+                return;
+            }
+            if (Jit.Trace) Console.WriteLine($"[{_f.F.Id}:{_f.Pc} compares {fb.Kind} in C#, loose: {loose}]");
             Acc = Condition(CondKind.Equal, Helper(loose ? Helpers.LooseEquals : Helpers.StrictEquals, false, a, b), Const(Odd.True));
             return;
         }
         if (fb.Kind == Kind.Smi) { CheckSmi(a); CheckSmi(b); Acc = Condition(k, a, b); return; }
-        Acc = Condition(CondKind.Equal, Helper(k switch { CondKind.Less => Helpers.Less, CondKind.LessEqual => Helpers.LessEqual, CondKind.Greater => Helpers.Greater, _ => Helpers.GreaterEqual }, false, a, b), Const(Odd.True));
+        Helpers h = k switch { CondKind.Less => Helpers.Less, CondKind.LessEqual => Helpers.LessEqual, CondKind.Greater => Helpers.Greater, _ => Helpers.GreaterEqual };
+        Acc = Condition(CondKind.Equal, Emit(new Node(Op.CompareNumbers, a, b) { Cond = k, Imm = (int)h, Type = T.Heap | T.Bool }), Const(Odd.True));
     }
 
-    /// <summary>A value that is not a number or a string (and not null or undefined, for ==).</summary>
-    void CheckReceiver(Node n, bool noOddball)
+    bool Object(Node n) => n.IsConst ? !Num.IsSmi(n.Value) && Map.Type(n.Value) >= InstanceType.JSObject : _env.Maps.TryGetValue(n, out var m) && m.All(static x => x.Type >= InstanceType.JSObject);
+
+    /// <summary>A value that is an object, or (mode 0) an oddball, or (mode 2) null or undefined.</summary>
+    void CheckReceiver(Node n, int mode)
     {
-        if (_env.Maps.ContainsKey(n) || (n.IsConst && Map.Type(n.Value) >= InstanceType.JSObject)) return;
-        EmitCheck(new Node(Op.CheckNotHole, n) { Imm = noOddball ? 1 : 0, Imm2 = (TypeOf(n) & T.Heap) != 0 ? 1 : 0 });
+        if (Object(n) || (mode == 0 && (TypeOf(n) & T.Bool) != 0)) return;
+        EmitCheck(new Node(Op.CheckNotHole, n) { Imm = mode, Imm2 = (TypeOf(n) & T.Heap) != 0 ? 1 : 0 });
         SetType(n, T.Heap);
     }
 
@@ -868,7 +913,8 @@ sealed unsafe class GraphBuilder
 enum Helpers
 {
     NewContext, NewClosure, ObjectLiteral, ArrayLiteral, GetKeyed, SetKeyed, GetNamed, SetNamed, Add, StrictEquals, LooseEquals, Less, LessEqual, Greater, GreaterEqual,
-    ToBoolean, Slice, TypeOfFunction,
+    ToBoolean, Slice, TypeOf,
     // called with every register saved
-    AllocSlow, Record, Push, Pop,
+    Sub, Mul, And, Or, Shl, Sar,
+    AllocSlow, Record, Push,
 }

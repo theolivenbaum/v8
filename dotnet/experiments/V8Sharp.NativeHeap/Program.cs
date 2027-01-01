@@ -32,6 +32,7 @@ static unsafe class Program
         Jit.Trace = args.Contains("--trace");
         Jit.Enabled = args.Contains("--jit");
         Heap.Stress = Option("--stress", 0);
+        Heap.StressMajor = args.Contains("--major");
         string file = args[^1];
         var script = V8Sharp.Codegen.Compiler.CompileScript(isolate, isolate.Factory.NewStringFromUtf16(File.ReadAllText(file)), isolate.Factory.NewStringFromUtf16(file));
         uint* r = Heap.JsStackTop;
@@ -45,6 +46,9 @@ static unsafe class Program
         string? first = null;
         for (int i = 0; i < runs; i++)
         {
+#if COUNT
+            if (i == runs - 1) { Array.Clear(Jit.Counts); Jit.Entries.Clear(); }
+#endif
             long start = Stopwatch.GetTimestamp();
             uint v = Runtime.Call(r[0], r + 1, 1);
             times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
@@ -55,6 +59,11 @@ static unsafe class Program
         }
         var warm = times.Skip(times.Count / 2).Order().ToList();
         Console.WriteLine(FormattableString.Invariant($"{Path.GetFileName(file)}: {first}  median {warm[warm.Count / 2]:f3} ms, first {times[0]:f1} ms, scavenges {Heap.Scavenges}, majors {Heap.Majors}, pinned {Heap.PinnedObjects}, gc {Heap.GcMs / runs:f2} ms/run, compiles {Jit.Compiles}, deopts {Jit.Deopts}"));
+#if COUNT
+        for (int i = 0; i < Jit.Counts.Length; i++) if (Jit.Counts[i] > 0) Console.WriteLine($"  {(Helpers)i,-14} {Jit.Counts[i]}");
+        foreach (var (k, v) in Jit.Entries.OrderByDescending(static e => e.Value)) Console.WriteLine($"  call {k}: {v}");
+        foreach (FunctionInfo f in FunctionInfo.All) if (f.DontOptimize) Console.WriteLine($"  never compiled: {f.Id}");
+#endif
         return 0;
     }
 }

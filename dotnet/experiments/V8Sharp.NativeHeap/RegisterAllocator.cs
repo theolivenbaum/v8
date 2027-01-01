@@ -18,10 +18,10 @@ sealed class RegisterAllocator(GraphBuilder graph)
 
     public static bool IsCall(Op op) => op is Op.Call or Op.CallDynamic or Op.CallHelper;
     static bool AnyInput(Op op) => IsCall(op) || op == Op.Alloc;
-    static bool IsPure(Op op) => op is Op.Param or Op.Phi or Op.Select or Op.LoadField or Op.LoadElement or Op.CharCodeAt or Op.ConstructResult or (>= Op.SmiAdd and <= Op.SmiSar) or Op.Alloc;
+    static bool IsPure(Op op) => op is Op.Param or Op.Phi or Op.Select or Op.LoadField or Op.LoadElement or Op.CharCodeAt or Op.ConstructResult or Op.CompareNumbers or Op.StringEqual or Op.Arithmetic or Op.TypeOfIs or Op.Concat or (>= Op.SmiAdd and <= Op.SmiSar) or Op.Alloc;
     static bool HasOutput(Op op) => IsPure(op) || IsCall(op) || op is Op.ArrayPush or Op.ArrayPop;
     /// <summary>The output may be written before the inputs are last read.</summary>
-    static bool LateOutput(Op op) => op is Op.Alloc or Op.Select or Op.ConstructResult or Op.ArrayPush or Op.ArrayPop;
+    static bool LateOutput(Op op) => op is Op.Alloc or Op.Select or Op.CompareNumbers or Op.StringEqual or Op.Arithmetic or Op.TypeOfIs or Op.Concat or Op.ConstructResult or Op.ArrayPush or Op.ArrayPop;
 
     public static IEnumerable<Node?> StateValues(FrameState? s) { for (; s is not null; s = s.Parent) { foreach (Node? v in s.Values) yield return v; yield return s.Receiver; } }
 

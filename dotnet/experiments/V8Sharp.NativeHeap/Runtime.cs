@@ -158,6 +158,19 @@ sealed unsafe class FunctionInfo
 /// <summary>A global variable: {map, value} in permanent memory (V8's PropertyCell).</summary>
 sealed class GlobalCell { public uint Cell; public int Writes; public bool Folded; }
 
+/// <summary>src/ic/stub-cache.h: (map, name) to a field offset; negative in the properties array, 0 for an absent property.</summary>
+static unsafe class StubCache
+{
+    struct Entry { public uint Map, Name; public int Offset; }
+    const int kSize = 4096;
+    static readonly Entry* s_entries = (Entry*)NativeMemory.AllocZeroed(kSize, (nuint)sizeof(Entry));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] static Entry* At(uint map, uint name) => s_entries + ((map >> 4 ^ name >> 2) & kSize - 1);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryGet(uint map, uint name, out int offset) { Entry* e = At(map, name); offset = e->Offset; return e->Map == map && e->Name == name; }
+    public static void Set(uint map, uint name, int offset) { Entry* e = At(map, name); e->Map = map; e->Name = name; e->Offset = offset; }
+    public static void Clear() => NativeMemory.Clear(s_entries, (nuint)(kSize * sizeof(Entry)));
+}
+
 static unsafe class Runtime
 {
     public static readonly Dictionary<uint, GlobalCell> Globals = [];
@@ -205,7 +218,7 @@ static unsafe class Runtime
     {
         uint cell = Heap.AllocPermanent(8);
         Heap.At(cell, 0) = Map.Cell; Heap.Store(cell, 4, v);
-        if (Heap.IsYoung(v)) { v = 0; Heap.Collect(); }
+        if (Heap.IsYoung(v)) { v = 0; Heap.Collect(promotePinned: true); }
         return Heap.At(cell, 4);
     }
 
@@ -240,6 +253,7 @@ static unsafe class Runtime
 
     public static uint GetNamed(uint receiver, uint name)
     {
+        if (!Num.IsSmi(receiver) && StubCache.TryGet(Heap.At(receiver, 0), name, out int offset)) return offset == 0 ? Odd.Undefined : Heap.At(offset > 0 ? receiver : Heap.At(receiver, JSObj.kProperties), Math.Abs(offset));
         uint holder = receiver;
         if (Num.IsSmi(receiver)) throw new JsError("property of a number");
         switch (Map.Type(receiver))
@@ -255,9 +269,16 @@ static unsafe class Runtime
         {
             MapInfo m = Map.InfoOf(Heap.At(holder, 0));
             int i = m.Find(name);
-            if (i >= 0) return ReadField(holder, m, i);
+            if (i >= 0)
+            {
+                if (holder == receiver) StubCache.Set(m.Map, name, i < m.InObject ? m.Header + 4 * i : -(FixedArrays.kHeader + 4 * (i - m.InObject)));
+                return ReadField(holder, m, i);
+            }
             holder = m.Prototype;
         }
+        // Nowhere on the chain: true while the prototypes do not change, which Folded watches.
+        for (uint p = Map.InfoOf(Heap.At(receiver, 0)).Prototype; p != 0;) { MapInfo m = Map.InfoOf(Heap.At(p, 0)); m.Folded = true; p = m.Prototype; }
+        if (Map.Type(receiver) >= InstanceType.JSObject) StubCache.Set(Heap.At(receiver, 0), name, 0);
         return Odd.Undefined;
     }
 
@@ -287,7 +308,7 @@ static unsafe class Runtime
     {
         if (Num.IsSmi(o) || Map.Type(o) < InstanceType.JSObject) throw new JsError("TypeError: Cannot set properties of " + Describe(o));
         MapInfo m = Map.InfoOf(Heap.At(o, 0));
-        if (m.Folded) { m.Folded = false; Jit.InvalidateAll("prototype"); }
+        if (m.Folded) { m.Folded = false; StubCache.Clear(); Jit.InvalidateAll("prototype"); }
         int i = m.Find(name);
         if (i < 0)
         {
@@ -404,7 +425,7 @@ static unsafe class Runtime
     static uint ToStr(uint v) => Str.Is(v) ? v : Str.From(Describe(v));
     public static double ToNumber(uint v) => Num.IsNumber(v) ? Num.Value(v) : v == Odd.Undefined ? double.NaN : v == Odd.Null || v == Odd.False ? 0 : v == Odd.True ? 1 : throw new JsError("ToNumber " + Describe(v));
     public static int ToInt32(uint v) => Num.IsSmi(v) ? Num.ToInt(v) : ToInt32(ToNumber(v));
-    public static int ToInt32(double d) => double.IsFinite(d) ? (int)(long)Math.IEEERemainder(Math.Truncate(d), 4294967296.0) : 0;
+    public static int ToInt32(double d) => Math.Abs(d) < 9.2e18 ? (int)(long)d : double.IsFinite(d) ? (int)(uint)(long)(Math.Truncate(d) % 4294967296.0) : 0;
 
     public static string Describe(uint v)
     {

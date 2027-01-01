@@ -28,6 +28,8 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
     static Operand Field(Register o, int offset) => new(cage, offset - 1, o);
     Operand Slot(int s) => s <= RA.kArgs ? new(rbp, 16 + 8 * (RA.kArgs - s)) : new(rbp, -8 * (s + 1));
 
+    public static int LastSize;
+
     public nint Generate()
     {
         foreach (Block _ in graph.Blocks) _labels.Add(_a.NewLabel());
@@ -54,6 +56,7 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
         foreach (var (label, exit) in _exits) { _a.Bind(label); _a.Movl(s1, exit); _a.Jmp(common); }
         _a.Bind(common); _a.Movq(s2, Jit.DeoptStub); _a.Jmp(s2);
         _a.Bind(_throw); _a.Movq(s2, Jit.ThrowStub); _a.Jmp(s2);
+        LastSize = _a.Code.Length;
         nint address = ExecutableMemory.Add(_a.Code);
         foreach (var (table, targets) in _tables) for (int i = 0; i < targets.Length; i++) ((nint*)table)[i] = address + _a.PositionOf(targets[i]);
         return address;
@@ -120,13 +123,19 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
 
     void Compare(Node n, int a, int b)
     {
+        if (n.Cond is CondKind.Nullish or CondKind.NotNullish)
+        {
+            // undefined and null are neighbours
+            _a.Leal(s1, new Operand(In(n, a, s1), -(int)Odd.Undefined)); _a.Cmpl(s1, (int)(Odd.Null - Odd.Undefined));
+            return;
+        }
         if (n.InRegs[b] < 0) _a.Cmpl(In(n, a, s1), (int)n.In[b].Value);
         else _a.Cmpl(In(n, a, s1), R(n.InRegs[b]));
     }
 
     static Condition Cc(CondKind k) => k switch
     {
-        CondKind.Equal => Condition.equal, CondKind.NotEqual => Condition.not_equal, CondKind.Less => Condition.less,
+        CondKind.Equal => Condition.equal, CondKind.Nullish => Condition.below_equal, CondKind.NotNullish => Condition.above, CondKind.NotEqual => Condition.not_equal, CondKind.Less => Condition.less,
         CondKind.LessEqual => Condition.less_equal, CondKind.Greater => Condition.greater, _ => Condition.greater_equal,
     };
 
@@ -164,7 +173,7 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
     }
 
     /// <summary>A call that keeps every register but the scratch ones: arguments in r10 and r11, result in r10.</summary>
-    void CallStub(Helpers h) => _a.Call(new Operand(roots, Jit.kStubTable + 8 * (h - Helpers.AllocSlow)));
+    void CallStub(Helpers h) => _a.Call(new Operand(roots, Jit.kStubTable + 8 * (int)h));
 
     void Generate(Node n, int block)
     {
@@ -187,6 +196,78 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                     Compare(n, 0, 1);
                     _a.Movl(o, (int)Odd.True); _a.J(Cc(n.Cond), done); _a.Movl(o, (int)Odd.False);
                 }
+                _a.Bind(done);
+                break;
+            }
+            case Op.CompareNumbers:
+            {
+                Label done = _a.NewLabel();
+                Label slow = Defer(() =>
+                {
+                    if (n.InRegs[0] < 0) _a.Movl(s1, (int)n.In[0].Value); else _a.Movl(s1, R(n.InRegs[0]));
+                    if (n.InRegs[1] < 0) _a.Movl(s2, (int)n.In[1].Value); else _a.Movl(s2, R(n.InRegs[1]));
+                    CallStub((Helpers)n.Imm); _a.Movl(o, s1); _a.Jmp(done);
+                });
+                for (int i = 0; i < 2; i++) if (n.InRegs[i] >= 0) { _a.Testl(R(n.InRegs[i]), 1); _a.J(Condition.not_equal, slow); } else if (!Num.IsSmi(n.In[i].Value)) _a.Jmp(slow);
+                Compare(n, 0, 1);
+                _a.Movl(o, (int)Odd.True); _a.J(Cc(n.Cond), done); _a.Movl(o, (int)Odd.False);
+                _a.Bind(done);
+                break;
+            }
+            case Op.Arithmetic:
+            {
+                Label done = _a.NewLabel();
+                Label slow = Defer(() => { _a.Movl(s1, In(n, 0, s1)); _a.Movl(s2, In(n, 1, s2)); CallStub((Helpers)n.Imm); _a.Movl(o, s1); _a.Jmp(done); });
+                for (int i = 0; i < 2; i++) if (n.InRegs[i] >= 0) { _a.Testl(R(n.InRegs[i]), 1); _a.J(Condition.not_equal, slow); }
+                if ((Op)n.Imm2 is Op.SmiAdd or Op.SmiSub or Op.SmiAnd or Op.SmiOr)
+                {
+                    _a.Movl(s1, In(n, 0, s1)); Register b = In(n, 1, s2);
+                    switch ((Op)n.Imm2) { case Op.SmiAdd: _a.Addl(s1, b); break; case Op.SmiSub: _a.Subl(s1, b); break; case Op.SmiAnd: _a.Andl(s1, b); break; default: _a.Orl(s1, b); break; }
+                    if ((Op)n.Imm2 is Op.SmiAdd or Op.SmiSub) _a.J(Condition.overflow, slow);
+                    _a.Movl(o, s1);
+                }
+                else if ((Op)n.Imm2 == Op.SmiMul)
+                {
+                    _a.Movl(s1, In(n, 0, s1)); _a.Sarl(s1, 1); _a.Imull(s1, In(n, 1, s2)); _a.J(Condition.overflow, slow);
+                    _a.Testl(s1, s1); _a.J(Condition.equal, slow);      // (perhaps -0)
+                    _a.Movl(o, s1);
+                }
+                else _a.Jmp(slow);
+                _a.Bind(done);
+                break;
+            }
+            case Op.TypeOfIs:
+            {
+                Label done = _a.NewLabel();
+                Register v = In(n, 0, s1);
+                _a.Movl(o, (int)Odd.Bool(n.Imm == 1)); _a.Testl(v, 1); _a.J(Condition.equal, done);
+                _a.Cmpl(Field(v, 0), (int)(n.Imm == 1 ? Map.HeapNumber : Map.Function));
+                _a.Movl(o, (int)Odd.True); _a.J(Condition.equal, done); _a.Movl(o, (int)Odd.False);
+                _a.Bind(done);
+                break;
+            }
+            case Op.StringEqual:
+            {
+                // StringEqual: the same string, two internalized ones or different lengths decide it; else the characters
+                Label done = _a.NewLabel(), no = _a.NewLabel();
+                Register x = In(n, 0, s1), y = In(n, 1, s2);
+                Label slow = Defer(() => { _a.Movl(s1, In(n, 0, s1)); _a.Movl(s2, In(n, 1, s2)); CallStub(Helpers.StrictEquals); _a.Movl(o, s1); _a.Jmp(done); });
+                _a.Movl(o, (int)Odd.True);
+                _a.Cmpl(x, y); _a.J(Condition.equal, done);
+                _a.Movl(o, Field(x, Str.kLength)); _a.Cmpl(o, Field(y, Str.kLength)); _a.J(Condition.not_equal, no);
+                _a.Movl(o, Field(x, 0)); _a.Movl(o, Field(o, Map.kTypeAndSize)); _a.Testl(o, 2); _a.J(Condition.equal, slow);
+                _a.Movl(o, Field(y, 0)); _a.Movl(o, Field(o, Map.kTypeAndSize)); _a.Testl(o, 2); _a.J(Condition.equal, slow);
+                _a.Bind(no); _a.Movl(o, (int)Odd.False);
+                _a.Bind(done);
+                break;
+            }
+            case Op.Concat:
+            {
+                // "" + b, which is how scanners start; otherwise a copy
+                Label done = _a.NewLabel();
+                Label slow = Defer(() => { _a.Movl(s1, In(n, 0, s1)); _a.Movl(s2, In(n, 1, s2)); CallStub(Helpers.Add); _a.Movl(o, s1); _a.Jmp(done); });
+                _a.Cmpl(In(n, 0, s1), (int)Roots2.EmptyString); _a.J(Condition.not_equal, slow);
+                _a.Movl(o, In(n, 1, o));
                 _a.Bind(done);
                 break;
             }
@@ -219,7 +300,9 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                 _a.Cmpl(s1, (int)InstanceType.JSObject);
                 if (n.Imm == 1) { _a.J(Condition.below, Exit(n)); break; }
                 Label ok = _a.NewLabel();
-                _a.J(Condition.above_equal, ok); _a.Cmpl(s1, (int)InstanceType.Oddball); _a.J(Condition.not_equal, Exit(n));
+                _a.J(Condition.above_equal, ok);
+                if (n.Imm == 0) { _a.Cmpl(s1, (int)InstanceType.Oddball); _a.J(Condition.not_equal, Exit(n)); }
+                else { _a.Leal(s1, new Operand(v == s1 ? throw new InvalidOperationException() : v, -(int)Odd.Undefined)); _a.Cmpl(s1, (int)(Odd.Null - Odd.Undefined)); _a.J(Condition.above, Exit(n)); }
                 _a.Bind(ok);
                 break;
             }
@@ -411,7 +494,10 @@ sealed unsafe class CodeGenerator(FunctionInfo function, GraphBuilder graph, Reg
                 int[] to = [RA.rdi, RA.rsi, RA.rdx];
                 for (int i = 0; i < n.In.Length; i++) if (n.StateLocs![i] != Loc.R(to[i])) moves.Add((Loc.R(to[i]), n.StateLocs[i]));
                 Moves(moves);
-                _a.Movl(Register.rcx, n.Imm); _a.Movq(rax, Jit.HelperAddress); _a.Call(rax);
+                if ((Helpers)n.Imm == Helpers.GetKeyed) _a.Movq(rax, Jit.GetKeyedAddress);
+                else if ((Helpers)n.Imm == Helpers.Slice) _a.Movq(rax, Jit.SliceAddress);
+                else { _a.Movl(Register.rcx, n.Imm); _a.Movq(rax, Jit.HelperAddress); }
+                _a.Call(rax);
                 _a.Cmpl(rax, -1); _a.J(Condition.equal, _throw);
                 break;
             }

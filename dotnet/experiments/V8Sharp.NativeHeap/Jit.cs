@@ -23,8 +23,12 @@ static unsafe class Jit
     public const int kStubTable = Roots.kFormalCounts + 4 * Roots.kMaxFunctions;
     public static readonly List<DeoptExit> Exits = [];
     public static uint NaN;
-    public static nint HelperAddress, CallGenericAddress, DeoptStub, ThrowStub;
+    public static nint GetKeyedAddress, SliceAddress, HelperAddress, CallGenericAddress, DeoptStub, ThrowStub;
     public static int Compiles, Deopts;
+#if COUNT
+    public static readonly int[] Counts = new int[2000];
+    public static readonly Dictionary<string, int> Entries = [];
+#endif
     static nint s_trampoline;
     static delegate* unmanaged<nint, uint, ulong*, int, uint> s_entry;
     static Exception? s_pending;
@@ -33,6 +37,8 @@ static unsafe class Jit
     public static void Init()
     {
         HelperAddress = (nint)(delegate* unmanaged<uint, uint, uint, int, uint>)&Helper;
+        GetKeyedAddress = (nint)(delegate* unmanaged<uint, uint, uint>)&GetKeyed;
+        SliceAddress = (nint)(delegate* unmanaged<uint, uint, uint, uint>)&Slice;
         CallGenericAddress = (nint)(delegate* unmanaged<uint, ulong*, int, uint>)&CallGeneric;
         NaN = Heap.AllocPermanent(Num.kSize);
         Heap.At(NaN, 0) = Map.HeapNumber; Unsafe.WriteUnaligned(Heap.Address(NaN) + Num.kValue, double.NaN);
@@ -87,7 +93,7 @@ static unsafe class Jit
         DeoptStub = ExecutableMemory.Add(a.Code);
 
         Reg[] volatiles = [Reg.rax, Reg.rcx, Reg.rdx, Reg.rsi, Reg.rdi, Reg.r8, Reg.r9];
-        for (Helpers h = Helpers.AllocSlow; h <= Helpers.Pop; h++)
+        for (Helpers h = 0; h <= Helpers.Push; h++)
         {
             a = new Assembler();
             foreach (Reg r in volatiles) a.Pushq(r);
@@ -97,9 +103,68 @@ static unsafe class Jit
             a.Movl(Reg.r10, Reg.rax);
             for (int i = volatiles.Length - 1; i >= 0; i--) a.Popq(volatiles[i]);
             a.Ret();
-            *(nint*)((byte*)Heap.R + kStubTable + 8 * (h - Helpers.AllocSlow)) = ExecutableMemory.Add(a.Code);
+            *(nint*)((byte*)Heap.R + kStubTable + 8 * (int)h) = ExecutableMemory.Add(a.Code);
         }
+        foreach (Helpers h in new[] { Helpers.Add, Helpers.Sub, Helpers.Mul, Helpers.And, Helpers.Or, Helpers.Less, Helpers.LessEqual, Helpers.Greater, Helpers.GreaterEqual }) NumberStub(h);
         foreach (FunctionInfo f in FunctionInfo.All) Register(f);
+    }
+
+    /// <summary>Arithmetic on two numbers, at least one of them boxed: arguments in r10 and r11, result in r10. Anything else goes on to the C# stub.</summary>
+    static void NumberStub(Helpers h)
+    {
+        ref nint entry = ref *(nint*)((byte*)Heap.R + kStubTable + 8 * (int)h);
+        var a = new Assembler();
+        Label other = a.NewLabel(), box = a.NewLabel(), smi = a.NewLabel(), done = a.NewLabel();
+        a.Pushq(Reg.rax); a.Pushq(Reg.r10); a.Pushq(Reg.r11);
+        void Load(Reg v, XMMRegister to)
+        {
+            Label isSmi = a.NewLabel(), next = a.NewLabel();
+            a.Testl(v, 1); a.J(Condition.equal, isSmi);
+            a.Cmpl(new Operand(Reg.r14, -1, v), (int)Map.HeapNumber); a.J(Condition.not_equal, other);
+            a.Movsd(to, new Operand(Reg.r14, Num.kValue - 1, v)); a.Jmp(next);
+            a.Bind(isSmi); a.Sarl(v, 1); a.Cvtlsi2sd(to, v);
+            a.Bind(next);
+        }
+        Load(Reg.r10, XMMRegister.xmm0); Load(Reg.r11, XMMRegister.xmm1);
+        if (h is Helpers.Less or Helpers.LessEqual or Helpers.Greater or Helpers.GreaterEqual)
+        {
+            // (with these operand orders an unordered comparison is false)
+            if (h is Helpers.Less or Helpers.LessEqual) a.Ucomisd(XMMRegister.xmm1, XMMRegister.xmm0); else a.Ucomisd(XMMRegister.xmm0, XMMRegister.xmm1);
+            a.Movl(Reg.r10, (int)Odd.True); a.J(h is Helpers.Less or Helpers.Greater ? Condition.above : Condition.above_equal, done);
+            a.Movl(Reg.r10, (int)Odd.False); a.Jmp(done);
+        }
+        else if (h is Helpers.And or Helpers.Or)
+        {
+            a.Cvttsd2siq(Reg.r10, XMMRegister.xmm0); a.Cvttsd2siq(Reg.r11, XMMRegister.xmm1);
+            a.Cmpq(Reg.r10, 1); a.J(Condition.overflow, other); a.Cmpq(Reg.r11, 1); a.J(Condition.overflow, other);
+            if (h == Helpers.And) a.Andl(Reg.r10, Reg.r11); else a.Orl(Reg.r10, Reg.r11);
+            a.Cvtlsi2sd(XMMRegister.xmm0, Reg.r10);
+            a.Addl(Reg.r10, Reg.r10); a.J(Condition.overflow, box); a.Jmp(done);
+        }
+        else
+        {
+            if (h == Helpers.Add) a.Addsd(XMMRegister.xmm0, XMMRegister.xmm1); else if (h == Helpers.Sub) a.Subsd(XMMRegister.xmm0, XMMRegister.xmm1); else a.Mulsd(XMMRegister.xmm0, XMMRegister.xmm1);
+            a.Cvttsd2si(Reg.r10, XMMRegister.xmm0); a.Cvtlsi2sd(XMMRegister.xmm1, Reg.r10);
+            a.Ucomisd(XMMRegister.xmm0, XMMRegister.xmm1); a.J(Condition.not_equal, box); a.J(Condition.parity_even, box);
+            a.Testl(Reg.r10, Reg.r10); a.J(Condition.not_equal, smi);
+            a.Movq(Reg.r11, XMMRegister.xmm0); a.Testq(Reg.r11, Reg.r11); a.J(Condition.not_equal, box);   // -0
+            a.Bind(smi);
+            a.Addl(Reg.r10, Reg.r10); a.J(Condition.no_overflow, done);
+        }
+        a.Bind(box);
+        a.Movl(Reg.r10, new Operand(Reg.r13, Roots.kTop)); a.Leal(Reg.rax, new Operand(Reg.r10, Num.kSize));
+        a.Cmpl(Reg.rax, new Operand(Reg.r13, Roots.kLimit)); a.J(Condition.above, other);
+        a.Movl(new Operand(Reg.r13, Roots.kTop), Reg.rax);
+        a.Movl(new Operand(Reg.r14, 0, Reg.r10), (int)Map.HeapNumber); a.Movsd(new Operand(Reg.r14, Num.kValue, Reg.r10), XMMRegister.xmm0);
+        a.Addl(Reg.r10, 1);
+        a.Bind(done);
+        a.Addq(Reg.rsp, 16); a.Popq(Reg.rax); a.Ret();
+        a.Bind(other);
+        a.Popq(Reg.r11); a.Popq(Reg.r10);
+        a.Movq(Reg.rax, entry); a.Movq(XMMRegister.xmm0, Reg.rax); a.Popq(Reg.rax);
+        // (rax is live in the caller: the C# stub's address goes through the stack)
+        a.Subq(Reg.rsp, 8); a.Movsd(new Operand(Reg.rsp), XMMRegister.xmm0); a.Ret();
+        entry = ExecutableMemory.Add(a.Code);
     }
 
     static ref nint Dispatch(FunctionInfo f) => ref *(nint*)((byte*)Heap.R + Roots.kDispatchTable + 8 * f.Id);
@@ -121,7 +186,7 @@ static unsafe class Jit
         if (f.Compiled is not null) return true;
         if (f.Budget < 200 || f.DontOptimize || f.NewTarget >= 0) return false;
         f.Budget = 0;
-        Heap.Collect();                                     // everything the code names is in the old space then, and stays where it is
+        Heap.Collect(promotePinned: true);                                     // everything the code names is in the old space then, and stays where it is
         try
         {
             var graph = new GraphBuilder(f, Runtime.Function(function).Closures == 1 ? Heap.At(f.ClosureCell, 4) : function);
@@ -130,6 +195,7 @@ static unsafe class Jit
             f.Compiled = new CompiledCode { Address = new CodeGenerator(f, graph, allocator).Generate() };
             Dispatch(f) = f.Compiled.Address;
             Compiles++;
+            if (Trace) File.AppendAllText("nh.map", $"{f.Compiled.Address:x} {CodeGenerator.LastSize:x} js:{f.Id}:{f.Name}\n");
             if (Trace) Console.WriteLine($"[compiled {f.Name}: {graph.Blocks.Sum(static b => b.Nodes.Count)} nodes, {allocator.Slots} slots]");
             return true;
         }
@@ -184,6 +250,10 @@ static unsafe class Jit
 
     static uint CallFromCode(uint function, ulong* args, int argc)
     {
+#if COUNT
+        FunctionInfo called = Runtime.Function(function);
+        CollectionsMarshal.GetValueRefOrAddDefault(Entries, called.Id + " " + called.Name + " " + called.Builtin + (called.DontOptimize ? " not compiled" : ""), out _)++;
+#endif
         uint* on = Heap.JsStackTop;
         Heap.JsStackTop += argc;
         for (int i = 0; i < argc; i++) on[i] = (uint)args[i];
@@ -192,11 +262,36 @@ static unsafe class Jit
         return r;
     }
 
+    /// <summary>KeyedLoadIC_Megamorphic for a string key: TryInternalizeString and the stub cache.</summary>
+    [UnmanagedCallersOnly]
+    static uint GetKeyed(uint o, uint key)
+    {
+        if (!Num.IsSmi(key) && !Num.IsSmi(o) && Map.Type(key) is >= InstanceType.OneByteString and <= InstanceType.TwoByteInternalized)
+        {
+            uint name = Str.Internalize(key, add: false);
+            if (name == 0) return Odd.Undefined;
+            if (StubCache.TryGet(Heap.At(o, 0), name, out int offset)) return offset == 0 ? Odd.Undefined : Heap.At(offset > 0 ? o : Heap.At(o, JSObj.kProperties), Math.Abs(offset));
+        }
+        try { return Runtime.GetKeyed(o, key); }
+        catch (Exception e) { return Fail(e); }
+    }
+
+    [UnmanagedCallersOnly]
+    static uint Slice(uint s, uint from, uint to)
+    {
+        if (((from | to) & 1) == 0 && from <= to && to <= Heap.At(s, Str.kLength)) return Str.Slice(s, (int)(from >> 1), (int)(to >> 1));
+        try { return Runtime.Slice(s, from, to); }
+        catch (Exception e) { return Fail(e); }
+    }
+
     [UnmanagedCallersOnly]
     static uint Helper(uint a, uint b, uint c, int id)
     {
         try
         {
+#if COUNT
+            Counts[id]++;
+#endif
             switch ((Helpers)id)
             {
                 case Helpers.NewContext: return Runtime.NewContext(Num.ToInt(a), b);
@@ -208,6 +303,12 @@ static unsafe class Jit
                 case Helpers.GetNamed: return Runtime.GetNamed(a, b);
                 case Helpers.SetNamed: Runtime.SetNamed(a, b, c); return 0;
                 case Helpers.Add: return Runtime.Add(a, b);
+                case Helpers.Sub: return Num.From(Runtime.ToNumber(a) - Runtime.ToNumber(b));
+                case Helpers.Mul: return Num.From(Runtime.ToNumber(a) * Runtime.ToNumber(b));
+                case Helpers.And: return Num.From(Runtime.ToInt32(a) & Runtime.ToInt32(b));
+                case Helpers.Or: return Num.From(Runtime.ToInt32(a) | Runtime.ToInt32(b));
+                case Helpers.Shl: return Num.From(Runtime.ToInt32(a) << Runtime.ToInt32(b));
+                case Helpers.Sar: return Num.From(Runtime.ToInt32(a) >> Runtime.ToInt32(b));
                 case Helpers.StrictEquals: return Odd.Bool(Runtime.StrictEquals(a, b));
                 case Helpers.LooseEquals: return Odd.Bool(Runtime.LooseEquals(a, b));
                 case Helpers.Less: return Odd.Bool(Runtime.ToNumber(a) < Runtime.ToNumber(b));
@@ -216,7 +317,7 @@ static unsafe class Jit
                 case Helpers.GreaterEqual: return Odd.Bool(Runtime.ToNumber(a) >= Runtime.ToNumber(b));
                 case Helpers.ToBoolean: return Odd.Bool(Runtime.ToBoolean(a));
                 case Helpers.Slice: return Runtime.Slice(a, b, c);
-                case Helpers.TypeOfFunction: return Odd.Bool(Runtime.TypeOfIs(a, V8Sharp.Interpreter.TestTypeOfFlags.LiteralFlag.Function));
+                case Helpers.TypeOf: return Odd.Bool(Runtime.TypeOfIs(a, (V8Sharp.Interpreter.TestTypeOfFlags.LiteralFlag)Num.ToInt(b)));
                 case Helpers.AllocSlow: return Heap.AllocSlow((int)a);
                 case Helpers.Record: Heap.Record(a, (int)b); return 0;
                 case Helpers.Push: return Runtime.Push(a, b);

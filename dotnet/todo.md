@@ -8,6 +8,14 @@ See `docs/architecture.md` for the design.
 
 Legend: `[ ]` not started, `[~]` in progress, `[x]` done (tests green).
 
+
+## Native heap experiment (branch `claude/native-heap`)
+
+`experiments/V8Sharp.NativeHeap`: compressed heap, scavenger with conservative stack scanning,
+bytecode to x64 without IL. Against V8Sharp today, warm: about 6x on a syntax-tree program, 2.9x on
+acorn's tokenizer (V8's full JIT: 2.0x slower and 1.7x faster than the experiment). Correct with a
+collection on every allocation. Limits and method are in its README. Not decided: moving the engine to it.
+
 ## Infrastructure
 
 - [x] Solution, props, project layout (`V8Sharp.slnx`)
