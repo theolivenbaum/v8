@@ -824,6 +824,9 @@ public readonly struct FeedbackNexus
     // Deviation (deviations.md, Interpreter): V8 encodes field handlers as
     // Smis; V8Sharp's handlers are objects, and the payload of the JSValue
     // that holds one is the cheap place for the same bits.
+#if V8SHARP_NATIVE_HEAP
+    internal static JSValue EncodeHandler(JSValue handler) => handler;
+#else
     internal static JSValue EncodeHandler(JSValue handler) => handler._obj switch
     {
         IC.LoadHandler { OwnFieldIndex: >= 0 } loadHandler => JSValue.FromObjectWithPayload(loadHandler, loadHandler.OwnFieldIndex + 1),
@@ -831,6 +834,7 @@ public readonly struct FeedbackNexus
             JSValue.FromObjectWithPayload(storeHandler, encoded),
         _ => handler,
     };
+#endif
 
     /// <summary>
     /// The own field index a handler slot's payload carries
@@ -839,7 +843,22 @@ public readonly struct FeedbackNexus
     /// whose payload is zero unless encoded.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int DecodeOwnField(in JSValue handlerSlot) => (int)handlerSlot._bits - 1;
+    internal static int DecodeOwnField(in JSValue handlerSlot) =>
+#if V8SHARP_NATIVE_HEAP
+        // No room for a payload: the handler itself (an inline exact type test and a field).
+        handlerSlot._obj.AsLoadHandler() is { } handler ? handler.OwnFieldIndex : -1;
+#else
+        (int)handlerSlot._bits - 1;
+#endif
+
+    /// <summary>The encoded field store (StoreIC.EncodeFieldStore) a handler slot carries, or 0.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static long DecodeFieldStore(in JSValue handlerSlot) =>
+#if V8SHARP_NATIVE_HEAP
+        handlerSlot._obj.AsStoreHandler() is { } handler ? handler.EncodedFieldStore : 0;
+#else
+        handlerSlot._bits;
+#endif
 
     /// <summary>FeedbackNexus::ConfigureMonomorphic.</summary>
     public void ConfigureMonomorphic(Name? name, Map receiverMap, JSValue handler)

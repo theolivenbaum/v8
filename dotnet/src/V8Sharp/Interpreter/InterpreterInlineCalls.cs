@@ -231,7 +231,7 @@ internal static class InterpreterInlineCalls
         // The receiver's halves as plain locals (a JSValue local whose
         // properties are called can end up in memory).
         HeapObject? receiverObject = receiver._obj;
-        long receiverBits = receiver._bits;
+        long receiverBits = receiver.Payload;
         if (mode != kCallModeInline)
         {
             if (mode != kCallModeInlineSloppy) return false;
@@ -239,7 +239,7 @@ internal static class InterpreterInlineCalls
             {
                 // CallFunction's receiver conversion: the global proxy.
                 receiverObject = function.Context.NativeContext.Slots[(int)Context.Field.GLOBAL_PROXY_INDEX]._obj;
-                receiverBits = 0;
+                receiverBits = JSValue.FromObject(receiverObject).Payload;
             }
             else if (receiverObject.InstanceType < InstanceTypeChecks.FirstJSReceiver) return false;
         }
@@ -280,7 +280,7 @@ internal static class InterpreterInlineCalls
         if (!Unsafe.IsNullRef(ref callCount))
         {
             // IncrementCallCount (CollectCallFeedback, after FeedbackCovers).
-            Unsafe.AsRef(in callCount._bits) = BitConverter.DoubleToInt64Bits(callCount._num + InterpreterCalls.kCallCountIncrement);
+            JSValue.Increment(ref callCount, InterpreterCalls.kCallCountIncrement);
         }
         InterpreterRuntime.SetFramePc(ref callerFp, pc);
         isolate.RegisterStackTop = end;
@@ -315,11 +315,11 @@ internal static class InterpreterInlineCalls
         ref JSValue firstArgument = ref Unsafe.Add(ref fpRef, InterpreterRuntime.kFirstArgumentOffset);
         args.StorePayloads(ref stack0, ref firstArgument);
         ref JSValue receiverSlot = ref Unsafe.Add(ref fpRef, InterpreterRuntime.kReceiverOffset);
-        Unsafe.AsRef(in receiverSlot._bits) = receiverBits;
-        Unsafe.AsRef(in Unsafe.Add(ref fpRef, InterpreterRuntime.kContextOffset)._bits) = 0;
-        Unsafe.AsRef(in Unsafe.Add(ref fpRef, InterpreterRuntime.kClosureOffset)._bits) = 0;
-        Unsafe.AsRef(in Unsafe.Add(ref fpRef, InterpreterRuntime.kBytecodeArrayOffset)._bits) = 0;
-        Unsafe.AsRef(in Unsafe.Add(ref fpRef, InterpreterRuntime.kFeedbackVectorOffset)._bits) = 0;
+        JSValue.StorePayload(ref receiverSlot, JSValue.FromHalves(null, receiverBits));
+        JSValue.ClearPayload(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kContextOffset));
+        JSValue.ClearPayload(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kClosureOffset));
+        JSValue.ClearPayload(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kBytecodeArrayOffset));
+        JSValue.ClearPayload(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kFeedbackVectorOffset));
         InterpreterRuntime.SetRawSlot(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kBytecodeOffsetOffset), 0);
         InterpreterRuntime.SetRawSlot(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kArgcOffset), argc);
         ref JSValue newTargetSlot = ref Unsafe.NullRef<JSValue>();
@@ -330,7 +330,7 @@ internal static class InterpreterInlineCalls
             if (incoming.IsValid)
             {
                 newTargetSlot = ref Unsafe.Add(ref fpRef, incoming.Index);
-                Unsafe.AsRef(in newTargetSlot._bits) = 0;
+                JSValue.ClearPayload(ref newTargetSlot);
             }
         }
 
@@ -340,7 +340,7 @@ internal static class InterpreterInlineCalls
         StoreReference(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kClosureOffset), function);
         StoreReference(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kBytecodeArrayOffset), bytecode);
         StoreReference(ref Unsafe.Add(ref fpRef, InterpreterRuntime.kFeedbackVectorOffset), feedbackVector);
-        StoreReference(ref receiverSlot, receiverObject);
+        JSValue.StoreReference(ref receiverSlot, JSValue.FromHalves(receiverObject, receiverBits));
         args.StoreReferences(ref stack0, ref firstArgument);
         if (!Unsafe.IsNullRef(ref newTargetSlot)) StoreReference(ref newTargetSlot, function);
     }
@@ -385,7 +385,7 @@ internal static class InterpreterInlineCalls
         // allocation moves neither the stack top nor the frames.
         JSObject receiver = isolate.Factory.FastNewObjectOutOfLine(initialMap);
         EnterFastCore(isolate, ref st, ref callerFp, pc, returnPc, ref Unsafe.Add(ref feedback, 1), function, bytecode, feedbackVector,
-            receiver, 0, new Baseline.BaselineCalls.RegisterArguments(argsStart, argc), registerStart, fp, end, depth,
+            receiver, JSValue.FromObject(receiver).Payload, new Baseline.BaselineCalls.RegisterArguments(argsStart, argc), registerStart, fp, end, depth,
             InterpreterFrameFlags.InlineCall | InterpreterFrameFlags.Constructor);
         return true;
     }
@@ -394,7 +394,7 @@ internal static class InterpreterInlineCalls
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static void StoreReference(ref JSValue slot, HeapObject? value)
     {
-        if (!ReferenceEquals(slot._obj, value)) Unsafe.AsRef(in slot._obj) = value;
+        JSValue.StoreReference(ref slot, JSValue.FromObject(value));
     }
 
     /// <summary>
@@ -571,7 +571,7 @@ internal static class InterpreterInlineCalls
             if (ReferenceEquals(slots[slot]._obj, newTargetObject))
             {
                 ref JSValue count = ref slots[slot + 1];
-                Unsafe.AsRef(in count._bits) = BitConverter.DoubleToInt64Bits(count._num + InterpreterCalls.kCallCountIncrement);
+                JSValue.Increment(ref count, InterpreterCalls.kCallCountIncrement);
             }
             else
             {
@@ -674,8 +674,8 @@ internal static class InterpreterInlineCalls
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static void StoreSlot(ref JSValue slot, JSValue value)
     {
-        if (!ReferenceEquals(slot._obj, value._obj)) Unsafe.AsRef(in slot._obj) = value._obj;
-        Unsafe.AsRef(in slot._bits) = value._bits;
+        JSValue.StoreReference(ref slot, value);
+        JSValue.StorePayload(ref slot, value);
     }
 
     /// <summary>

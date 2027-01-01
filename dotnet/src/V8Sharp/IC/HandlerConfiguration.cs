@@ -282,6 +282,11 @@ public sealed class StoreHandler : HeapObject
     /// </summary>
     public readonly bool IsSimpleElementStore;
 
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>StoreIC.EncodeFieldStore of this handler.</summary>
+    internal readonly long EncodedFieldStore;
+#endif
+
     StoreHandler(Kind kind, int fieldIndex = -1, Representation representation = default, Map? fieldTypeClass = null,
         Map? transitionMap = null, JSReceiver? holder = null, JSValue data = default, Cell? validityCell = null,
         ElementsKind elementsKind = default, Map? elementsTransitionMap = null,
@@ -300,6 +305,9 @@ public sealed class StoreHandler : HeapObject
         StoreMode = storeMode;
         IsSimpleElementStore = kind == Kind.kElement && elementsTransitionMap is null &&
                                !ElementsKinds.IsTypedArrayOrRabGsabTypedArrayElementsKind(elementsKind);
+#if V8SHARP_NATIVE_HEAP
+        EncodedFieldStore = StoreIC.EncodeFieldStore(this);
+#endif
     }
 
     static readonly StoreHandler s_slow = new(Kind.kSlow);

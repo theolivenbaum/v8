@@ -18,7 +18,7 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
     string Temp() => "__t" + _temporaries++;
     void Rule(string name) => Rules[name] = Rules.GetValueOrDefault(name) + 1;
     void Hazard(SyntaxNode n, string what) => Hazards.Add((n.GetLocation().GetLineSpan().StartLinePosition.Line, what));
-    bool Heap(ITypeSymbol? t) => e.IsHeapType(t) || t is ITypeParameterSymbol p && e.IsHeapLike(p);
+    bool Heap(ITypeSymbol? t) => e.IsHeapType(t) || e.IsHeapArray(t) || t is ITypeParameterSymbol p && e.IsHeapLike(p);
     bool Heap(ExpressionSyntax x) => Heap(model.GetTypeInfo(x).Type);
     ExpressionSyntax V(ExpressionSyntax x) => ((ExpressionSyntax)Visit(x)!).WithoutTrivia();
     // `::` would start a format inside an interpolated string.
@@ -151,6 +151,54 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         return n;
     }
 
+    // ---- Arrays of values and references ----
+
+    public override SyntaxNode? VisitArrayType(ArrayTypeSyntax n)
+    {
+        if (n.Parent is ArrayCreationExpressionSyntax or StackAllocArrayCreationExpressionSyntax || model.GetTypeInfo(n).Type is not { } t || Skeleton.Name(t) is var name && !name.Contains("HeapArray<")) return base.VisitArrayType(n);
+        Rule("array type");
+        return ParseTypeName(name).WithTriviaFrom(n);
+    }
+
+    SyntaxNode Elements(ITypeSymbol t, InitializerExpressionSyntax i, SyntaxNode n)
+    {
+        Rule("array literal");
+        return Parse($"global::V8Sharp.Objects.HeapArray.Create<{Skeleton.Name(((IArrayTypeSymbol)t).ElementType)}>([{string.Join(", ", i.Expressions.Select(x => V(x).ToString()))}])", n);
+    }
+    public override SyntaxNode? VisitArrayCreationExpression(ArrayCreationExpressionSyntax n)
+    {
+        if (model.GetTypeInfo(n).Type is not { } t || !e.IsHeapArray(t)) return base.VisitArrayCreationExpression(n);
+        if (n.Initializer is { } i) return Elements(t, i, n);
+        Rule("new array");
+        return Parse($"new {Skeleton.Name(t)}({V(n.Type.RankSpecifiers[0].Sizes[0])})", n);
+    }
+    public override SyntaxNode? VisitImplicitArrayCreationExpression(ImplicitArrayCreationExpressionSyntax n) =>
+        model.GetTypeInfo(n).Type is { } t && e.IsHeapArray(t) ? Elements(t, n.Initializer, n) : base.VisitImplicitArrayCreationExpression(n);
+    public override SyntaxNode? VisitInitializerExpression(InitializerExpressionSyntax n) =>
+        n.IsKind(SyntaxKind.ArrayInitializerExpression) && n.Parent is EqualsValueClauseSyntax && model.GetTypeInfo(n).ConvertedType is { } t && e.IsHeapArray(t) ? Elements(t, n, n) : base.VisitInitializerExpression(n);
+
+    /// <summary>A call of System.Array or the like with a heap array, or one that returns a new .NET array.</summary>
+    SyntaxNode? ArrayCall(InvocationExpressionSyntax n, IMethodSymbol m)
+    {
+        const string A = "global::V8Sharp.Objects.HeapArray";
+        var a = n.ArgumentList.Arguments;
+        bool Is(ExpressionSyntax x) => e.IsHeapArray(model.GetTypeInfo(x).Type);
+        if (m.ContainingType is { Name: "Array" or "GC" or "MemoryMarshal" or "NativeCode" } && m.IsStatic && m.Name != "GetArrayDataReference" | a.Any(x => Is(x.Expression)) && (a.Any(x => Is(x.Expression)) || e.IsHeapArray(m.ReturnType)))
+        {
+            Rule("array method");
+            string type = m.Name is "Empty" or "AllocateArray" or "AllocateUninitializedArray" ? $"<{Skeleton.Name(m.TypeArguments[0])}>" : "";
+            return Parse($"{A}.{m.Name}{type}{Visit(n.ArgumentList)}", n);
+        }
+        if (m is { Name: "Rent", ContainingType.Name: "ArrayPool" } && e.IsHeapArray(m.ReturnType)) { Rule("array method"); return Parse($"new {Skeleton.Name(m.ReturnType)}({V(a[0].Expression)})", n); }
+        if (m is { Name: "Return", ContainingType.Name: "ArrayPool" } && Is(a[0].Expression)) { Rule("array method"); return Parse($"{A}.Clear({V(a[0].Expression)})", n); }
+        if (e.IsHeapArray(m.ReturnType) && !m.ReturnsByRef && !SymbolEqualityComparer.Default.Equals(m.ContainingAssembly, e.Compilation.Assembly) && m.MethodKind != MethodKind.DelegateInvoke)
+        {
+            Rule("array from .NET");
+            return Parse($"{A}.From({((ExpressionSyntax)base.VisitInvocationExpression(n)!).WithoutTrivia()})", n);
+        }
+        return null;
+    }
+
     // ---- Expressions ----
 
     public override SyntaxNode? VisitPostfixUnaryExpression(PostfixUnaryExpressionSyntax n)
@@ -172,9 +220,11 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         if (model.GetSymbolInfo(n).Symbol is IMethodSymbol m)
         {
             var a = n.ArgumentList.Arguments;
+            if (ArrayCall(n, m) is { } call) return call;
             if (m is { Name: "ReferenceEquals", ContainingType.SpecialType: SpecialType.System_Object } && a.Any(x => Heap(x.Expression)))
             {
                 Rule("ReferenceEquals");
+                if (NumberTest(a[0].Expression, a[1].Expression) is { } number) return Parse(number, n);
                 return Parse($"{R}Same({V(a[0].Expression)}, {V(a[1].Expression)})", n);
             }
             if (m is { Name: "As", ContainingType.Name: "Unsafe", TypeArguments: [var to] } && Heap(to))
@@ -187,7 +237,7 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
                 Rule("exact cast");
                 return Parse($"{R}AsExact<{Skeleton.Name(m.ReturnType)}>({V(cast)})", n);
             }
-            if (m is { MethodKind: MethodKind.ReducedExtension, ReducedFrom: { } f } && n.Expression is MemberAccessExpressionSyntax { Expression: var self } && Heap(self) && !SymbolEqualityComparer.Default.Equals(f.Parameters[0].Type, model.GetTypeInfo(self).Type))
+            if (m is { MethodKind: MethodKind.ReducedExtension, ReducedFrom: { } f } && n.Expression is MemberAccessExpressionSyntax { Expression: var self } && Heap(self) && !e.IsHeapArray(model.GetTypeInfo(self).Type) && !SymbolEqualityComparer.Default.Equals(f.Parameters[0].Type, model.GetTypeInfo(self).Type))
             {
                 Rule("extension method");
                 return Parse($"{Skeleton.Name(f.ContainingType)}.{((MemberAccessExpressionSyntax)n.Expression).Name}({string.Join(", ", a.Select(x => Visit(x)!.ToString()).Prepend(V(self).ToString()))})", n);
@@ -218,8 +268,23 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
 
     bool InHeap(SyntaxNode n) => n.FirstAncestorOrSelf<ClassDeclarationSyntax>() is { } c && e.IsHeapType(model.GetDeclaredSymbol(c));
 
+    /// <summary>A comparison with the tag of numbers: a value has its own test, an object is one if its type says so.</summary>
+    string? NumberTest(ExpressionSyntax a, ExpressionSyntax b)
+    {
+        bool Tag(ExpressionSyntax x) => model.GetSymbolInfo(x).Symbol is IFieldSymbol { Name: "Instance", ContainingType.Name: "NumberTag" };
+        if (Tag(a)) (a, b) = (b, a);
+        if (!Tag(b)) return null;
+        return a is MemberAccessExpressionSyntax { Name.Identifier.Text: "_obj", Expression: var v } && e.IsValue(model.GetTypeInfo(v).Type) ? $"{Visit(v)}.IsNumber"
+            : a is IdentifierNameSyntax { Identifier.Text: "_obj" } ? "IsNumber" : $"global::V8Sharp.Objects.NativeValue.IsNumber({V(a)})";
+    }
+
     public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax n)
     {
+        if (n.RawKind is (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression && NumberTest(n.Left, n.Right) is { } number)
+        {
+            Rule("number test");
+            return Parse((n.IsKind(SyntaxKind.NotEqualsExpression) ? "!" : "") + number, n);
+        }
         // x.GetType() == typeof(T)
         if (n.RawKind is (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression && n.Left is InvocationExpressionSyntax g && n.Right is TypeOfExpressionSyntax of &&
             model.GetSymbolInfo(g).Symbol is { Name: "GetType", ContainingType.SpecialType: SpecialType.System_Object } && Heap(model.GetTypeInfo(of.Type).Type) &&
@@ -267,6 +332,7 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitCastExpression(CastExpressionSyntax n)
     {
+        if (n.Expression is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "Clone", Expression: var cloned } } && e.IsHeapArray(model.GetTypeInfo(cloned).Type)) { Rule("array method"); return Parse($"{V(cloned)}.Copy()", n); }
         if (n.Expression is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "GetUninitializedObject" } } && Heap(model.GetTypeInfo(n.Type).Type)) return Parse($"{R}New<{Visit(n.Type)}>()", n);
         if (!Heap(model.GetTypeInfo(n.Type).Type) || n.Expression.IsKind(SyntaxKind.NullLiteralExpression) || model.GetTypeInfo(n.Expression).Type is not { } from || !Heap(from) && !MayBox(from)) return base.VisitCastExpression(n);
         Rule("cast");

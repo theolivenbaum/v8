@@ -7,10 +7,101 @@ namespace V8Sharp.Objects;
 
 /// <summary>
 /// A JavaScript value: undefined, a number, or a reference to a
-/// <see cref="HeapObject"/>. 16 bytes, never allocates for numbers.
+/// <see cref="HeapObject"/>. 16 bytes, never allocates for numbers. On the
+/// native heap (V8SHARP_NATIVE_HEAP, docs/native-heap-plan.md) it is 4 bytes, as in V8:
+/// 0 for undefined, a Smi with the low bit set, or a reference (a number that is
+/// no Smi is a heap number). This file is the only one that knows the format.
 /// </summary>
 public readonly struct JSValue : IEquatable<JSValue>
 {
+#if V8SHARP_NATIVE_HEAP
+    readonly uint _v;
+    /// <summary>For the code generators that know the managed format only; they do not run on this heap.</summary>
+    internal long _bits => throw new NotSupportedException();
+    JSValue(uint v) => _v = v;
+
+    /// <summary>The object, null for undefined, or the number tag.</summary>
+    internal HeapObject? _obj
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => NativeValue.Object(_v);
+    }
+
+    internal double _num
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_v & 1) != 0 ? (int)_v >> 1 : NativeValue.Double(_v);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public JSValue(HeapObject obj) => _v = NativeValue.Address(obj);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public JSValue(double number)
+    {
+        int i = TruncateToInt32(number);
+        _v = BitConverter.DoubleToInt64Bits(i) == BitConverter.DoubleToInt64Bits(number) && (uint)(i - SmiMinValue) <= (uint)(SmiMaxValue - SmiMinValue)
+            ? (uint)(i << 1 | 1) : NativeValue.NewNumber(number);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static JSValue FromNumber(double d) => new(d);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static JSValue FromInt(int i) => (uint)(i - SmiMinValue) <= (uint)(SmiMaxValue - SmiMinValue) ? new((uint)(i << 1 | 1)) : new(NativeValue.NewNumber(i));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static JSValue FromObject(HeapObject? o) => new(o);
+
+    public bool IsUndefined
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _v == 0;
+    }
+    public bool IsNumber
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_v & 1) != 0 || NativeValue.IsHeapNumber(_v);
+    }
+    public bool IsSmi
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_v & 1) != 0;
+    }
+
+    // ---- Slots of the register stack, fields and feedback (the managed format stores their halves apart) ----
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void StoreSlot(ref JSValue slot, JSValue value) => slot = value;
+    /// <summary>A raw int of 31 bits.</summary>
+    internal int Raw
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (int)_v >> 1;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void StoreRaw(ref JSValue slot, int value) => slot = new((uint)(value << 1 | 1));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void UpdateRaw(ref JSValue slot, int value) => slot = new((uint)(value << 1 | 1));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void StorePayload(ref JSValue slot, JSValue value) { }
+    /// <summary>What <see cref="FromHalves"/> needs beside the object: here, all of the value.</summary>
+    internal long Payload
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _v;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JSValue FromHalves(HeapObject? obj, long payload) => new((uint)payload);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ClearPayload(ref JSValue slot) { }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void StoreReference(ref JSValue slot, JSValue value) => slot = value;
+    /// <summary>Adds to a slot that always holds a number (a call count).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Increment(ref JSValue slot, int by) => slot = FromNumber(slot._num + by);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool IsIdenticalTo(in JSValue other) => _v == other._v || (_v & other._v & 1) == 0 && NativeValue.SameNumber(_v, other._v);
+#else
     internal readonly HeapObject? _obj;
     /// <summary>
     /// The number payload as its bit pattern. A long rather than a double
@@ -50,6 +141,8 @@ public readonly struct JSValue : IEquatable<JSValue>
         _bits = BitConverter.DoubleToInt64Bits(number);
     }
 
+#endif
+
     public static JSValue Undefined => default;
     public static readonly JSValue Null = new(Oddball.Null);
     public static readonly JSValue True = new(Oddball.True);
@@ -66,13 +159,14 @@ public readonly struct JSValue : IEquatable<JSValue>
     public static readonly JSValue MinusZero = new(-0.0);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static JSValue FromBoolean(bool b) => b ? True : False;
+
+#if !V8SHARP_NATIVE_HEAP
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JSValue FromNumber(double d) => new(NumberTag.Instance, d);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JSValue FromInt(int i) => new(NumberTag.Instance, i);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static JSValue FromBoolean(bool b) => b ? True : False;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JSValue FromObject(HeapObject? o) => new(o, 0);
@@ -86,15 +180,57 @@ public readonly struct JSValue : IEquatable<JSValue>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static JSValue FromObjectWithPayload(HeapObject o, long payload) => new(o, BitConverter.Int64BitsToDouble(payload));
 
+    // ---- Slots whose halves are stored apart (a reference half that does not change needs no write barrier) ----
+
+    /// <summary>A raw int (the object half is null).</summary>
+    internal int Raw
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (int)_bits;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void StoreRaw(ref JSValue slot, int value)
+    {
+        Unsafe.AsRef(in slot._obj) = null;
+        Unsafe.AsRef(in slot._bits) = value;
+    }
+    /// <summary>A raw int over another one.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void UpdateRaw(ref JSValue slot, int value) => Unsafe.AsRef(in slot._bits) = value;
+    /// <summary>The payload half of <see cref="StoreSlot"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void StorePayload(ref JSValue slot, JSValue value) => Unsafe.AsRef(in slot._bits) = value._bits;
+    internal long Payload
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _bits;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JSValue FromHalves(HeapObject? obj, long payload) => new(obj, BitConverter.Int64BitsToDouble(payload));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ClearPayload(ref JSValue slot) => Unsafe.AsRef(in slot._bits) = 0;
+    /// <summary>The reference half of <see cref="StoreSlot"/>: skipped when the slot already holds it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void StoreReference(ref JSValue slot, JSValue value)
+    {
+        if (!ReferenceEquals(slot._obj, value._obj)) Unsafe.AsRef(in slot._obj) = value._obj;
+    }
+    /// <summary>Adds to a slot that always holds a number (a call count), without storing the tag.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Increment(ref JSValue slot, int by) => Unsafe.AsRef(in slot._bits) = BitConverter.DoubleToInt64Bits(slot._num + by);
+#endif
+
     public static implicit operator JSValue(HeapObject obj) => new(obj);
 
     // ---- Type tests --------------------------------------------------------
 
+#if !V8SHARP_NATIVE_HEAP
     public bool IsUndefined
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => _obj is null;
     }
+#endif
 
     public bool IsNull => ReferenceEquals(_obj, Oddball.Null);
     public bool IsNullOrUndefined => _obj is null || ReferenceEquals(_obj, Oddball.Null);
@@ -103,6 +239,7 @@ public readonly struct JSValue : IEquatable<JSValue>
     public bool IsBoolean => ReferenceEquals(_obj, Oddball.True) || ReferenceEquals(_obj, Oddball.False);
     public bool IsTheHole => ReferenceEquals(_obj, Oddball.TheHole);
 
+#if !V8SHARP_NATIVE_HEAP
     public bool IsNumber
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -118,6 +255,7 @@ public readonly struct JSValue : IEquatable<JSValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => IsNumber && IsSmiDouble(_num);
     }
+#endif
 
     /// <summary>
     /// Whether a double would be a Smi in V8 (31-bit, integral, not -0).
@@ -143,6 +281,7 @@ public readonly struct JSValue : IEquatable<JSValue>
         Sse2.IsSupported ? Sse2.ConvertToInt32WithTruncation(Vector128.CreateScalarUnsafe(d))
             : d > int.MinValue - 1.0 && d < int.MaxValue + 1.0 ? (int)d : int.MinValue;
 
+#if !V8SHARP_NATIVE_HEAP
     /// <summary>
     /// Stores <paramref name="value"/> into a heap slot (a field or an element),
     /// skipping the reference half when the slot already holds the same one: a
@@ -155,6 +294,7 @@ public readonly struct JSValue : IEquatable<JSValue>
         if (!ReferenceEquals(slot._obj, value._obj)) Unsafe.AsRef(in slot._obj) = value._obj;
         Unsafe.AsRef(in slot._bits) = value._bits;
     }
+#endif
 
     /// <summary>
     /// The array index a number key names when it is an integer in [0, 2^31):
@@ -268,6 +408,7 @@ public readonly struct JSValue : IEquatable<JSValue>
 
     // ---- Identity ----------------------------------------------------------
 
+#if !V8SHARP_NATIVE_HEAP
     /// <summary>
     /// Bit identity, V8's <c>a == b</c> on tagged words (for numbers: same bits,
     /// so NaN == NaN with the same payload and 0 != -0). Not a JS equality.
@@ -276,6 +417,7 @@ public readonly struct JSValue : IEquatable<JSValue>
     public bool IsIdenticalTo(in JSValue other) =>
         ReferenceEquals(_obj, other._obj) &&
         (!ReferenceEquals(_obj, NumberTag.Instance) || BitConverter.DoubleToInt64Bits(_num) == BitConverter.DoubleToInt64Bits(other._num));
+#endif
 
     public bool Equals(JSValue other) => IsIdenticalTo(other);
     public override bool Equals(object? obj) => obj is JSValue v && IsIdenticalTo(v);

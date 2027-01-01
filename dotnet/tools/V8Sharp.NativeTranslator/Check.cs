@@ -9,7 +9,7 @@ static class Check
     public static void Run(Engine e, string? output)
     {
         var options = (CSharpParseOptions)e.Compilation.SyntaxTrees.First().Options;
-        var done = e.Compilation.SyntaxTrees.AsParallel().AsOrdered().Select(tree =>
+        var done = e.Compilation.SyntaxTrees.Where(static t => Path.GetFileName(t.FilePath) != "NativeValue.cs").AsParallel().AsOrdered().Select(tree =>
         {
             var t = new Translator(e, e.Compilation.GetSemanticModel(tree));
             string text = t.Visit(tree.GetRoot())!.ToFullString();
@@ -22,7 +22,7 @@ static class Check
             File.WriteAllText(Path.Combine(output, "Skeleton.g.cs"), generated);
             foreach (var d in done) { string f = Path.Combine(output, Path.GetRelativePath(e.Source, d.FilePath).Replace("../", "")); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, d.Tree.ToString()); }
         }
-        var c = CSharpCompilation.Create("V8Sharp", [.. done.Select(static d => d.Tree), CSharpSyntaxTree.ParseText(generated, options, "Skeleton.g.cs"), CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(e.Source, "../V8Sharp.Native/Ref.cs")), options, "Ref.cs")], e.Compilation.References, e.Compilation.Options);
+        var c = CSharpCompilation.Create("V8Sharp", [.. done.Select(static d => d.Tree), CSharpSyntaxTree.ParseText(generated, options, "Skeleton.g.cs"), .. Directory.EnumerateFiles(Path.Combine(e.Source, "../V8Sharp.Native"), "*.cs").Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), options, f))], e.Compilation.References, e.Compilation.Options);
         var errors = c.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error).ToList();
 
         Console.WriteLine("rules applied: " + string.Join(", ", done.SelectMany(static d => d.Rules).GroupBy(static r => r.Key).OrderByDescending(static g => g.Sum(static r => r.Value)).Select(static g => $"{g.Key} {g.Sum(static r => r.Value)}")));

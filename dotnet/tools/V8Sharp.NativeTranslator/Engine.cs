@@ -13,7 +13,7 @@ sealed class Engine
     public Engine(string dotnet)
     {
         Source = Path.Combine(dotnet, "src/V8Sharp");
-        var options = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.None, preprocessorSymbols: ["NET11_0", "NET11_0_OR_GREATER", "NET10_0_OR_GREATER", "RELEASE"]);
+        var options = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.None, preprocessorSymbols: ["NET11_0", "NET11_0_OR_GREATER", "NET10_0_OR_GREATER", "RELEASE", "V8SHARP_NATIVE_HEAP"]);
         string obj = Path.Combine(Source, "obj") + "/", bin = Path.Combine(Source, "bin") + "/";
         string shell = Path.Combine(dotnet, "src/V8Sharp.D8");
         var files = Directory.EnumerateFiles(Source, "*.cs", SearchOption.AllDirectories).Where(f => !f.StartsWith(obj) && !f.StartsWith(bin))
@@ -30,6 +30,7 @@ sealed class Engine
             nullableContextOptions: NullableContextOptions.Enable, allowUnsafe: true, concurrentBuild: true));
         HeapObject = Compilation.GetTypeByMetadataName("V8Sharp.Objects.HeapObject")!;
         Value = Compilation.GetTypeByMetadataName("V8Sharp.Objects.JSValue")!;
+        Skeleton.Engine = this;
         LayOut();
     }
 
@@ -39,6 +40,9 @@ sealed class Engine
         for (; t is not null; t = t.BaseType) if (SymbolEqualityComparer.Default.Equals(t, HeapObject)) return true;
         return t is null && false;
     }
+
+    /// <summary>An array whose elements are values or heap references: a HeapArray&lt;T&gt; of the native heap.</summary>
+    public bool IsHeapArray(ITypeSymbol? t) => t is IArrayTypeSymbol { Rank: 1, ElementType: var x } && (IsValue(x) || IsHeapType(x) || IsHeapArray(x) || x is ITypeParameterSymbol p && IsHeapLike(p));
 
     /// <summary>A type parameter that stands for heap objects.</summary>
     public bool IsHeapLike(ITypeParameterSymbol p) => p.ConstraintTypes.Any(IsHeapType);
@@ -113,7 +117,7 @@ sealed class Engine
             _ => 0,
         };
         if (basic != 0) return (basic, basic);
-        if (IsHeapType(t) || t is ITypeParameterSymbol p && IsHeapLike(p)) return (4, 4);
+        if (IsHeapType(t) || IsHeapArray(t) || t is ITypeParameterSymbol p && IsHeapLike(p)) return (4, 4);
         if (t is not INamedTypeSymbol { IsValueType: true } n) return null;
         if (n.EnumUnderlyingType is { } u) return Measure(u);
         if (n.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T) return Measure(n.TypeArguments[0]) is { } of ? (of.Size + of.Align, of.Align) : null;

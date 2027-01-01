@@ -41,8 +41,7 @@ internal static class RootsBuilder
         _ = ReadOnlyRoots.preallocated_number_string_table;
         lock (s_lock)
         {
-            var all = new SeqString[s_strings.Count];
-            s_strings.Values.CopyTo(all, 0);
+            SeqString[] all = [.. s_strings.Values];
             return all.Length >= roots.Length ? all : roots;
         }
     }

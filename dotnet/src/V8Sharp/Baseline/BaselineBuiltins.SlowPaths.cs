@@ -92,7 +92,7 @@ public static partial class BaselineBuiltins
             for (int i = 0; i + 1 < data.Length; i += 2)
             {
                 if (!ReferenceEquals(data[i]._obj, map)) continue;
-                long encoded = data[i + 1]._bits;
+                long encoded = FeedbackNexus.DecodeFieldStore(data[i + 1]);
                 return encoded != 0 && data[i + 1]._obj.AsStoreHandler() is not null && StoreIC.TryStoreEncodedField(obj, encoded, value);
             }
         }

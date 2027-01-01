@@ -438,7 +438,7 @@ public static partial class InterpreterExecution
                             // A field store encoded in the handler slot's payload
                             // (FeedbackNexus.EncodeHandler), or the handler's own fields.
                             ref JSValue handlerSlot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot + 1);
-                            long encoded = handlerSlot._bits;
+                            long encoded = FeedbackNexus.DecodeFieldStore(handlerSlot);
                             if (encoded != 0 ? StoreIC.TryStoreEncodedField(Unsafe.As<JSObject>(o), encoded, acc)
                                 : handlerSlot._obj.AsStoreHandler() is { } handler && StoreIC.TryStoreOwnField(Unsafe.As<JSObject>(o), handler, acc))
                             {

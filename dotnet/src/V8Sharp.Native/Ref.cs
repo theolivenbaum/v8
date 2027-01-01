@@ -28,15 +28,22 @@ public interface IHeapRef<T> : IHeapRef where T : struct, IHeapRef<T>
 public static unsafe class Ref
 {
     /// <summary>The 4 GB that 32-bit references are offsets into.</summary>
-    static readonly byte* s_base = ReserveCage();
+    internal static readonly byte* s_base = ReserveCage();
     const ulong kCage = 1UL << 32;
     const uint kChunk = 256 * 1024;
     /// <summary>Nothing is collected yet: stop a runaway script before it takes the machine's memory.</summary>
     const long kLimit = 5L << 29;
-    /// <summary>The first page stays unmapped: a null reference faults.</summary>
-    static long s_next = 64 * 1024;
+    /// <summary>What is below stays unmapped: a null reference faults.</summary>
+    public const uint kFirstPage = 64 * 1024;
+    static long s_next = 2 * kFirstPage;
 
-    static byte* ReserveCage() => Platform.Reserve(kCage, 1UL << 32);
+    static byte* ReserveCage()
+    {
+        byte* cage = Platform.Reserve(kCage, 1UL << 32);
+        Platform.Commit(cage + kFirstPage, kFirstPage);
+        NativeValue.Initialize(cage + kFirstPage);
+        return cage;
+    }
 
     [ThreadStatic] static uint t_top, t_end;
 
@@ -60,6 +67,25 @@ public static unsafe class Ref
         t_top = (uint)chunk;
         t_end = (uint)(chunk + kChunk);
         return Allocate(type, size);
+    }
+
+    /// <summary>An array: header, length, elements. Zeroed.</summary>
+    public static uint AllocateArray(uint type, int length, int elementSize)
+    {
+        long size = HeapArray<uint>.kData + (long)length * elementSize;
+        uint p = size < kChunk / 4 ? Allocate(type, (int)size) : AllocateLarge(type, size);
+        *(int*)(s_base + p + HeapArray<uint>.kLength) = length;
+        return p;
+    }
+
+    static uint AllocateLarge(uint type, long size)
+    {
+        size = (size + kFirstPage - 1) & ~(long)(kFirstPage - 1);
+        long p = Interlocked.Add(ref s_next, size) - size;
+        if (p + size > kLimit) throw new OutOfMemoryException("V8Sharp: the native heap is full");
+        Platform.Commit(s_base + p, (nuint)size);
+        *(uint*)(s_base + p) = type;
+        return (uint)p;
     }
 
     // ---- Fields -----------------------------------------------------------------------------------------
@@ -133,6 +159,8 @@ public static unsafe class Ref
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool Same(HeapObject a, HeapObject b) => a.Ptr == b.Ptr;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool Same<T>(HeapArray<T> a, HeapArray<T> b) where T : unmanaged => a.Ptr == b.Ptr;
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsNull<T>(T x) where T : struct, IHeapRef<T> => x.Ptr == 0;
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

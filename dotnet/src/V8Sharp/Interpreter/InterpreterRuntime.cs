@@ -44,26 +44,22 @@ public static class InterpreterRuntime
 
     /// <summary>The bytecode offset slot (a raw int) of the frame at <paramref name="fp"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int FramePc(ref JSValue fp) => (int)Unsafe.Add(ref fp, kBytecodeOffsetOffset)._bits;
+    public static int FramePc(ref JSValue fp) => Unsafe.Add(ref fp, kBytecodeOffsetOffset).Raw;
 
     /// <summary>The argument count slot (a raw int) of the frame at <paramref name="fp"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int FrameArgc(ref JSValue fp) => (int)Unsafe.Add(ref fp, kArgcOffset)._bits;
+    public static int FrameArgc(ref JSValue fp) => Unsafe.Add(ref fp, kArgcOffset).Raw;
 
     /// <summary>
     /// Stores the bytecode offset (V8's SaveBytecodeOffset): a payload-only
     /// store, the slot's object half is null from the frame's entry.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SetFramePc(ref JSValue fp, int pc) => Unsafe.AsRef(in Unsafe.Add(ref fp, kBytecodeOffsetOffset)._bits) = pc;
+    public static void SetFramePc(ref JSValue fp, int pc) => JSValue.UpdateRaw(ref Unsafe.Add(ref fp, kBytecodeOffsetOffset), pc);
 
     /// <summary>Writes a raw int slot (no object half: a null reference store needs no GC write barrier).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SetRawSlot(ref JSValue slot, int value)
-    {
-        Unsafe.AsRef(in slot._obj) = null;
-        Unsafe.AsRef(in slot._bits) = value;
-    }
+    public static void SetRawSlot(ref JSValue slot, int value) => JSValue.StoreRaw(ref slot, value);
 
     /// <summary>The slot at <paramref name="fp"/> of the isolate's register stack.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -88,8 +84,8 @@ public static class InterpreterRuntime
     public static void InitializeFrameSlots(ref JSValue fp, BytecodeArray bytecode, int argc)
     {
         ref JSValue bytecodeSlot = ref Unsafe.Add(ref fp, kBytecodeArrayOffset);
-        if (!ReferenceEquals(bytecodeSlot._obj, bytecode)) Unsafe.AsRef(in bytecodeSlot._obj) = bytecode;
-        Unsafe.AsRef(in bytecodeSlot._bits) = 0;
+        JSValue.StoreReference(ref bytecodeSlot, bytecode);
+        JSValue.ClearPayload(ref bytecodeSlot);
         SetRawSlot(ref Unsafe.Add(ref fp, kBytecodeOffsetOffset), 0);
         SetRawSlot(ref Unsafe.Add(ref fp, kArgcOffset), argc);
     }

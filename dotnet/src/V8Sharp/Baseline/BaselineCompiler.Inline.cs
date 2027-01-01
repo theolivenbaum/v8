@@ -39,7 +39,7 @@ public sealed partial class BaselineCompiler
     static readonly FieldInfo s_obj = typeof(JSValue).GetField(nameof(JSValue._obj), kAnyInstance)!;
     // The number payload is the long field _bits (JSValue._num reads it as a
     // double): loads and stores go through BitConverter, a register move.
-    static readonly FieldInfo s_bits = typeof(JSValue).GetField(nameof(JSValue._bits), kAnyInstance)!;
+    static readonly FieldInfo s_bits = typeof(JSValue).GetField("_bits", kAnyInstance)!;
     static readonly MethodInfo s_bitsToDouble = typeof(BitConverter).GetMethod(nameof(BitConverter.Int64BitsToDouble), [typeof(long)])!;
 
     /// <summary>Ldfld of the number payload (a double on the stack).</summary>

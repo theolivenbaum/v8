@@ -224,6 +224,9 @@ public sealed class JsonParser
         _elementStack = [];
     }
 
+#if V8SHARP_NATIVE_HEAP
+    static void Grow(ref JSValue[] array, int count) => System.Array.Resize(ref array, count * 2);
+#endif
     static void Grow<T>(ref T[] array, int count)
     {
         T[] bigger = ArrayPool<T>.Shared.Rent(count * 2);

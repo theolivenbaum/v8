@@ -10,4 +10,4 @@ dotnet tools/V8Sharp.NativeTranslator/bin/Release/net11.0/V8Sharp.NativeTranslat
 grep -q "^0 errors" artifacts/native-engine.txt || { grep -A12 " errors:" artifacts/native-engine.txt; exit 1; }
 # The build makes its own assembly attributes and global usings.
 rm -f artifacts/native-engine/obj/Release/net11.0/V8Sharp.{AssemblyInfo,AssemblyAttributes}.cs artifacts/native-engine/obj/Release/net11.0/.NET*.cs artifacts/native-engine/obj/Release/net11.0/*.GlobalUsings.g.cs
-dotnet build -c Release -v q src/V8Sharp.Native -o "$out" | grep -E " error |rror\(s\)" | sort -u | cut -c1-260 | head -20
+dotnet build -c Release -v q src/V8Sharp.Native -o "$out" > artifacts/native-build.txt || { grep -E " error |rror\(s\)" artifacts/native-build.txt | sort -u | cut -c1-260 | head -20; exit 1; }

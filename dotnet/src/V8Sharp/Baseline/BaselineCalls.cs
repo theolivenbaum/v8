@@ -923,18 +923,15 @@ public static class BaselineCalls
     [MethodImpl(Inline)]
     static void StoreSlot(ref JSValue slot, JSValue value)
     {
-        if (!ReferenceEquals(slot._obj, value._obj)) Unsafe.AsRef(in slot._obj) = value._obj;
-        Unsafe.AsRef(in slot._bits) = value._bits;
+        JSValue.StoreReference(ref slot, value);
+        JSValue.StorePayload(ref slot, value);
     }
 
     /// <summary>The payload half of <see cref="StoreSlot"/>.</summary>
     [MethodImpl(Inline)]
-    internal static void StorePayload(ref JSValue slot, JSValue value) => Unsafe.AsRef(in slot._bits) = value._bits;
+    internal static void StorePayload(ref JSValue slot, JSValue value) => JSValue.StorePayload(ref slot, value);
 
     /// <summary>The reference half of <see cref="StoreSlot"/>: skipped when the slot already holds it.</summary>
     [MethodImpl(Inline)]
-    internal static void StoreReference(ref JSValue slot, JSValue value)
-    {
-        if (!ReferenceEquals(slot._obj, value._obj)) Unsafe.AsRef(in slot._obj) = value._obj;
-    }
+    internal static void StoreReference(ref JSValue slot, JSValue value) => JSValue.StoreReference(ref slot, value);
 }

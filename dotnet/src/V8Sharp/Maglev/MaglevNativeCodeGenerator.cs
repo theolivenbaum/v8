@@ -3401,7 +3401,7 @@ internal sealed class MaglevNativeCodeGenerator
             m.EagerDeoptIndex = DeoptPointFor(eagerInfo);
             m.EagerReason = ReasonCode(eagerInfo);
         }
-        if (node is InlinedAllocation { InitialFields: null } allocation)
+        if (node is InlinedAllocation allocation && allocation.InitialFields is null)
         {
             m.Allocate = System.Reflection.ConstructorInvoker.Create(MaglevCodeGenerator.InObjectClassConstructor(allocation.InObjectCount));
         }
@@ -4479,11 +4479,13 @@ internal static class NativeLayout
         NativeConstantsAddress = FieldOffsets.Of(nativeCode, ref nativeCode.ConstantsAddress);
         NativeContextWords = FieldOffsets.Of(nativeCode, ref nativeCode.ContextWords);
         NativeDirectCallArity = FieldOffsets.Of(nativeCode, ref nativeCode.DirectCallArity);
+#if !V8SHARP_NATIVE_HEAP
         JSValue probe = default;
         if (FieldOffsets.Distance(ref probe, ref System.Runtime.CompilerServices.Unsafe.AsRef(in probe._obj)) != 0 ||
             FieldOffsets.Distance(ref probe, ref System.Runtime.CompilerServices.Unsafe.AsRef(in probe._bits)) != 8)
         {
             throw new InvalidOperationException("native Maglev code expects JSValue as { object, long }");
         }
+#endif
     }
 }

@@ -37,7 +37,7 @@ public static class InterpreterCalls
         ref JSValue count = ref slots[slot + 1];
         // The slot always holds a number: bump it without storing the tag (and
         // paying the GC write barrier of a reference store).
-        Unsafe.AsRef(in count._bits) = BitConverter.DoubleToInt64Bits(count._num + kCallCountIncrement);
+        JSValue.Increment(ref count, kCallCountIncrement);
         // IsMonomorphic.
         if (ReferenceEquals(slots[slot]._obj, target._obj)) return;
         CollectCallFeedbackSlow(isolate, fv, slot, target, receiver);
@@ -141,7 +141,7 @@ public static class InterpreterCalls
         ref JSValue count = ref slots[slot + 1];
         // The slot always holds a number: bump it without storing the tag (and
         // paying the GC write barrier of a reference store).
-        Unsafe.AsRef(in count._bits) = BitConverter.DoubleToInt64Bits(count._num + kCallCountIncrement);
+        JSValue.Increment(ref count, kCallCountIncrement);
         ref JSValue feedback = ref slots[slot];
         HeapObject? feedbackObject = feedback.HeapObjectOrNull;
         if (ReferenceEquals(feedbackObject, newTarget.HeapObjectOrNull)) return null;
@@ -498,7 +498,7 @@ public static class InterpreterCalls
         ref JSValue count = ref slots[slot + 1];
         // The slot always holds a number: bump it without storing the tag (and
         // paying the GC write barrier of a reference store).
-        Unsafe.AsRef(in count._bits) = BitConverter.DoubleToInt64Bits(count._num + kCallCountIncrement);
+        JSValue.Increment(ref count, kCallCountIncrement);
         ref JSValue feedback = ref slots[slot];
         if (ReferenceEquals(feedback.HeapObjectOrNull, newTarget.HeapObjectOrNull)) return;
         if (ReferenceEquals(feedback.HeapObjectOrNull, ReadOnlyRoots.megamorphic_symbol)) return;

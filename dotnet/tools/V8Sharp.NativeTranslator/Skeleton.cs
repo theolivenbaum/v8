@@ -11,11 +11,22 @@ static class Skeleton
 {
     static readonly SymbolDisplayFormat Full = SymbolDisplayFormat.FullyQualifiedFormat;
 
-    public static string Name(ITypeSymbol t) => t.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(Full);
+    public static Engine Engine = null!;
+    public static string Name(ITypeSymbol t) => t switch
+    {
+        IArrayTypeSymbol a when Engine.IsHeapArray(a) => "global::V8Sharp.Objects.HeapArray<" + Name(a.ElementType) + ">",
+        IArrayTypeSymbol { Rank: 1 } a when HasHeapArray(a) => Name(a.ElementType) + "[]",
+        INamedTypeSymbol { IsTupleType: true } n when HasHeapArray(n) => "(" + string.Join(", ", n.TupleElements.Select(static x => Name(x.Type) + " " + x.Name)) + ")",
+        INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: > 0 } n when HasHeapArray(n) =>
+            (n.ContainingType is { } c ? Name(c) + "." : n.ContainingNamespace is { IsGlobalNamespace: false } ns ? "global::" + ns.ToDisplayString() + "." : "global::") + n.Name + "<" + string.Join(", ", n.TypeArguments.Select(Name)) + ">",
+        _ => t.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(Full),
+    };
+    static bool HasHeapArray(ITypeSymbol t) => t is IArrayTypeSymbol a ? Engine.IsHeapArray(a) || HasHeapArray(a.ElementType) : t is INamedTypeSymbol n && n.TypeArguments.Any(HasHeapArray);
     /// <summary>A type as the translated engine spells it: no annotation on heap types.</summary>
     static string Spell(Engine e, ITypeSymbol t) => t switch
     {
-        IArrayTypeSymbol a => Spell(e, a.ElementType) + "[]",
+        IArrayTypeSymbol a when e.IsHeapArray(a) => Name(a),
+        IArrayTypeSymbol a => Spell(e, a.ElementType) + "[]" + Mark(e, t),
         ITypeParameterSymbol p => p.Name + (t.NullableAnnotation == NullableAnnotation.Annotated && !e.IsHeapLike(p) ? "?" : ""),
         INamedTypeSymbol { IsTupleType: true } n => "(" + string.Join(", ", n.TupleElements.Select(x => Spell(e, x.Type) + " " + x.Name)) + ")",
         INamedTypeSymbol { Name: "WeakReference" or "ConditionalWeakTable", IsGenericType: true } n when n.TypeArguments.Any(a => e.IsHeapType(a)) =>
@@ -113,10 +124,10 @@ static class Skeleton
         b.Append("namespace V8Sharp.Objects { static class Dispatch {\npublic static string ToString(HeapObject x) { if (x.Ptr == 0) return \"null\"; ");
         foreach (var x in heap.Where(static x => x.GetMembers("ToString").Any(static m => m.IsOverride)).OrderByDescending(Depth)) b.Append($"if (Ref.Is<{Name(x)}>(x)) return Ref.Up<HeapObject, {Name(x)}>(x).ToString__impl(); ");
         b.Append("return \"?\"; }\n");
-        b.Append("public static readonly global::System.Type[] Types = new global::System.Type[" + (heap.Count + 1) + "];\npublic static readonly int[] Sizes = new int[" + (heap.Count + 1) + "];\n");
-        b.Append("/// <summary>Offsets of the fields that live in the table of managed references: negative for the boxed ones.</summary>\npublic static readonly int[][] Managed = new int[" + (heap.Count + 1) + "][];\n");
+        b.Append($"public const uint ArrayType = {heap.Count + 1};\npublic static readonly global::System.Type[] Types = new global::System.Type[" + (heap.Count + 2) + "];\npublic static readonly int[] Sizes = new int[" + (heap.Count + 2) + "];\n");
+        b.Append("/// <summary>Offsets of the fields that live in the table of managed references: negative for the boxed ones.</summary>\npublic static readonly int[][] Managed = new int[" + (heap.Count + 2) + "][];\n");
         b.Append("static void Check<T>(int n) { int size = global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>(); if (size != n) throw new global::System.InvalidOperationException($\"layout: {typeof(T)} has {size} bytes, not {n}\"); }\n");
-        b.Append("static Dispatch() {\n");
+        b.Append("static Dispatch() {\nTypes[ArrayType] = typeof(HeapArray<>); Managed[ArrayType] = [];\n");
         foreach (var (name, n) in e.Assumed) b.Append($"Check<{name}>({n});\n");
         foreach (var x in heap)
         {
@@ -136,6 +147,13 @@ static class Skeleton
         {
             case IFieldSymbol { IsConst: true } f: b.Append($"internal const {Spell(e, f.Type)} {Id(f.Name)} = {Name(from)}.{Id(f.Name)};\n"); break;
             case IFieldSymbol f when f.IsStatic: b.Append($"{access}{Spell(e, f.Type)} {Id(f.Name)} => {target}.{Id(f.Name)};\n"); break;
+            case IFieldSymbol or IPropertySymbol when !m.IsStatic && e.Fields(from).Any(f => SymbolEqualityComparer.Default.Equals(f.Member, m)):
+                // A field of the base straight from this reference: fewer calls and locals for the JIT than through the base.
+                var (offset, managed, _) = e.SlotOf(m);
+                ITypeSymbol type0 = m is IFieldSymbol f0 ? f0.Type : ((IPropertySymbol)m).Type;
+                string at = $"global::V8Sharp.Objects.Ref.{(!managed ? "At" : type0.IsReferenceType ? "Managed" : "Boxed")}<{Spell(e, type0)}>(Ptr, {offset})";
+                b.Append(m is IFieldSymbol ? $"{access}ref {Spell(e, type0)} {Id(m.Name)} => ref {at};\n" : $"{access}{Spell(e, type0)} {Id(m.Name)} {{ get => {at}; {(((IPropertySymbol)m).SetMethod is { IsInitOnly: false } ? $"set => {at} = value; " : "")}}}\n");
+                break;
             case IFieldSymbol f: b.Append($"{access}ref {Spell(e, f.Type)} {Id(f.Name)} => ref {target}.{Id(f.Name)};\n"); break;
             case IPropertySymbol { IsIndexer: false } p:
                 if (p.ReturnsByRef) { b.Append($"{access}ref {Spell(e, p.Type)} {Id(p.Name)} => ref {target}.{Id(p.Name)};\n"); break; }

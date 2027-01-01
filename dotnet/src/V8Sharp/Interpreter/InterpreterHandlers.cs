@@ -86,8 +86,8 @@ public static partial class InterpreterExecution
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static void StoreRegister(ref JSValue slot, JSValue value)
     {
-        Unsafe.AsRef(in slot._bits) = value._bits;
-        if (!ReferenceEquals(slot._obj, value._obj)) Unsafe.AsRef(in slot._obj) = value._obj;
+        JSValue.StorePayload(ref slot, value);
+        JSValue.StoreReference(ref slot, value);
     }
 
     /// <summary>
