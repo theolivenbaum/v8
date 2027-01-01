@@ -462,19 +462,19 @@ static unsafe class Heap
     /// <summary>Turns unmarked objects into free spans; false if nothing on the page is marked.</summary>
     static bool Sweep(int page, bool old)
     {
+        if (!HasMarks(page)) return false;
         byte* p = Base + ((long)page << kPageBits);
-        uint at = ((uint)page << kPageBits) + kHeader, used = *(uint*)(p + kEnd), end = (uint)(page + 1) << kPageBits, free = at;
-        bool any = false;
-        int spans = s_spans.Count;
+        uint start = (uint)page << kPageBits, end = start + kPageSize, free = start + kHeader;
         void Free(uint from, uint to) { Filler(from, to); if (old && to - from >= 64) s_spans.Push((from, to)); }
-        while (at < used)
-        {
-            uint map = *(uint*)(Base + at);
-            uint size = (uint)((map & 1) == 0 ? Map.SizeOf(Base + map) : Map.SizeOf(Base + at));
-            if (Marked(at)) { any = true; if (old) s_oldBytes += size; if (at > free) Free(free, at); free = at + size; }
-            at += size;
-        }
-        if (!any) { while (s_spans.Count > spans) s_spans.Pop(); return false; }
+        ulong* marks = (ulong*)(p + kMarks);
+        for (int w = 0; w < kPageSize / 256; w++)
+            for (ulong b = marks[w]; b != 0; b &= b - 1)
+            {
+                uint at = start + (uint)(w * 64 + System.Numerics.BitOperations.TrailingZeroCount(b)) * 4, size = (uint)Map.SizeOf(Base + at);
+                if (old) s_oldBytes += size;
+                if (at > free) Free(free, at);
+                free = at + size;
+            }
         if (end > free) Free(free, end);
         *(uint*)(p + kEnd) = end;
         Unsafe.InitBlock(p + kMarks, 0, kPageSize / 32);
