@@ -304,3 +304,12 @@ public sealed class MaglevCode
 
     public override string ToString() => $"<MaglevCode {MaglevCompiler.DebugName(SharedFunctionInfo)}{(OsrOffset >= 0 ? " OSR@" + OsrOffset : "")}{(IsNative ? " native" : "")}>";
 }
+
+#if V8SHARP_NATIVE_HEAP
+/// <summary>Set by the machine code backend when the process starts: no static initializer may run then, as it would allocate on a thread without JavaScript.</summary>
+public static class MachineHooks
+{
+    /// <summary>A vector got or lost its optimized code.</summary>
+    public static Action<FeedbackVector, MaglevCode?>? CodeChanged;
+}
+#endif

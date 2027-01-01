@@ -632,9 +632,10 @@ namespace V8Sharp.Machine
         internal static void Initialize()
         {
             InterpreterFrameRecord.MachineFrames = new Frames();
+            Ref.s_moreRoots = static () => { foreach (MachineState s in s_states) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); } };
             if (!Supported) return;
             MaglevCompilationJob.NativeBackend = MachineCompiler.TryCompile;
-            FeedbackVector.MachineCodeChanged = CodeChanged;
+            MachineHooks.CodeChanged = CodeChanged;
             MaglevCode.Invalidated = static code => { if (code.Machine is MachineCode c) *c.Invalid = 1; };
         }
     }

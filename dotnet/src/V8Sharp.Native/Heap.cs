@@ -243,7 +243,8 @@ public static unsafe partial class Ref
         lock (s_lock)
         {
             if (s_threads.Count == 0) t_first = true; else { s_shared = true; s_end = 0; }
-            s_threads.Add(new(Thread.CurrentThread));
+            // (A compiler thread holds references only while it compiles, and no collection runs then.)
+            if (!t_compiling) s_threads.Add(new(Thread.CurrentThread));
         }
     }
 
@@ -258,6 +259,7 @@ public static unsafe partial class Ref
     /// <summary>A .NET object that holds references: a root for as long as it lives.</summary>
     public static T Track<T>(T x) where T : class?
     {
+        if (t_compiling && Transient<T>.Value) return x;
         if (x is not null && x is not Array { Length: 0 }) lock (s_new) s_new.Add(x);
         return x;
     }
@@ -310,7 +312,7 @@ public static unsafe partial class Ref
     /// <summary>Holds collections off: code that keeps references in objects nobody tracks (the parser's tree).</summary>
     public static int s_noCollection = 1;                   // (until the first isolate: static initializers depend on each other)
     static int s_enabled;
-    public static void Enable() { if (Interlocked.Exchange(ref s_enabled, 1) == 0) { FindStatics(); Interlocked.Decrement(ref s_noCollection); } }
+    public static void Enable() { if (!t_known) EnterThread(); if (Interlocked.Exchange(ref s_enabled, 1) == 0) { FindStatics(); Interlocked.Decrement(ref s_noCollection); } }
     public readonly struct NoCollectionScope : IDisposable
     {
         public NoCollectionScope() => Interlocked.Increment(ref s_noCollection);
@@ -327,6 +329,7 @@ public static unsafe partial class Ref
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool Collect()
     {
+        if (t_compiling) return false;
         if (!t_known) EnterThread();
         if (s_noCollection != 0) return false;
         lock (s_lock)
@@ -334,6 +337,58 @@ public static unsafe partial class Ref
             s_threads.RemoveAll(static t => !t.TryGetTarget(out Thread? x) || !x.IsAlive);
             if (s_threads.Count > 1) return false;
         }
+        lock (s_compilers)
+        {
+            s_collecting = true;
+            while (s_compiling > 0) Monitor.Wait(s_compilers);
+        }
+        try { Collecting(); } finally { lock (s_compilers) { s_collecting = false; Monitor.PulseAll(s_compilers); } }
+        return true;
+    }
+
+    // ---- Compiler threads ----
+
+    static readonly object s_compilers = new();
+    static int s_compiling;
+    static bool s_collecting;
+    [ThreadStatic] static bool t_compiling;
+
+    /// <summary>
+    /// A compilation: its graph holds references that are not traced, so a collection waits for its end
+    /// (V8's safepoint, which the optimizing compiler's threads reach at their LocalHeap's polls).
+    /// </summary>
+    public readonly struct CompileScope : IDisposable
+    {
+        public CompileScope()
+        {
+            lock (s_compilers)
+            {
+                while (s_collecting) Monitor.Wait(s_compilers);
+                s_compiling++;
+            }
+            t_compiling = true;
+            if (!t_known) EnterThread();                    // (before its first allocation: that must not come from the first thread's area)
+        }
+        public void Dispose()
+        {
+            t_compiling = false;
+            lock (s_compilers) if (--s_compiling == 0) Monitor.PulseAll(s_compilers);
+        }
+    }
+
+    /// <summary>Whether a compilation's objects of this type are gone when it ends.</summary>
+    static class Transient<T>
+    {
+        public static readonly bool Value = typeof(T).Namespace is "V8Sharp.Maglev" or "V8Sharp.Interpreter" or "System.Collections.Generic" &&
+            typeof(T).Name is not ("MaglevCode" or "MaglevCompilationJob" or "DeoptPoint" or "DeoptFrameData" or "CapturedObjectData");
+    }
+
+    /// <summary>Further roots: the contexts that machine code runs in.</summary>
+    internal static Action? s_moreRoots;
+    internal static void MarkRoot(uint p) => MarkCandidate(p);
+
+    static void Collecting()
+    {
         long start = System.Diagnostics.Stopwatch.GetTimestamp(), before = s_allocated;
         Collections++;
         if (s_starts == null)
@@ -354,8 +409,7 @@ public static unsafe partial class Ref
         double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         CollectionMs += ms;
         if (s_trace) Console.Error.WriteLine($"[gc {Collections}: {before >> 10} KB allocated, {live >> 10} KB live, {ms:F1} ms (mark {marked:F1}), tracked {s_tracked.Count}, slots {s_slotCount - s_freeSlotCount}]");
-if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
-        return true;
+        if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -460,6 +514,7 @@ if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
             for (; p < end; p++) if ((*p & 1) == 0) MarkCandidate(*p);
         }
         foreach (uint p in s_permanent) Mark(p);
+        s_moreRoots?.Invoke();
         foreach (FieldInfo f in s_statics!) TraceObject(f.GetValue(null));
         double statics = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
         for (int i = 0; i < t_localCount; i++) TraceObject(t_locals![i]);

@@ -100,7 +100,8 @@ public sealed class MaglevCompilationJob
     public double GraphMs { get; private set; }
     /// <summary>RyuJIT's time compiling the code on the worker.</summary>
     public double JitMs { get; private set; }
-    public int NodeCount => _info?.Graph.NodeCount ?? 0;
+    public int NodeCount => _info?.Graph.NodeCount ?? _nodeCount;
+    int _nodeCount;
 
 #if V8SHARP_NATIVE_HEAP
     /// <summary>The machine code backend over the native heap: null, or why it does not take the graph.</summary>
@@ -158,6 +159,10 @@ public sealed class MaglevCompilationJob
     /// </summary>
     public State ExecuteJob()
     {
+#if V8SHARP_NATIVE_HEAP
+        // (The graph's references are invisible to the collector, which waits.)
+        using var compiling = new Ref.CompileScope();
+#endif
         if (CurrentState != State.kReadyToExecute) return CurrentState;
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         if (EnqueuedAt != 0) QueuedMs = System.Diagnostics.Stopwatch.GetElapsedTime(EnqueuedAt, start).TotalMilliseconds;
@@ -189,6 +194,10 @@ public sealed class MaglevCompilationJob
                 code.CompiledConcurrently = IsConcurrent;
                 code.Dependencies = info.Dependencies.ToArray();
                 code.InstanceSizePredictions = info.InstanceSizePredictions.ToArray();
+#if V8SHARP_NATIVE_HEAP
+                Ref.Track(code.Dependencies);
+                Ref.Track(code.InstanceSizePredictions);
+#endif
                 Code = code;
                 CurrentState = State.kReadyToFinalize;
                 return CurrentState;
@@ -239,6 +248,10 @@ public sealed class MaglevCompilationJob
         finally
         {
             ExecuteMs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+#if V8SHARP_NATIVE_HEAP
+            _nodeCount = NodeCount;
+            _info = null;
+#endif
         }
         return CurrentState;
     }

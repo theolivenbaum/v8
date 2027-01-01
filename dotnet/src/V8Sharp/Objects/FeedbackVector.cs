@@ -265,7 +265,6 @@ public sealed class FeedbackVector : HeapObject
 #if V8SHARP_NATIVE_HEAP
     /// <summary>The address of the cell with the machine code to call for this vector's closures, or 0.</summary>
     public long MachineCell;
-    public static Action<FeedbackVector, Maglev.MaglevCode?>? MachineCodeChanged;
 #endif
 
     /// <summary>Installs or (null) removes the vector's Maglev code. Main thread.</summary>
@@ -273,7 +272,7 @@ public sealed class FeedbackVector : HeapObject
     {
         MaglevCode = code;
 #if V8SHARP_NATIVE_HEAP
-        MachineCodeChanged?.Invoke(this, code);
+        Maglev.MachineHooks.CodeChanged?.Invoke(this, code);
 #endif
         if (code is { FastCallArity: >= 0 }) Volatile.Write(ref CallEntry, code.FastCall);
         else if (CallEntry is { } entry) Volatile.Write(ref CallEntry, Maglev.MaglevFastCalls.GenericEntryLike(entry));
