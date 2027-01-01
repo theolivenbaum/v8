@@ -36,7 +36,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: dotnet
+          sparse-checkout: |
+            dotnet
+            test/unittests/interpreter
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: dotnet/global.json
@@ -46,4 +48,6 @@ jobs:
         run: experiments/V8Sharp.NativeHeap/check.sh "$PWD/artifacts/native-heap"
       - name: Engine unit tests
         if: always()
-        run: dotnet test -c Release tests/V8Sharp.Tests
+        # On Windows the reference V8 (ClearScript) exports no function to set
+        # its flags, and has no ARM64 build: nothing to compare with there.
+        run: dotnet test -c Release tests/V8Sharp.Tests ${{ runner.os == 'Windows' && '--filter FullyQualifiedName!~Oracle' || '' }}
