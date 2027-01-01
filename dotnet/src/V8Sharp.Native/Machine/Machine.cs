@@ -415,6 +415,29 @@ namespace V8Sharp.Machine
             catch (Exception e) { Catch(m, e); return 0; }
         }
 
+        /// <summary>The stub for f.call(...) found no function with a cell.</summary>
+        [UnmanagedCallersOnly]
+        static uint CallFunctionSlow(MachineIsolate* m, uint callee, int argc, ulong* args, uint call)
+        {
+            try
+            {
+                static JSValue V(ulong v) => Unsafe.BitCast<uint, JSValue>((uint)v);
+                JSValue f = V(callee);
+                JSValue A(int i) => i < argc ? V(args[1 + i]) : default;
+                if (f._obj is { Ptr: not 0 } o && InstanceTypeChecks.IsJSFunction(o.InstanceType)) OpenCell((JSFunction)o);
+                Isolate isolate = Enter(m);
+                return (argc switch
+                {
+                    0 => MaglevCalls.CallFunctionCall0(isolate, V(call), f, V(args[0])),
+                    1 => MaglevCalls.CallFunctionCall1(isolate, V(call), f, V(args[0]), A(0)),
+                    2 => MaglevCalls.CallFunctionCall2(isolate, V(call), f, V(args[0]), A(0), A(1)),
+                    3 => MaglevCalls.CallFunctionCall3(isolate, V(call), f, V(args[0]), A(0), A(1), A(2)),
+                    _ => MaglevCalls.CallFunctionCall4(isolate, V(call), f, V(args[0]), A(0), A(1), A(2), A(3)),
+                })._v;
+            }
+            catch (Exception e) { Catch(m, e); return 0; }
+        }
+
         // ---- The frame's arguments -----------------------------------------------------------------------------
 
         /// <summary>CreateMappedArguments (0), CreateUnmappedArguments (1) and CreateRestParameter (2).</summary>

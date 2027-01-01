@@ -64,8 +64,8 @@ public static unsafe partial class Machine
         return m.Finish();
     }
 
-    public static nint CallAnyStub, ForwardStub;
-    static class Reg64 { public const int Rax = 0, Rcx = 1, Rdx = 2; }
+    public static nint CallAnyStub, CallFunctionStub, ForwardStub;
+    internal static class Reg64 { public const int Rax = 0, Rcx = 1, Rdx = 2; }
 
     /// <summary>The cell of the function in the function's register, in the second scratch register; slow if it is no function or has none.</summary>
     static void LoadCell(Masm m, Label slow)
@@ -140,6 +140,44 @@ public static unsafe partial class Machine
         if (receiver >= 0) m.Store64(Masm.StackPointer, 0, receiver);
         m.A.Call(new Operand(Reg.r11, 0));
         m.Leave();
+    }
+
+    /// <summary>
+    /// Calls anything with the arguments on the stack (Builtins::Call): the callee in the function's register. Or
+    /// f.call(receiver, ...): then rdx has the function call itself, for an f that is no function.
+    /// </summary>
+    static nint GenerateCallAny(bool windows, bool viaCall)
+    {
+        var m = new Masm();
+        {
+            Label slow = m.NewLabel(), adapt = m.NewLabel();
+            LoadCell(m, slow);
+            ConvertReceiver(m, Masm.StackPointer, 8, slow);
+            m.Load(Masm.Scratch, Masm.Scratch2, kCellFormal);
+            m.Compare(Masm.Scratch, Masm.CallArgc);
+            m.Jump(Cond.Greater, adapt);
+            m.A.Jmp(new Operand(Reg.r11, 0));
+            m.Bind(adapt);
+            // (Fewer arguments than parameters: they move to a frame of the stub's.)
+            m.Address(Reg64.Rcx, Masm.StackPointer, 8);
+            AdaptedCall(m, Reg64.Rcx, Masm.Scratch);
+            m.Bind(slow);
+            m.Store64(Masm.Roots, MachineIsolate.kTop, Masm.FramePointer);
+            m.Address(Masm.Scratch, Masm.StackPointer, 8);
+            int space = Masm.ShadowSpace + 8 + (windows && viaCall ? 16 : 0);
+            m.MoveStack(-space);
+            if (viaCall) { if (windows) m.Store64(Masm.StackPointer, 32, Reg64.Rdx); else m.Move(Masm.Arguments[4], Reg64.Rdx); }
+            m.Move(Masm.Scratch2, Masm.CallArgc);
+            m.Move(Masm.Arguments[1], Masm.CallFunction);
+            m.Move(Masm.Arguments[2], Masm.Scratch2);
+            m.Move(Masm.Arguments[3], Masm.Scratch);
+            m.Move(Masm.Arguments[0], Masm.Roots);
+            m.Call(viaCall ? (nint)(delegate* unmanaged<MachineIsolate*, uint, int, ulong*, uint, uint>)&CallFunctionSlow
+                : (nint)(delegate* unmanaged<MachineIsolate*, uint, int, ulong*, uint>)&CallAnySlow);
+            m.MoveStack(space);
+            m.A.Ret();
+        }
+        return m.Finish();
     }
 
     static void GenerateStubs()
@@ -217,35 +255,8 @@ public static unsafe partial class Machine
         m.MoveStack(space);
         m.A.Ret();
         s_genericCall = m.Finish();
-        // Calls anything with the arguments on the stack (Builtins::Call): the callee in the function's register.
-        m = new Masm();
-        {
-            Label slow = m.NewLabel(), adapt = m.NewLabel();
-            LoadCell(m, slow);
-            ConvertReceiver(m, Masm.StackPointer, 8, slow);
-            m.Load(Masm.Scratch, Masm.Scratch2, kCellFormal);
-            m.Compare(Masm.Scratch, Masm.CallArgc);
-            m.Jump(Cond.Greater, adapt);
-            m.A.Jmp(new Operand(Reg.r11, 0));
-            m.Bind(adapt);
-            // (Fewer arguments than parameters: they move to a frame of the stub's.)
-            m.Address(Reg64.Rcx, Masm.StackPointer, 8);
-            AdaptedCall(m, Reg64.Rcx, Masm.Scratch);
-            m.Bind(slow);
-            m.Store64(Masm.Roots, MachineIsolate.kTop, Masm.FramePointer);
-            m.Address(Masm.Scratch, Masm.StackPointer, 8);
-            space = Masm.ShadowSpace + 8;
-            m.MoveStack(-space);
-            m.Move(Masm.Scratch2, Masm.CallArgc);
-            m.Move(Masm.Arguments[1], Masm.CallFunction);
-            m.Move(Masm.Arguments[2], Masm.Scratch2);
-            m.Move(Masm.Arguments[3], Masm.Scratch);
-            m.Move(Masm.Arguments[0], Masm.Roots);
-            m.Call((nint)(delegate* unmanaged<MachineIsolate*, uint, int, ulong*, uint>)&CallAnySlow);
-            m.MoveStack(space);
-            m.A.Ret();
-        }
-        CallAnyStub = m.Finish();
+        CallAnyStub = GenerateCallAny(windows, viaCall: false);
+        CallFunctionStub = GenerateCallAny(windows, viaCall: true);
 
         // f.apply(receiver, arguments) with the caller's own arguments; the receiver is where the argument count goes (Builtins::CallForwardVarargs).
         m = new Masm();
@@ -285,7 +296,7 @@ public static unsafe partial class Machine
             m.A.Ret();
         }
         ForwardStub = m.Finish();
-        if (CallAnyStub == 0 || ForwardStub == 0 || entry == 0 || DeoptStub == 0 || s_genericCall == 0) throw new InvalidOperationException("no executable memory");
+        if (CallAnyStub == 0 || CallFunctionStub == 0 || ForwardStub == 0 || entry == 0 || DeoptStub == 0 || s_genericCall == 0) throw new InvalidOperationException("no executable memory");
         Volatile.Write(ref s_entry, entry);
     }
 }

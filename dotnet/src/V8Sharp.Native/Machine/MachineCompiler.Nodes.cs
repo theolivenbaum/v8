@@ -364,10 +364,66 @@ sealed unsafe partial class MachineCompiler
         return true;
     }
 
+    /// <summary>An array literal: the array, its elements and their storage in one piece of memory (V8 folds the allocations too).</summary>
+    bool TryArrayLiteral(Node n, CallBuiltinInfo c)
+    {
+        if (c.Method.Name != nameof(MaglevBuiltins.CloneArrayLiteral)) return false;
+        var boilerplate = System.Runtime.CompilerServices.Unsafe.BitCast<uint, JSArray>(Address(c.Args[1].Object));
+        JSValue literal = MaglevBuiltins.CloneArrayLiteral(System.Runtime.CompilerServices.Unsafe.BitCast<uint, Map>(Address(c.Args[0].Object)), boilerplate,
+            System.Runtime.CompilerServices.Unsafe.BitCast<uint, AllocationSite>(Address(c.Args[2].Object)));
+        uint array = literal._v, elements = Ref.At<uint>(array, Layout.JSObject_Elements);
+        int type = (ushort)Ref.At<uint>(array, 0);
+        if (type != Layout.JSArray__Type) return false;
+        var parts = new List<(uint At, int Size, int To)> { (array, Dispatch.Sizes[type] + 7 & ~7, 0) };
+        int total = parts[0].Size;
+        if (elements != boilerplate.Elements.Ptr)
+        {
+            int kind = (ushort)Ref.At<uint>(elements, 0);
+            uint data = Ref.At<uint>(elements, Layout.FixedArray__data);                 // (FixedDoubleArray's is there too)
+            int length = Ref.At<int>(data, 4);
+            if (kind != Layout.FixedArray__Type && kind != Layout.FixedDoubleArray__Type || length > 16) return false;
+            parts.Add((elements, Dispatch.Sizes[kind] + 7 & ~7, total));
+            total += parts[1].Size;
+            parts.Add((data, 8 + length * (kind == Layout.FixedArray__Type ? 4 : 8) + 7 & ~7, total));
+            total += parts[2].Size;
+            if (kind == Layout.FixedArray__Type) for (int i = 0; i < length; i++) if (Ref.At<uint>(data, 8 + 4 * i) is var v && (v & 1) == 0 && v != 0) _constants.Add(v);
+        }
+        foreach (short at in Dispatch.Pointers[type]) if (Ref.At<uint>(array, Math.Abs(at)) is var v && (v & 1) == 0 && v != 0 && !parts.Exists(x => x.At == v)) _constants.Add(v);
+        int d = Define((ValueNode)n);
+        uint save = InUse(d);
+        Label slow = _.NewLabel(), allocated = _.NewLabel();
+        _.Allocate(d, total, slow);
+        _.Bind(allocated);
+        foreach (var (from, size, to) in parts)
+            for (int i = 0; i < size; i += 4)
+            {
+                int word = Ref.At<int>(from, i);
+                if (word == 0) continue;
+                // (Only these two words refer to another part.)
+                int part = from == array && i == Layout.JSObject_Elements ? 1 : from == elements && i == Layout.FixedArray__data ? 2 : 0;
+                if (part == 0 || part >= parts.Count) { _.StoreHeapImmediate(d, to + i, word); continue; }
+                _.Address(Masm.Scratch, d, parts[part].To);
+                _.StoreHeap(d, to + i, Masm.Scratch);
+            }
+        Defer(slow, () => { SavedCall(save, Machine.AllocateRawStub, d, [total]); _.Jump(allocated); });
+        return true;
+    }
+
     /// <summary>A call that knows nothing of its target (CallWithValues of MaglevCalls): through the stub.</summary>
     bool TryCallAny(Node n, CallBuiltinInfo c)
     {
-        if (c.Method.DeclaringType != typeof(MaglevCalls) || !c.Method.Name.StartsWith("CallWithValues")) return false;
+        if (c.Method.DeclaringType != typeof(MaglevCalls)) return false;
+        if (c.Method.Name.StartsWith("CallFunctionCall"))
+        {
+            // (The isolate, the function call, the callee, the receiver and the arguments, all of them inputs.)
+            int count = c.Args.Length - 4;
+            if (!n.Inputs[0].IsConstant) return false;
+            _outgoing = Math.Max(_outgoing, 8 * (count + 1));
+            for (int i = 0; i <= count; i++) { Outgoing(i, n.Inputs[2 + i]); _temps = _locked = 0; }
+            CallStub(n, Machine.CallFunctionStub, n.Inputs[1], count, call: (int)Constant(n.Inputs[0].ConstantValue()));
+            return true;
+        }
+        if (!c.Method.Name.StartsWith("CallWithValues")) return false;
         int argc = c.Args.Length - 4;
         for (int i = 1; i < 3 + argc; i++) if (c.Args[i].Kind != BuiltinArgKind.Input) return false;
         if (c.Args[0].Kind != BuiltinArgKind.Isolate || c.Args[3 + argc].Kind != BuiltinArgKind.Int) return false;
@@ -378,13 +434,14 @@ sealed unsafe partial class MachineCompiler
     }
 
     /// <summary>A call of a stub with the callee, and the receiver if argc is negative, in registers.</summary>
-    void CallStub(Node n, nint stub, ValueNode callee, int argc, ValueNode? receiver = null)
+    void CallStub(Node n, nint stub, ValueNode callee, int argc, ValueNode? receiver = null, int call = 0)
     {
         var moves = new List<(Loc, Loc, bool)>();
         Place(moves, null!, Loc.R(Masm.CallFunction), Arg.T(callee), false);
         Place(moves, null!, Loc.R(Masm.CallArgc), receiver is null ? argc : Arg.T(receiver), false);
         for (int r = 0; r < 32; r++) if (_regs[r] is { } v && v.LastUse > _pos) Need(v);
         Emit(moves);
+        if (call != 0) _.Immediate(Machine.Reg64.Rdx, call);
         Site(n);
         _.Call(stub);
         _temps = _locked = 0;
@@ -1588,6 +1645,7 @@ sealed unsafe partial class MachineCompiler
             if (x.IsConstant) _.StoreImmediate64(Masm.FramePointer, offset, (int)Constant(x.ConstantValue())); else _.Store64(Masm.FramePointer, offset, Tagged(x));
             _temps = _locked = 0;
         }
+        if (TryArrayLiteral(n, c)) return;
         if (TryCallAny(n, c)) { LazyDeopt(n); return; }
         ParameterInfo[] parameters = c.Method.GetParameters();
         var args = new List<Arg>();
