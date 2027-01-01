@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The test runner over the translated engine (../V8Sharp.NativeTranslator/build-native.sh first). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>V8Sharp.TestRunner</AssemblyName>
+    <RootNamespace>V8Sharp.TestRunner</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <Native>$(MSBuildThisFileDirectory)../../artifacts/native</Native>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../V8Sharp.TestRunner/**/*.cs" Exclude="../V8Sharp.TestRunner/obj/**;../V8Sharp.TestRunner/bin/**;../V8Sharp.TestRunner/Engines/V8SharpEngine.cs;../V8Sharp.TestRunner/Engines/IJsEngine.cs" />
+    <Reference Include="$(Native)/V8Sharp.dll" />
+    <ProjectReference Include="../../src/V8Sharp.Oracle/V8Sharp.Oracle.csproj" />
+    <ProjectReference Include="../../src/V8Sharp.Parsing/V8Sharp.Parsing.csproj" />
+    <ProjectReference Include="../../src/V8Sharp.RegExp/V8Sharp.RegExp.csproj" />
+    <ProjectReference Include="../../src/V8Sharp.Wasm/V8Sharp.Wasm.csproj" />
+    <ProjectReference Include="../../src/V8Sharp.Codegen/V8Sharp.Codegen.csproj" />
+    <ProjectReference Include="../../src/V8Sharp.Base/V8Sharp.Base.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../V8Sharp.TestRunner/Shell/d8-shim.js" LogicalName="V8Sharp.TestRunner.Shell.d8-shim.js" />
+    <None Include="../V8Sharp.TestRunner/buildconfig/*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="buildconfig" />
+  </ItemGroup>
+</Project>

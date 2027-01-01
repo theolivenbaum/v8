@@ -8,6 +8,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using V8Sharp.Codegen;
 
+[assembly: InternalsVisibleTo("V8Sharp.TestRunner")]
+
 namespace V8Sharp.Objects;
 
 /// <summary>A reference to a heap object; boxed where code that knows no heap types keeps one as an object.</summary>
@@ -29,6 +31,8 @@ public static unsafe class Ref
     static readonly byte* s_base = ReserveCage();
     const ulong kCage = 1UL << 32;
     const uint kChunk = 256 * 1024;
+    /// <summary>Nothing is collected yet: stop a runaway script before it takes the machine's memory.</summary>
+    const long kLimit = 5L << 29;
     /// <summary>The first page stays unmapped: a null reference faults.</summary>
     static long s_next = 64 * 1024;
 
@@ -51,7 +55,7 @@ public static unsafe class Ref
     static uint AllocateSlow(uint type, int size)
     {
         long chunk = Interlocked.Add(ref s_next, kChunk) - kChunk;
-        if (chunk + kChunk > (long)kCage) throw new OutOfMemoryException("V8Sharp: the native heap is full");
+        if (chunk + kChunk > kLimit) throw new OutOfMemoryException("V8Sharp: the native heap is full");
         Platform.Commit(s_base + chunk, kChunk);
         t_top = (uint)chunk;
         t_end = (uint)(chunk + kChunk);

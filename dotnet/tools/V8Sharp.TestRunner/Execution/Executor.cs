@@ -90,6 +90,7 @@ public sealed class Executor(string engine, string v8Root, int jobs, TimeSpan ti
 
     sealed class WorkerProcess : IDisposable
     {
+        static readonly int s_testsPerWorker = int.TryParse(Environment.GetEnvironmentVariable("V8SHARP_TESTS_PER_WORKER"), out int n) ? n : 0;
         readonly Process _process;
         readonly StringBuilder _stderr = new();
         int _nextId;
@@ -187,6 +188,8 @@ public sealed class Executor(string engine, string v8Root, int jobs, TimeSpan ti
             if (line is null) return Died(sw.Elapsed);
             var resp = JsonSerializer.Deserialize(line, WorkerJson.Default.WorkerResponse)!;
             if (resp.TimedOut && resp.ExitCode == -1 && resp.Stderr.StartsWith("worker:", StringComparison.Ordinal)) IsDead = true;
+            // A fresh process every so many tests, for an engine build that does not give memory back.
+            if (s_testsPerWorker > 0 && _nextId >= s_testsPerWorker) IsDead = true;
             return new RunOutput(resp.ExitCode, resp.Stdout, resp.Stderr, resp.TimedOut, Crashed: false, TimeSpan.FromMilliseconds(resp.DurationMs));
         }
 

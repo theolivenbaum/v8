@@ -18,6 +18,8 @@ sealed class Engine
         string shell = Path.Combine(dotnet, "src/V8Sharp.D8");
         var files = Directory.EnumerateFiles(Source, "*.cs", SearchOption.AllDirectories).Where(f => !f.StartsWith(obj) && !f.StartsWith(bin))
             .Concat(Directory.EnumerateFiles(shell, "*.cs"))
+            // The test runner's view of the engine uses heap types as well.
+            .Concat([Path.Combine(dotnet, "tools/V8Sharp.TestRunner/Engines/V8SharpEngine.cs"), Path.Combine(dotnet, "tools/V8Sharp.TestRunner/Engines/IJsEngine.cs")])
             .Concat(Directory.EnumerateFiles(Path.Combine(obj, "Release/net11.0"), "*.cs")).Order(StringComparer.Ordinal);
         var trees = files.AsParallel().AsOrdered().Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), options, f)).ToArray();
         string framework = Path.GetDirectoryName(typeof(object).Assembly.Location)!;

@@ -1,6 +1,6 @@
 # Plan: moving V8Sharp to its own heap
 
-Status: approved, all stages. In progress: stage 0 (translation measured, nothing translated has run yet).
+Status: approved, all stages. In progress: stage 0 (the whole translated engine runs its interpreter on native memory; no collector, and not at today's speed yet).
 
 `experiments/V8Sharp.NativeHeap` showed that a JavaScript heap of our own, with x64 code generated
 directly against it, runs acorn at the speed of V8's full JIT (3.4x V8Sharp today) and esprima about
@@ -93,28 +93,41 @@ what they need from `LookupIterator` and `Elements`.
 - **Stop or rethink if** more than one line in ten had to change by hand, or those built-ins are slower
   than today.
 
-**Result so far: the amount of hand work.** `tools/V8Sharp.NativeTranslator check` rewrites the whole engine in
-memory for heap references that are structs, using the compiler's own type information, and compiles the
-result against generated declarations. About 6,900 rewrites are automatic. What is left:
+**Result so far: the whole engine is translated and runs.** Instead of three built-ins,
+`tools/V8Sharp.NativeTranslator` turns all of `src/V8Sharp` and the shell into code for the native heap, using
+the compiler's own type information. Heap classes become 32-bit references with generated layouts,
+constructors, type numbers and dispatch. The only hand-written runtime is `src/V8Sharp.Native/Ref.cs`.
 
-| Area | Lines | Errors | Warnings | By hand |
-|---|---|---|---|---|
-| whole engine | 195,408 | 523 | 940 | 0.75% |
-| `Objects` | 38,847 | 194 | 301 | 1.3% |
-| `Builtins` | 33,839 | 107 | 157 | 0.8% |
-| `IC` | 4,924 | 32 | 114 | 3.0% |
+- **Hand work:** 195,000 lines translate without a compile error. Three small edits in the engine's source
+  were needed; the first estimate was 0.75% of the lines.
+- **mjsunit with `--jitless`:** 8,272 of 8,845 as expected. 70 tests fail that pass in the default configuration.
+  41 of them fail on today's engine with `--jitless` too, 28 need a collector (weak references,
+  `gc()`), and `wasm/atomics64-stress` fails on some runs (not explained yet).
+- **Speed, interpreter only, against today's** (ms, two runs each, nine small loops):
 
-The warnings are places that would compile and mean something else. Many are false alarms, so the share is
-an upper estimate for translation. It is **not** the cost of the whole move:
+| | today | translated |
+|---|---|---|
+| integer loop | 109, 97 | 231, 227 |
+| allocate objects | 27, 27 | 29, 26 |
+| read fields | 43, 39 | 119, 113 |
+| calls | 44, 43 | 109, 103 |
+| array push and read | 53, 59 | 74, 83 |
+| sort with a comparator | 31, 28 | 39, 39 |
+| build a string | 24, 19 | 38, 39 |
+| split, map, join | 10, 10 | 17, 17 |
+| JSON round trip | 9, 10 | 13, 12 |
 
-- The generated declarations have no bodies. Nothing translated has run yet.
-- The compiler may report more errors once these are fixed.
-- Code written for the .NET layout is replaced, not translated: field access, allocation, the dispatch
-  loop, the inline caches and the code generators.
-- About 90 C# classes outside the heap hold values and need tracing or registered roots, as do 737 static fields.
+**Still open in stage 0**
 
-The gate's first half (at most one line in ten) is met. The second half, the built-ins running under
-stress at today's speed or better, is open.
+1. Speed. Values still take 16 bytes, and arrays and strings are still .NET objects reached through a table
+   (about 80 fields). Why the plain integer loop is 2.2x slower is not known; it touches neither.
+2. The collector. Nothing is freed: a process stops at 2.5 GB. Needs the arrays of values in native memory,
+   roots for statics and for C# objects that hold values, and then the stress runs.
+3. test262 and the unit tests have not run on the translated engine.
+
+To build and test it: `tools/V8Sharp.NativeTranslator/build-native.sh`, then
+`dotnet build -c Release tools/V8Sharp.TestRunner.Native -o <dir>` and run it with `--extra-flags --jitless` and
+`V8SHARP_TESTS_PER_WORKER=25`.
 
 **Consequence for stage 1.** Editing the engine by hand would be slower and less safe than translating it:
 with structs, `ReferenceEquals(a, b)` is always false and `x is { } y` always true, without an error.
@@ -193,11 +206,14 @@ Decided: Linux, Windows and macOS, each on x64 and arm64. What that asks of the 
 - The interpreter is C# and runs everywhere. A platform without a finished compiler backend uses it.
 - Sharing values with a compiler thread uses acquire and release operations. Code that only works because
   of x64's memory order is a bug.
-- `V8Sharp.Codegen/Platform.cs` has the first four rows for all six targets. Only Linux has run: x64 natively, and
-  arm64 under qemu with the experiment's interpreter and .NET's tiered compilation off. With tiering on,
-  programs of this size crash under qemu, today's engine included, so that needs real arm64 hardware.
-- Only Linux on x64 can be tested in the development container. The other five need CI machines, and
-  are not called supported before their suites have run there.
+- `V8Sharp.Codegen/Platform.cs` has the first four rows for all six targets.
+- `.github/workflows/v8sharp-platforms.yml` runs the experiment (`check.sh`, with constant collection) and
+  today's engine's unit tests on every push to this branch. Passing: Linux, Windows on x64 and arm64, macOS on x64. macOS on
+  arm64 has not run: GitHub had no machine free. On Windows, tests that compare with real V8 are left out,
+  because ClearScript's Windows library cannot set V8's flags and has none for arm64.
+- The first run found two bugs in today's engine, both fixed: compiled code on arm64 gave 2147483647
+  where a sum had to wrap around (`.NET` conversions saturate there), and a call through thousands of
+  nested bound functions overflowed the native stack on Windows.
 
 ## Rules for every stage
 
