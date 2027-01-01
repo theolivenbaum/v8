@@ -110,6 +110,17 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
 
     void Finish()
     {
+        // (What the exits' data refers to lives as long as the code too: the collector does not look into thousands of them.)
+        foreach (DeoptPoint point in _points)
+        {
+            foreach (DeoptFrameData f in point.Frames)
+            {
+                _constants.Add(f.Function.Ptr); _constants.Add(f.Shared.Ptr); _constants.Add(f.Bytecode.Ptr); _constants.Add(f.FeedbackVector.Ptr); _constants.Add(f.Constants.Ptr);
+            }
+            if (point.CapturedObjects is { } captured)
+                foreach (CapturedObjectData o in captured) { _constants.Add(o.AllocatedMap.Ptr); _constants.Add(o.Map.Ptr); _constants.Add(o.FieldConstants.Ptr); }
+        }
+        _constants.Remove(0);
         foreach (uint c in _constants) Ref.Permanent(c);
         foreach ((int patch, SiteFrame[] site) in _sites) _.A.PatchInt32(patch, Machine.Add(site));
         _machine.Size = _.A.PcOffset;

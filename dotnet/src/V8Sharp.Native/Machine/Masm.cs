@@ -237,6 +237,9 @@ sealed class Masm
     public void Leave() { A.Movq(Reg.rsp, Reg.rbp); A.Popq(Reg.rbp); A.Ret(); }
     public void MoveStack(int by) { if (by < 0) A.Subq(Reg.rsp, -by); else A.Addq(Reg.rsp, by); }
 
+    /// <summary>address += 2 * index.</summary>
+    public void AddAddress16(int address, int index) => A.Leaq(R(address), new Operand(R(address), 0, R(index), ScaleFactor.times_2));
+
     /// <summary>d = the address of so many zeroed bytes of the isolate's allocation area.</summary>
     public void Allocate(int d, int size, Label slow)
     {

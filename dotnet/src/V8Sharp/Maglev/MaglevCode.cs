@@ -313,5 +313,11 @@ public static class MachineHooks
     public static Action<FeedbackVector, MaglevCode?>? CodeChanged;
     /// <summary>The end of the register stack as machine code has it, or 0 if none runs.</summary>
     public static Func<Isolate, int>? RegisterTop;
+    /// <summary>
+    /// A load that machine code may repeat by itself for the name and the map: the value in this storage index,
+    /// or, if it is negative, the value given, until <see cref="LoadsChanged"/>.
+    /// </summary>
+    public static Action<Isolate, Name, Map, int, JSValue>? CacheLoad;
+    public static Action? LoadsChanged;
 }
 #endif

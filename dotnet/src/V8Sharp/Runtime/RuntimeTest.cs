@@ -58,6 +58,14 @@ public static partial class RuntimeTest
         InterpreterFrameRecord[] frames = isolate.InterpreterFrames;
         for (int i = isolate.InterpreterFrameDepth - 1; i >= 0; i--)
         {
+#if V8SHARP_NATIVE_HEAP
+            if (frames[i].IsMachine)
+            {
+                for (int level = frames[i].InlinedDepth(isolate); level >= 0; level--)
+                    if (ReferenceEquals(frames[i].MachineFrame(level).Function, function)) return JSValue.FromInt(status | kIsExecuting | kTopmostFrameIsMaglev);
+                continue;
+            }
+#endif
             for (int level = frames[i].InlinedDepth(isolate); level > 0; level--)
             {
                 if (!ReferenceEquals(Maglev.MaglevActivation.At(frames[i].InlinedActivation(level)).Function, function)) continue;

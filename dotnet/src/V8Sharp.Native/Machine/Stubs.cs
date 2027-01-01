@@ -10,6 +10,60 @@ namespace V8Sharp.Machine;
 
 public static unsafe partial class Machine
 {
+    static readonly Dictionary<nint, nint> s_withLoads = [];
+
+    /// <summary>The entry for a helper that loads a named property: it looks in the isolate's table of loads first.</summary>
+    public static HelperStub WithLoads(System.Reflection.MethodInfo method, HelperStub stub)
+    {
+        bool keyed = method.Name == nameof(Baseline.BaselineBuiltins.GetKeyedPropertySlow);
+        if (stub.Address == 0 || !keyed && method.Name != nameof(Maglev.MaglevBuiltins.LoadICMegamorphic)) return stub;
+        lock (s_withLoads)
+        {
+            if (!s_withLoads.TryGetValue(stub.Address, out nint address)) s_withLoads[stub.Address] = address = GenerateLoad(stub.Address, keyed);
+            return address == 0 ? stub : stub with { Address = address };
+        }
+    }
+
+    /// <summary>(isolate, vector, slot, receiver, key) or (isolate, vector, slot, receiver, cache, name). Changes rax, r10 and r11 only.</summary>
+    static nint GenerateLoad(nint helper, bool keyed)
+    {
+        var m = new Masm();
+        Assembler a = m.A;
+        int o = Masm.Arguments[3], name = Masm.Windows ? Reg64.Rax : Masm.Arguments[keyed ? 4 : 5], x = Masm.Scratch, y = Masm.Scratch2;
+        Label slow = m.NewLabel(), constant = m.NewLabel(), fields = m.NewLabel();
+        if (Masm.Windows) m.Load(name, Masm.StackPointer, keyed ? 40 : 48);
+        CheckReceiver(m, o, slow);
+        m.LoadHeap(y, o, Layout.JSReceiver_Map);
+        a.Leal(Reg.r10, new Operand(Reg.r11, 0, (Reg)name, ScaleFactor.times_1));
+        a.Shrl(Reg.r10, 3);
+        a.Andl(Reg.r10, LoadEntry.kCount - 1);
+        a.Shll(Reg.r10, 4);
+        a.Addq(Reg.r10, new Operand(Reg.r13, MachineIsolate.kLoads));
+        a.Cmpl(Reg.r11, new Operand(Reg.r10, 4));
+        m.Jump(Cond.NotEqual, slow);
+        a.Cmpl((Reg)name, new Operand(Reg.r10, 0));
+        m.Jump(Cond.NotEqual, slow);
+        m.Load(y, x, 8);
+        m.CompareImmediate(y, 0);
+        m.Jump(Cond.Equal, constant);
+        m.Jump(Cond.Less, fields);
+        a.Addl(Reg.r11, (Reg)o);
+        m.LoadHeap(Masm.Result, y, 0);
+        a.Ret();
+        m.Bind(constant);
+        m.Load(Masm.Result, x, 12);
+        a.Ret();
+        m.Bind(fields);
+        m.LoadHeap(x, o, Layout.JSObject__fields);
+        a.Subl(Reg.r10, Reg.r11);
+        m.LoadHeap(Masm.Result, x, 0);
+        a.Ret();
+        m.Bind(slow);
+        m.Immediate64(x, helper);
+        a.Jmp(Reg.r10);
+        return m.Finish();
+    }
+
     public static nint CallAnyStub, ForwardStub;
     static class Reg64 { public const int Rax = 0, Rcx = 1, Rdx = 2; }
 

@@ -37,8 +37,24 @@ namespace V8Sharp.Machine
         /// <summary>The free part of the area that machine code allocates in.</summary>
         public uint AllocationTop, AllocationEnd;
         public uint AllocationArea;
+        /// <summary>Loads that compiled code can repeat (LoadEntry), found by the addresses of the map and the name.</summary>
+        public LoadEntry* Loads;
+        public int LoadCount;
 
-        public const int kAllocationTop = 56, kAllocationEnd = 60, kIncoming = 52, kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
+        public const int kAllocationTop = 56, kLoads = 72, kAllocationEnd = 60, kIncoming = 52, kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
+    }
+
+    /// <summary>
+    /// The value of a property of the objects with a map: at an offset in the object, at minus the offset in its
+    /// array of fields, or (0) a constant. It is V8's stub cache for the handlers that need no code.
+    /// </summary>
+    public struct LoadEntry
+    {
+        public uint Name, Map;
+        public int Offset;
+        public uint Value;
+        public const int kCount = 4096;
+        public static uint IndexOf(uint name, uint map) => (name + map >> 3) & kCount - 1;
     }
 
     /// <summary>One entry into machine code and the machine frames above it.</summary>
@@ -163,6 +179,7 @@ namespace V8Sharp.Machine
             {
                 EnsureStubs();
                 var block = (MachineIsolate*)NativeMemory.AllocZeroed((nuint)sizeof(MachineIsolate));
+                block->Loads = (LoadEntry*)NativeMemory.AllocZeroed((nuint)(LoadEntry.kCount * sizeof(LoadEntry)));
                 block->Index = s_states.Count;
                 var state = new MachineState { Isolate = isolate, Block = block };
                 s_states.Add(state);
@@ -172,6 +189,26 @@ namespace V8Sharp.Machine
         }
 
         public static void EnsureStubs() { if (Volatile.Read(ref s_entry) == 0) lock (s_lock) if (s_entry == 0) GenerateStubs(); }
+
+        static void CacheLoad(Isolate isolate, Name name, Map map, int storageIndex, JSValue value)
+        {
+            MachineIsolate* m = BlockOf(isolate);
+            m->LoadCount++;
+            m->Loads[LoadEntry.IndexOf(name.Ptr, map.Ptr)] = new LoadEntry
+            {
+                Name = name.Ptr, Map = map.Ptr, Value = value._v,
+                Offset = storageIndex < 0 ? 0 : storageIndex < JSObject.kPropertyArrayStorageBase
+                    ? MachineCompiler.InObject(storageIndex) : -(8 + 4 * (storageIndex - JSObject.kPropertyArrayStorageBase)),
+            };
+        }
+
+        /// <summary>A prototype changed, or objects may have moved out of their addresses (a collection).</summary>
+        static void ClearLoads()
+        {
+            lock (s_lock)
+                foreach (MachineState s in s_states)
+                    if (s.Block->LoadCount != 0) { s.Block->LoadCount = 0; new Span<LoadEntry>(s.Block->Loads, LoadEntry.kCount).Clear(); }
+        }
 
         static MachineState StateOf(MachineIsolate* m) => s_states[m->Index];
 
@@ -694,7 +731,9 @@ namespace V8Sharp.Machine
         internal static void Initialize()
         {
             InterpreterFrameRecord.MachineFrames = new Frames();
-            Ref.s_moreRoots = static () => { foreach (MachineState s in s_states) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); } };
+            MachineHooks.CacheLoad = CacheLoad;
+            MachineHooks.LoadsChanged = ClearLoads;
+            Ref.s_moreRoots = static () => { ClearLoads(); foreach (MachineState s in s_states) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); } };
             // (Diagnosis: where JavaScript exceptions come from.)
             if (Environment.GetEnvironmentVariable("V8SHARP_TRACE_THROW") is not null)
                 AppDomain.CurrentDomain.FirstChanceException += static (_, e) =>

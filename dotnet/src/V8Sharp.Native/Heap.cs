@@ -406,7 +406,8 @@ public static unsafe partial class Ref
     static class Transient<T>
     {
         public static readonly bool Value = typeof(T).Namespace is "V8Sharp.Maglev" or "V8Sharp.Interpreter" or "System.Collections.Generic" &&
-            typeof(T).Name is not ("MaglevCode" or "MaglevCompilationJob" or "DeoptPoint" or "DeoptFrameData" or "CapturedObjectData");
+            // (An array has the namespace of its elements.)
+            typeof(T).Name is not ("MaglevCode" or "MaglevCompilationJob" or "LiteralShape" or "CompilationDependency[]");
     }
 
     /// <summary>Further roots: the contexts that machine code runs in.</summary>
@@ -436,6 +437,7 @@ public static unsafe partial class Ref
         CollectionMs += ms;
         if (s_trace) Console.Error.WriteLine($"[gc {Collections}: {before >> 10} KB allocated, {live >> 10} KB live, {ms:F1} ms (mark {marked:F1}), tracked {s_tracked.Count}, slots {s_slotCount - s_freeSlotCount}]");
         if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
+        if (s_traceRoots) Console.Error.WriteLine(string.Join("\n", s_tracked.Select(static h => h.Target?.GetType().ToString() ?? "").GroupBy(static x => x).OrderByDescending(static g => g.Count()).Take(15).Select(static g => $"  tracked {g.Count()} {g.Key}")));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -445,18 +447,20 @@ public static unsafe partial class Ref
         ref ulong marks = ref s_marks[p >> 9];
         ulong bit = 1UL << (int)(p >> 3 & 63);
         if ((marks & bit) != 0) return;
-        if (s_stress > 0) CheckObject(p);
+        if (s_checking) CheckObject(p);
         marks |= bit;
         s_pageMarked[p >> kPageBits] = Collections;
         s_work.Push(p);
     }
 
+    static readonly bool s_checking = Environment.GetEnvironmentVariable("V8SHARP_GC_STRESS") is { Length: > 0 } || Environment.GetEnvironmentVariable("V8SHARP_TRACE_GC") is { Length: > 0 };
     static uint s_holder;                                   // for the message
+    static Type? s_holderType;
     static void CheckObject(uint p)
     {
         uint type = *(ushort*)(s_base + p);
         if (type != 0 && type < FreeType && s_pageKind[p >> kPageBits] != 0) return;
-        string holder = s_holder == 0 ? "a root" : Name(s_holder);
+        string holder = s_holder == 0 ? $"a root ({s_holderType})" : Name(s_holder);
         if (s_holder != 0) { uint* w = (uint*)(s_base + s_holder); for (int i = 0; i < 12; i++) holder += $" {w[i]:x}{(w[i] == p ? "<--" : "")}"; }
         throw new InvalidOperationException($"V8Sharp: {holder} refers to freed memory at {p:x} ({type:x})");
     }
@@ -561,19 +565,23 @@ public static unsafe partial class Ref
         for (int i = 0; i < t_localCount; i++) TraceObject(t_locals![i]);
         // Most of what is new was a helper on the stack: let .NET say which are gone.
         bool many = s_new.Count > 1000;
+        if (s_traceRoots) Console.Error.WriteLine($"new {s_new.Count}, boxes {s_newBoxes.Count}\n" + string.Join("\n", s_new.GroupBy(static x => x.GetType()).OrderByDescending(static g => g.Count()).Take(12).Select(static g => $"  new {g.Count()} {g.Key}")));
         foreach (object x in s_new) { s_tracked.Add(GCHandle.Alloc(x, GCHandleType.Weak)); if (!many) TraceObject(x); }
         s_new.Clear();
         if (many) GC.Collect(1, GCCollectionMode.Forced, blocking: true);
         int kept = 0;
+        var times = new Dictionary<Type, long>();
         for (int i = 0; i < s_tracked.Count; i++)
         {
             GCHandle h = s_tracked[i];
             if (h.Target is not { } x) { h.Free(); continue; }
             s_tracked[kept++] = h;
+            long t0 = s_traceRoots ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             TraceObject(x);
-            if (s_traceRoots) Reached("tracked " + x.GetType());
+            if (s_traceRoots) { times[x.GetType()] = times.GetValueOrDefault(x.GetType()) + System.Diagnostics.Stopwatch.GetTimestamp() - t0; Reached("tracked " + x.GetType()); }
         }
         s_tracked.RemoveRange(kept, s_tracked.Count - kept);
+        foreach (var (type, t) in times.OrderByDescending(static x => x.Value).Take(8)) Console.Error.WriteLine($"  time {t / 1e6:F2} ms {type}");
         foreach (object x in s_newBoxes) TraceObject(x);
         s_newBoxes.Clear();
         Reached("boxes");
@@ -584,7 +592,7 @@ public static unsafe partial class Ref
         do Trace(); while (MarkEphemerons());
     }
 
-    static readonly List<uint> s_permanent = [];
+    static readonly HashSet<uint> s_permanent = [];
     /// <summary>An object that lives as long as the process.</summary>
     internal static uint Permanent(uint p) { lock (s_new) s_permanent.Add(p); return p; }
 
@@ -655,21 +663,98 @@ public static unsafe partial class Ref
                 return;
         }
         Type type = x.GetType();
+        s_holderType = type;
         ref byte data = ref Unsafe.As<Raw>(x).Data;
         // The method table: component size in the first word, then the size of an object without components.
         uint* table = (uint*)Unsafe.As<byte, nint>(ref Unsafe.Subtract(ref data, sizeof(nint)));
         long size = table[1] - 2 * sizeof(nint);
         if (x is Array array) size += (long)array.LongLength * (*table & 0xFFFF);
-        int words = (int)(size >> 2);
-        for (int i = 0; i < words; i++)
+        ref uint words = ref Unsafe.As<byte, uint>(ref data);
+        if (!s_layouts.TryGetValue(type, out int[]? layout)) s_layouts[type] = layout = LayoutOf(type);
+        if (layout is null)
         {
-            uint v = Unsafe.Add(ref Unsafe.As<byte, uint>(ref data), i);
-            if ((v & 7) == 0) MarkCandidate(v);
+            for (int i = 0; i < (int)(size >> 2); i++) if (Unsafe.Add(ref words, i) is var v && (v & 7) == 0) MarkCandidate(v);
         }
+        else if (x is Array)
+        {
+            int stride = (int)(*table & 0xFFFF) >> 2, first = sizeof(nint) >> 2;             // (the length is before the elements)
+            if (layout.Length != 0)
+                for (int i = first, end = (int)(size >> 2); i + stride <= end; i += stride) foreach (int at in layout) MarkWord(Unsafe.Add(ref words, i + at));
+        }
+        else foreach (int at in layout) MarkWord(Unsafe.Add(ref words, at));
         if (array_(type)) return;
         if (!s_inner.TryGetValue(type, out FieldInfo[]? inner)) s_inner[type] = inner = InnerFields(type);
         foreach (FieldInfo f in inner) if (f.GetValue(x) is { } y) TraceObject(y);
         static bool array_(Type t) => t.IsArray;
+    }
+
+    // ---- Where .NET objects have references: found by writing one to each field of an object, and looking for it ----
+
+    static readonly Dictionary<Type, int[]?> s_layouts = [];
+    const uint kProbe = 0x5A5A5A58;
+
+    /// <summary>The indices of the words of an object, or of an array's element, that are references; null if that is not known.</summary>
+    static int[]? LayoutOf(Type type)
+    {
+        try
+        {
+            var found = new SortedSet<int>();
+            // (A boxed value, such as what a static field holds, can be a reference itself.)
+            if (type.IsArray || type.IsValueType)
+            {
+                Type element = type.IsArray ? type.GetElementType()! : type;
+                if (!HoldsReference(element, 0)) return [];
+                if (!Marks(element, out List<object> probes)) return null;
+                foreach (object probe in probes) Find(probe, found);
+                return [.. found];
+            }
+            for (Type? t = type; t is not null && t != typeof(object); t = t.BaseType)
+                foreach (FieldInfo f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    if (!HoldsReference(f.FieldType, 0)) continue;
+                    if (!Marks(f.FieldType, out List<object> probes)) return null;
+                    foreach (object probe in probes)
+                    {
+                        object x = RuntimeHelpers.GetUninitializedObject(type);
+                        GC.SuppressFinalize(x);
+                        f.SetValue(x, probe);
+                        if (!Find(x, found)) return null;
+                    }
+                }
+            return [.. found];
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or FieldAccessException or MemberAccessException) { return null; }
+    }
+
+    /// <summary>Values of a struct type with a reference in one place each.</summary>
+    static bool Marks(Type type, out List<object> made)
+    {
+        made = [];
+        if (type.IsDefined(typeof(InlineArrayAttribute), false)) return false;
+        bool leaf = typeof(IHeapRef).IsAssignableFrom(type) || type == typeof(JSValue);
+        foreach (FieldInfo f in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (leaf ? f.FieldType != typeof(uint) : !HoldsReference(f.FieldType, 0)) continue;
+            List<object> inner = [kProbe];
+            if (!leaf && !Marks(f.FieldType, out inner)) return false;
+            foreach (object v in inner)
+            {
+                object x = RuntimeHelpers.GetUninitializedObject(type);
+                f.SetValue(x, v);
+                made.Add(x);
+            }
+        }
+        return made.Count != 0;
+    }
+
+    static bool Find(object x, SortedSet<int> found)
+    {
+        ref byte data = ref Unsafe.As<Raw>(x).Data;
+        uint* table = (uint*)Unsafe.As<byte, nint>(ref Unsafe.Subtract(ref data, sizeof(nint)));
+        bool any = false;
+        for (int i = 0; i < (int)(table[1] - 2 * sizeof(nint)) >> 2; i++)
+            if (Unsafe.Add(ref Unsafe.As<byte, uint>(ref data), i) == kProbe) { found.Add(i); any = true; }
+        return any;
     }
 
     /// <summary>The arrays and nodes a collection of .NET keeps its elements in, and the outer closures of a closure.</summary>

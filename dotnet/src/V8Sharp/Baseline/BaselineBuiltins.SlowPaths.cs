@@ -398,7 +398,13 @@ public static partial class BaselineBuiltins
             }
         }
         // KeyedLoadIC_Megamorphic, without the monomorphic and polymorphic checks.
-        if (ReferenceEquals(fv.Slots[slot]._obj, ReadOnlyRoots.megamorphic_symbol)) return KeyedLoadIC.LoadGeneric(isolate, fv, slot, obj, key);
+        if (ReferenceEquals(fv.Slots[slot]._obj, ReadOnlyRoots.megamorphic_symbol))
+        {
+#if V8SHARP_NATIVE_HEAP
+            Maglev.MaglevBuiltins.CacheKeyedForMachine(isolate, obj, key);
+#endif
+            return KeyedLoadIC.LoadGeneric(isolate, fv, slot, obj, key);
+        }
         return KeyedLoadIC.Load(isolate, fv, slot, obj, key);
     }
 

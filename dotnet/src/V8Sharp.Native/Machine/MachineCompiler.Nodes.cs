@@ -350,8 +350,9 @@ sealed unsafe partial class MachineCompiler
     {
         uint p = template.Ptr;
         int type = (ushort)Ref.At<uint>(p, 0), size = Dispatch.Sizes[type] + 7 & ~7;
-        if (size > 256) return false;
-        foreach (short at in Dispatch.Pointers[type]) if (at < 0) return false; else if (Ref.At<uint>(p, at) is var v && (v & 1) == 0 && v != 0) _constants.Add(v);
+        if (size > 512) return false;
+        // (A negative offset is a value's.)
+        foreach (short at in Dispatch.Pointers[type]) if (Ref.At<uint>(p, Math.Abs(at)) is var v && (v & 1) == 0 && v != 0) _constants.Add(v);
         foreach (short at in Dispatch.Traced[type]) if (Ref.At<int>(p, at) != 0) return false;
         int d = Define((ValueNode)n);
         uint save = InUse(d);
@@ -509,7 +510,7 @@ sealed unsafe partial class MachineCompiler
 
     bool IsKnownReceiver(Node n) => n.CheckType == CheckType.kOmitHeapObjectCheck || NodeTypes.Is(n.Inputs[0].Type, NodeType.kJSReceiver);
 
-    static int InObject(int index) => Layout.JSObjectInObject1__slots0 + 4 * index;
+    internal static int InObject(int index) => Layout.JSObjectInObject1__slots0 + 4 * index;
 
     /// <summary>The object and offset of a field; changes the scratch register.</summary>
     (int Base, int Offset) Field(int obj, int storageIndex)
@@ -1401,7 +1402,43 @@ sealed unsafe partial class MachineCompiler
         _.LoadIndexed16(d, Masm.Scratch, i);
         _.Bind(done);
         HelperStub stub = Helper(nameof(MaglevBuiltins.StringCharCodeAt));
-        Defer(slow, () => { SavedCall(save, stub, d, [Arg.R(a), Arg.R(i)]); _.Jump(done); });
+        Defer(slow, () =>
+        {
+            // A flattened ConsString, or a SlicedString (whose parent is flat).
+            Label sliced = _.NewLabel(), call = _.NewLabel();
+            _.CompareImmediate(Masm.Scratch, Layout.ConsString__Type);
+            _.Jump(Cond.NotEqual, sliced);
+            _.CompareHeap(a, Layout.ConsString__second, 0);
+            _.Jump(Cond.NotEqual, call);
+            _.LoadHeap(Masm.Scratch2, a, Layout.ConsString__first);
+            FlatText(call);
+            _.LoadIndexed16(d, Masm.Scratch, i);
+            _.Jump(done);
+            _.Bind(sliced);
+            _.CompareImmediate(Masm.Scratch, Layout.SlicedString__Type);
+            _.Jump(Cond.NotEqual, call);
+            _.LoadHeap(Masm.Scratch2, a, Layout.SlicedString__parent);
+            FlatText(call);
+            _.LoadHeap(Masm.Scratch2, a, Layout.SlicedString__offset);
+            _.AddAddress16(Masm.Scratch, Masm.Scratch2);
+            _.LoadIndexed16(d, Masm.Scratch, i);
+            _.Jump(done);
+            _.Bind(call);
+            SavedCall(save, stub, d, [Arg.R(a), Arg.R(i)]);
+            _.Jump(done);
+        });
+    }
+
+    /// <summary>The address of the characters of a string in the second scratch register, in the first one.</summary>
+    void FlatText(Label call)
+    {
+        _.LoadHeap16(Masm.Scratch, Masm.Scratch2, 0);
+        _.CompareImmediate(Masm.Scratch, Layout.SeqString__Type);
+        _.Jump(Cond.NotEqual, call);
+        _.LoadHeap(Masm.Scratch, Masm.Scratch2, Layout.SeqString__chars);
+        _.CompareImmediate(Masm.Scratch, 0);
+        _.Jump(Cond.Equal, call);
+        _.ArrayAddress(Masm.Scratch, Masm.Scratch, kArrayData);
     }
 
     void CheckMaps(Node n)
@@ -1511,7 +1548,7 @@ sealed unsafe partial class MachineCompiler
         var c = (CallBuiltinInfo)n.Obj0!;
         if (c.Method.Name == nameof(MaglevBuiltins.CreateInlinedArguments)) { InlinedArguments(n, c); LazyDeopt(n); return; }
         if (Array.Exists(c.Args, static a => a.Kind == BuiltinArgKind.State)) { FrameBuiltin(n, c); LazyDeopt(n); return; }
-        HelperStub stub = Helpers.Find(c.Method);
+        HelperStub stub = Machine.WithLoads(c.Method, Helpers.Find(c.Method));
         if (stub.Address == 0) throw Unsupported("the builtin " + c.Name);
         int stores = n.Inputs.Length - c.RegisterStores.Length;
         if (Array.Exists(c.RegisterStores, static r => r.Register.Index >= 0))

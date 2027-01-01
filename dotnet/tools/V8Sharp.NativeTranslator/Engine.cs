@@ -143,8 +143,14 @@ sealed class Engine
     {
         if (s.Managed || !Holds(t) && !IsHeapArray(t) && !(t is ITypeParameterSymbol p && IsHeapLike(p))) yield break;
         if (t is not INamedTypeSymbol { IsValueType: true } || IsValue(t)) { yield return s.Offset; yield break; }
-        for (int at = s.Offset; at < s.Offset + s.Size; at += 4) yield return -at;
+        // (Structs of nothing but values and references, such as the in-object slots, can be trusted too.)
+        int sign = OnlyReferences(t) ? 1 : -1;
+        for (int at = s.Offset; at < s.Offset + s.Size; at += 4) yield return sign * at;
     }
+
+    bool OnlyReferences(ITypeSymbol t) => IsValue(t) || IsHeapType(t) || IsHeapArray(t) ||
+        t is INamedTypeSymbol { IsValueType: true, EnumUnderlyingType: null, SpecialType: SpecialType.None } n && n.Locations.Any(static l => l.IsInSource) &&
+        n.GetMembers().OfType<IFieldSymbol>().Where(static f => !f.IsStatic).ToArray() is { Length: > 0 } fields && fields.All(f => OnlyReferences(f.Type));
 
     public IEnumerable<INamedTypeSymbol> Types()
     {

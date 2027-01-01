@@ -1005,6 +1005,9 @@ public static class MaglevBuiltins
     {
         if (ICMaps.AsJSObject(receiver._obj) is { } obj && cache.Get(name, obj.Map).AsLoadHandler() is { } handler)
         {
+#if V8SHARP_NATIVE_HEAP
+            CacheForMachine(isolate, name, obj.Map, handler);
+#endif
             if (handler.OwnFieldIndex >= 0) return obj.FieldAt(handler.OwnFieldIndex);
             if (handler.IsPrototypeConstant && handler.IsValid) return handler.Data;
             if (handler.IsNonExistent && handler.IsValid) return default;
@@ -1015,6 +1018,34 @@ public static class MaglevBuiltins
         }
         return LoadICGeneric(isolate, fv, slot, receiver, name);
     }
+
+#if V8SHARP_NATIVE_HEAP
+    static void CacheForMachine(Isolate isolate, Name name, Map map, LoadHandler handler)
+    {
+        if (handler.OwnFieldIndex >= 0) MachineHooks.CacheLoad?.Invoke(isolate, name, map, handler.OwnFieldIndex, default);
+        else if (handler.IsPrototypeConstant && handler.IsValid) MachineHooks.CacheLoad?.Invoke(isolate, name, map, -1, handler.Data);
+        else if (handler.IsNonExistent && handler.IsValid) MachineHooks.CacheLoad?.Invoke(isolate, name, map, -1, default);
+    }
+
+    /// <summary>A keyed load that took the slow path: the next one like it may not have to.</summary>
+    internal static void CacheKeyedForMachine(Isolate isolate, JSValue receiver, JSValue key)
+    {
+        if (ICMaps.AsJSObject(receiver._obj) is not { } obj || key._obj.AsName() is not { } name) return;
+        Map map = obj.Map;
+        if (map.IsDictionaryMap || !Map.HasOrdinaryNamedLookup(map)) return;
+        if (name.AsSymbol() is { } symbol ? symbol.IsPrivate
+            : !name.IsUniqueName || !Name.IsHashFieldComputed(name.RawHashField) || Name.IsIntegerIndex(name.RawHashField)) return;
+        DescriptorArray descriptors = map.InstanceDescriptors;
+        InternalIndex descriptor = descriptors.Search(name, map.NumberOfOwnDescriptors);
+        if (descriptor.IsFound)
+        {
+            PropertyDetails details = descriptors.GetDetails(descriptor);
+            if (details.Kind == PropertyKind.Data && details.Location == PropertyLocation.Field)
+                MachineHooks.CacheLoad?.Invoke(isolate, name, map, FieldIndex.ForDetails(map, details).StorageIndex, default);
+        }
+        else if (ICIsolateState.Get(isolate).LoadStubCache.Get(name, map).AsLoadHandler() is { } handler) CacheForMachine(isolate, name, map, handler);
+    }
+#endif
 
     /// <summary>LoadICMegamorphic of a string (LoadReceiverMap: the String map of the native context).</summary>
     [MethodImpl(Outline)]
