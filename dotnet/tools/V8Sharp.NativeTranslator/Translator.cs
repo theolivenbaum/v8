@@ -536,7 +536,7 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         if (Tracked(x) is { } held)
         {
             Rule("track");
-                        return Parse($"{R}Track<{Held(held)}>({base.Visit(x)!.WithoutTrivia()})", x);
+                        return Parse($"{R}{(OnStackOnly(held) ? "TrackLocal" : "Track")}<{Held(held)}>({base.Visit(x)!.WithoutTrivia()})", x);
         }
         if (x is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression } b && IsObject(b.Left) && IsObject(b.Right)) { Rule("object identity"); return Parse($"{(b.IsKind(SyntaxKind.NotEqualsExpression) ? "!" : "")}{R}SameObject({V(b.Left)}, {V(b.Right)})", b); }
         if (x is InvocationExpressionSyntax { ArgumentList.Arguments: [var l, var r] } c && model.GetSymbolInfo(c).Symbol is { Name: "ReferenceEquals", ContainingType.SpecialType: SpecialType.System_Object } && (IsObject(l.Expression) || IsObject(r.Expression))) { Rule("object identity"); return Parse($"{R}SameObject({V(l.Expression)}, {V(r.Expression)})", c); }
@@ -611,6 +611,13 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
                 return flow!.DataFlowsIn.Any(s => s switch { ILocalSymbol v => e.Holds(v.Type) || e.IsHeapArray(v.Type), IParameterSymbol p => e.Holds(p.Type) || e.IsHeapArray(p.Type), _ => false } && !f.Span.Contains(s.DeclaringSyntaxReferences[0].Span)) ? d : null;
             default: return null;
         }
+    }
+
+    /// <summary>Helpers that never outlive the method that makes them.</summary>
+    static bool OnStackOnly(ITypeSymbol t)
+    {
+        for (ITypeSymbol? b = t; b is not null; b = b.BaseType) if (b.Name is "IC" or "FastKeyAccumulator" or "MapUpdater" && b.ContainingNamespace.ToString() is "V8Sharp.IC" or "V8Sharp.Objects") return true;
+        return false;
     }
 
     bool IsObject(ExpressionSyntax x) => x is not LiteralExpressionSyntax && model.GetTypeInfo(x).Type is { SpecialType: SpecialType.System_Object };

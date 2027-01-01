@@ -244,6 +244,38 @@ public static unsafe partial class Ref
         return x;
     }
 
+    // Objects that die with the frame that made them, with the stack pointer at that time. A later one
+    // from a caller's frame (a higher address) shows that they are gone. Several of one frame are kept up to
+    // a number that no nesting of inlined methods reaches.
+    [ThreadStatic] static object?[]? t_locals;
+    [ThreadStatic] static nint[]? t_localFrames;
+    [ThreadStatic] static int t_localCount;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static T TrackLocal<T>(T x) where T : class?
+    {
+        int here;
+        nint sp = (nint)(&here);
+        object?[] locals = t_locals ??= new object?[64];
+        nint[] frames = t_localFrames ??= new nint[64];
+        int n = t_localCount;
+        while (n > 0 && frames[n - 1] < sp) locals[--n] = null;
+        if (n >= 8 && frames[n - 8] == sp)
+        {
+            for (int i = n - 8; i < n - 1; i++) locals[i] = locals[i + 1];
+            n--;
+        }
+        if (n == locals.Length)
+        {
+            Array.Resize(ref locals, n * 2); Array.Resize(ref frames, n * 2);
+            (t_locals, t_localFrames) = (locals, frames);
+        }
+        locals[n] = x;
+        frames[n] = sp;
+        t_localCount = n + 1;
+        return x;
+    }
+
     /// <summary>A box of a reference: its holder is traced, but while it is new it may have none yet.</summary>
     public static object BoxValue(JSValue v) => NewBox(v);
     static object NewBox(object box)
@@ -412,6 +444,7 @@ if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
         foreach (uint p in s_permanent) Mark(p);
         foreach (FieldInfo f in s_statics!) TraceObject(f.GetValue(null));
         double statics = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
+        for (int i = 0; i < t_localCount; i++) TraceObject(t_locals![i]);
         // Most of what is new was a helper on the stack: let .NET say which are gone.
         bool many = s_new.Count > 1000;
         foreach (object x in s_new) { s_tracked.Add(GCHandle.Alloc(x, GCHandleType.Weak)); if (!many) TraceObject(x); }
