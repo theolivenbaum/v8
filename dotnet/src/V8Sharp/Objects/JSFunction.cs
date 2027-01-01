@@ -264,7 +264,7 @@ public sealed class SharedFunctionInfo : HeapObject
     /// type), an <see cref="Objects.UncompiledData"/> before, or null for builtins.
     /// TODO(merge): type as V8Sharp.Interpreter.BytecodeArray once the interpreter lands.
     /// </summary>
-    public object? FunctionData
+    public HeapObject? FunctionData
     {
         get => _functionData;
         set
@@ -279,7 +279,7 @@ public sealed class SharedFunctionInfo : HeapObject
     /// <summary>The function data if it is bytecode: the object above is a boxed reference on this heap.</summary>
     internal Interpreter.BytecodeArray? NativeBytecode;
 #endif
-    object? _functionData;
+    HeapObject? _functionData;
 
     /// <summary>
     /// SharedFunctionInfo::baseline_code: the Sparkplug code compiled from the
@@ -379,7 +379,7 @@ public sealed class SharedFunctionInfo : HeapObject
     /// <summary>outer_scope_info (before compilation), or null.</summary>
     public ScopeInfo? OuterScopeInfo;
     /// <summary>feedback_metadata (after compilation); the interpreter's FeedbackMetadata.</summary>
-    public object? FeedbackMetadata;
+    public HeapObject? FeedbackMetadata;
 
     public JSString InferredName()
     {
@@ -610,7 +610,7 @@ public sealed class FeedbackCell : HeapObject
     public FeedbackCell() : base(InstanceType.FeedbackCellType) { }
 
     /// <summary>The FeedbackVector (the interpreter's type), a ClosureFeedbackCellArray, or undefined.</summary>
-    public object? Value;
+    public HeapObject? Value;
 
     /// <summary>The interrupt budget (TieringManager).</summary>
     public int InterruptBudget;

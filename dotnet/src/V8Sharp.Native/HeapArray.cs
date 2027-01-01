@@ -1,6 +1,6 @@
 // Arrays of values and of heap references (JSValue[], Map[], ...) in the native heap. The translator puts
 // this type wherever the engine has such an array, and the static class wherever it calls System.Array.
-// Layout: header word, length, elements (4 bytes each, or doubles: those arrays have a type number of their own).
+// Layout: header word, length, elements (4 bytes each, or doubles; arrays of doubles and of property details, which are no references, have type numbers of their own).
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -13,14 +13,14 @@ public unsafe struct HeapArray<T> : IHeapRef<HeapArray<T>>, IReadOnlyList<T> whe
     public uint Ptr;
     uint IHeapRef.Address => Ptr;
     uint IHeapRef<HeapArray<T>>.Ptr => Ptr;
-    static uint IHeapRef<HeapArray<T>>.First => Dispatch.ArrayType + (typeof(T) == typeof(double) ? 1u : 0u);
+    static uint IHeapRef<HeapArray<T>>.First => Dispatch.ArrayType + (typeof(T) == typeof(double) ? 1u : typeof(T) == typeof(PropertyDetails) ? 2u : 0u);
     static uint IHeapRef<HeapArray<T>>.Count => 0;
     static int IHeapRef<HeapArray<T>>.Size => kData;
 
     public HeapArray(int length)
     {
         if (length < 0) throw new OverflowException();
-        Ptr = Ref.AllocateArray(Dispatch.ArrayType + (typeof(T) == typeof(double) ? 1u : 0u), length, sizeof(T));
+        Ptr = Ref.AllocateArray(Dispatch.ArrayType + (typeof(T) == typeof(double) ? 1u : typeof(T) == typeof(PropertyDetails) ? 2u : 0u), length, sizeof(T));
     }
 
     public HeapArray(uint length) : this(checked((int)length)) { }

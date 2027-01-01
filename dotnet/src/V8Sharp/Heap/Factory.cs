@@ -685,7 +685,7 @@ public sealed partial class Factory(Isolate isolate)
     // --- functions ------------------------------------------------------------------
 
     /// <summary>Factory::NewSharedFunctionInfo(name, function_data, builtin, len, adapt, kind).</summary>
-    public SharedFunctionInfo NewSharedFunctionInfo(JSString? name, object? functionData, Builtin builtin, int len,
+    public SharedFunctionInfo NewSharedFunctionInfo(JSString? name, HeapObject? functionData, Builtin builtin, int len,
         bool adapt, FunctionKind kind = FunctionKind.NormalFunction)
     {
         var shared = new SharedFunctionInfo

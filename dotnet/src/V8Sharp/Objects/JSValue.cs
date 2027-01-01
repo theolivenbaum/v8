@@ -104,7 +104,11 @@ public readonly struct JSValue : IEquatable<JSValue>
     internal static void StoreReference(ref JSValue slot, JSValue value) => slot = value;
     /// <summary>Adds to a slot that always holds a number (a call count).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void Increment(ref JSValue slot, int by) => slot = FromNumber(slot._num + by);
+    internal static void Increment(ref JSValue slot, int by)
+    {
+        long sum = (long)(int)slot._v + 2L * by;
+        slot = (slot._v & 1) != 0 && sum == (int)sum ? new((uint)(int)sum) : FromNumber(slot._num + by);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsIdenticalTo(in JSValue other) => _v == other._v || (_v & other._v & 1) == 0 && NativeValue.SameNumber(_v, other._v);

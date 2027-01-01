@@ -124,12 +124,12 @@ static class Skeleton
         b.Append("namespace V8Sharp.Objects { static class Dispatch {\npublic static string ToString(HeapObject x) { if (x.Ptr == 0) return \"null\"; ");
         foreach (var x in heap.Where(static x => x.GetMembers("ToString").Any(static m => m.IsOverride)).OrderByDescending(Depth)) b.Append($"if (Ref.Is<{Name(x)}>(x)) return Ref.Up<HeapObject, {Name(x)}>(x).ToString__impl(); ");
         b.Append("return \"?\"; }\n");
-        b.Append($"public const uint ArrayType = {heap.Count + 1};\npublic static readonly global::System.Type[] Types = new global::System.Type[" + (heap.Count + 3) + "];\npublic static readonly int[] Sizes = new int[" + (heap.Count + 3) + "];\n");
-        b.Append("/// <summary>Offsets of the fields that live in the table of managed references: negative for the boxed ones.</summary>\npublic static readonly int[][] Managed = new int[" + (heap.Count + 3) + "][];\n");
-        b.Append("/// <summary>Offsets of references, negative where the word may be something else.</summary>\npublic static readonly short[][] Pointers = new short[" + (heap.Count + 3) + "][];\n");
-        b.Append("/// <summary>Offsets of slots whose .NET object can hold references.</summary>\npublic static readonly short[][] Traced = new short[" + (heap.Count + 3) + "][];\n");
+        b.Append($"public const uint ArrayType = {heap.Count + 1};\npublic static readonly global::System.Type[] Types = new global::System.Type[" + (heap.Count + 4) + "];\npublic static readonly int[] Sizes = new int[" + (heap.Count + 4) + "];\n");
+        b.Append("/// <summary>Offsets of the fields that live in the table of managed references: negative for the boxed ones.</summary>\npublic static readonly int[][] Managed = new int[" + (heap.Count + 4) + "][];\n");
+        b.Append("/// <summary>Offsets of references, negative where the word may be something else.</summary>\npublic static readonly short[][] Pointers = new short[" + (heap.Count + 4) + "][];\n");
+        b.Append("/// <summary>Offsets of slots whose .NET object can hold references.</summary>\npublic static readonly short[][] Traced = new short[" + (heap.Count + 4) + "][];\n");
         b.Append("static void Check<T>(int n) { int size = global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>(); if (size != n) throw new global::System.InvalidOperationException($\"layout: {typeof(T)} has {size} bytes, not {n}\"); }\n");
-        b.Append("static Dispatch() {\nTypes[ArrayType] = typeof(HeapArray<>); Managed[ArrayType] = []; Types[ArrayType + 1] = typeof(HeapArray<double>); Managed[ArrayType + 1] = []; Pointers[ArrayType + 1] = []; Traced[ArrayType + 1] = [];\n");
+        b.Append("static Dispatch() {\nTypes[ArrayType] = typeof(HeapArray<>); Managed[ArrayType] = []; Types[ArrayType + 1] = typeof(HeapArray<double>); Managed[ArrayType + 1] = []; Pointers[ArrayType + 1] = []; Traced[ArrayType + 1] = []; Types[ArrayType + 2] = typeof(HeapArray<PropertyDetails>); Managed[ArrayType + 2] = []; Pointers[ArrayType + 2] = []; Traced[ArrayType + 2] = []; Check<PropertyDetails>(4);\n");
         foreach (var (name, n) in e.Assumed) b.Append($"Check<{name}>({n});\n");
         foreach (var x in heap)
         {

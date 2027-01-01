@@ -34,7 +34,7 @@ public static unsafe partial class Ref
     /// <summary>Stop a runaway script before it takes the machine's memory.</summary>
     const int kMaxPages = (int)((5L << 29) >> kPageBits);
     /// <summary>The type number of a hole between objects: its size follows the header.</summary>
-    static uint FreeType => Dispatch.ArrayType + 2;
+    static uint FreeType => Dispatch.ArrayType + 3;
     const int kMediumObject = 2048, kMaxRegular = kPageSize / 4, kMinSpan = 256;
 
     static readonly Lock s_lock = new();
@@ -404,7 +404,7 @@ if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
     {
         uint type = *(ushort*)(s_base + p);
         if (type == FreeType) return *(uint*)(s_base + p + 4);
-        if (type == Dispatch.ArrayType) return (HeapArray<uint>.kData + *(uint*)(s_base + p + 4) * 4 + 7) & ~7u;
+        if (type == Dispatch.ArrayType || type == Dispatch.ArrayType + 2) return (HeapArray<uint>.kData + *(uint*)(s_base + p + 4) * 4 + 7) & ~7u;
         if (type == Dispatch.ArrayType + 1) return HeapArray<uint>.kData + *(uint*)(s_base + p + 4) * 8;
         if (type != 0) return ((uint)Dispatch.Sizes[type] + 7) & ~7u;
         // Not allocated yet: the rest of somebody's area.
