@@ -33,9 +33,8 @@ public static unsafe partial class Ref
     const int kPageBits = 18, kPageSize = 1 << kPageBits, kPages = 1 << (32 - kPageBits);
     /// <summary>Stop a runaway script before it takes the machine's memory.</summary>
     const int kMaxPages = (int)((5L << 29) >> kPageBits);
-    const uint kMark = 1u << 16;
     /// <summary>The type number of a hole between objects: its size follows the header.</summary>
-    static uint FreeType => Dispatch.ArrayType + 1;
+    static uint FreeType => Dispatch.ArrayType + 2;
     const int kMediumObject = 2048, kMaxRegular = kPageSize / 4, kMinSpan = 256;
 
     static readonly Lock s_lock = new();
@@ -53,10 +52,13 @@ public static unsafe partial class Ref
     static long s_allocated, s_limit = kMinLimit;
     const long kMinLimit = 48 << 20;
 
+    /// <summary>The allocation area while one thread uses the heap (thread statics cost a call each); t_top and t_end afterwards.</summary>
+    static uint s_top, s_end, s_areaEnd;
+    static bool s_shared;
     [ThreadStatic] static uint t_top, t_end;
     [ThreadStatic] static uint t_open;                      // the number of this thread's area in s_open, or 0
     static readonly List<WeakReference<Thread>> s_threads = [];
-    [ThreadStatic] static bool t_known;
+    [ThreadStatic] static bool t_known, t_first;
     [ThreadStatic] static nint t_stackBase;
 
     /// <summary>How many collections have run.</summary>
@@ -71,6 +73,16 @@ public static unsafe partial class Ref
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint Allocate(uint type, int size)
+    {
+        uint top = s_top, end = top + (((uint)size + 7) & ~7u);
+        if (end > s_end) return AllocateInThread(type, size);
+        s_top = end;
+        *(uint*)(s_base + top) = type;
+        return top;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static uint AllocateInThread(uint type, int size)
     {
         uint top = t_top, end = top + (((uint)size + 7) & ~7u);
         if (end > t_end) return AllocateSlow(type, size);
@@ -102,6 +114,8 @@ public static unsafe partial class Ref
                 *(uint*)(s_base + p) = type;
                 return p;
             }
+            // The first thread's area, if it was in the globals.
+            if (t_first && s_areaEnd != 0) { (t_top, t_end) = (s_top, s_areaEnd); s_top = s_end = s_areaEnd = 0; }
             uint end = s_stress > 0 && t_open != 0 ? s_open[t_open].End : t_end;
             if (t_top + (uint)size > end)
             {
@@ -115,7 +129,9 @@ public static unsafe partial class Ref
             t_top += (uint)size;
             t_end = s_stress > 0 ? t_top : end;             // under stress every allocation comes here
             *(uint*)(s_base + top) = type;
-            if (s_watch != 0 && s_watch >= top && s_watch < t_top) Console.Error.WriteLine($"[{top:x} {Name(top)} at collection {Collections}]\n{new System.Diagnostics.StackTrace()}");
+            uint next = t_top;
+            if (t_first && !s_shared && s_stress == 0) { (s_top, s_areaEnd, s_end) = (t_top, t_end, t_end); t_top = t_end = 0; }
+            if (s_watch != 0 && s_watch >= top && s_watch < next) Console.Error.WriteLine($"[{top:x} {Name(top)} at collection {Collections}]\n{new System.Diagnostics.StackTrace()}");
             return top;
         }
     }
@@ -206,7 +222,11 @@ public static unsafe partial class Ref
         t_known = true;
         Platform.GetStackBounds(out _, out byte* high);
         t_stackBase = (nint)high;
-        lock (s_lock) s_threads.Add(new(Thread.CurrentThread));
+        lock (s_lock)
+        {
+            if (s_threads.Count == 0) t_first = true; else { s_shared = true; s_end = 0; }
+            s_threads.Add(new(Thread.CurrentThread));
+        }
     }
 
     // ---- What .NET objects hold ------------------------------------------------------------------------
@@ -220,7 +240,7 @@ public static unsafe partial class Ref
     /// <summary>A .NET object that holds references: a root for as long as it lives.</summary>
     public static T Track<T>(T x) where T : class?
     {
-        if (x is not null) lock (s_new) s_new.Add(x);
+        if (x is not null && x is not Array { Length: 0 }) lock (s_new) s_new.Add(x);
         return x;
     }
 
@@ -250,7 +270,7 @@ public static unsafe partial class Ref
     // ---- Collection ------------------------------------------------------------------------------------
 
     static readonly Stack<uint> s_work = new();
-    static ulong* s_starts;                                 // per page a bit for the start of each object
+    static ulong* s_starts, s_marks;                        // a bit per 8 bytes: an object starts there, and was reached
     static readonly int[] s_startsEpoch = new int[kPages], s_pageMarked = new int[kPages]; // the collection that last built the bits, or marked something there
     static FieldInfo[]? s_statics;
 
@@ -266,7 +286,13 @@ public static unsafe partial class Ref
         }
         long start = System.Diagnostics.Stopwatch.GetTimestamp(), before = s_allocated;
         Collections++;
-        if (s_starts == null) s_starts = (ulong*)Platform.Reserve((ulong)kPages * kPageSize / 64, 1 << 16);
+        if (s_starts == null)
+        {
+            s_starts = (ulong*)Platform.Reserve((ulong)kPages * kPageSize / 64, 1 << 16);
+            s_marks = (ulong*)Platform.Reserve((ulong)kPages * kPageSize / 64, 1 << 16);
+        }
+        Platform.Commit((byte*)s_marks, (ulong)s_pageCount * (kPageSize / 64));
+        Unsafe.InitBlock(s_marks, 0, (uint)s_pageCount * (kPageSize / 64));
 
         MarkRoots();
         double marked = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
@@ -278,16 +304,19 @@ public static unsafe partial class Ref
         double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         CollectionMs += ms;
         if (s_trace) Console.Error.WriteLine($"[gc {Collections}: {before >> 10} KB allocated, {live >> 10} KB live, {ms:F1} ms (mark {marked:F1}), tracked {s_tracked.Count}, slots {s_slotCount - s_freeSlotCount}]");
+if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
         return true;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static void Mark(uint p)
     {
-        ref uint header = ref *(uint*)(s_base + p);
-        if ((header & kMark) != 0 || p < kPageSize) return;
+        if (p < kPageSize) return;
+        ref ulong marks = ref s_marks[p >> 9];
+        ulong bit = 1UL << (int)(p >> 3 & 63);
+        if ((marks & bit) != 0) return;
         if (s_stress > 0) CheckObject(p);
-        header |= kMark;
+        marks |= bit;
         s_pageMarked[p >> kPageBits] = Collections;
         s_work.Push(p);
     }
@@ -295,13 +324,13 @@ public static unsafe partial class Ref
     static uint s_holder;                                   // for the message
     static void CheckObject(uint p)
     {
-        uint type = *(uint*)(s_base + p);
-        if (type != 0 && type <= Dispatch.ArrayType && s_pageKind[p >> kPageBits] != 0) return;
+        uint type = *(ushort*)(s_base + p);
+        if (type != 0 && type < FreeType && s_pageKind[p >> kPageBits] != 0) return;
         string holder = s_holder == 0 ? "a root" : Name(s_holder);
         if (s_holder != 0) { uint* w = (uint*)(s_base + s_holder); for (int i = 0; i < 12; i++) holder += $" {w[i]:x}{(w[i] == p ? "<--" : "")}"; }
         throw new InvalidOperationException($"V8Sharp: {holder} refers to freed memory at {p:x} ({type:x})");
     }
-    static string Name(uint p) { uint type = *(ushort*)(s_base + p); return type == Dispatch.ArrayType ? "array" : type < Dispatch.ArrayType ? Dispatch.Types[type].ToString() : "free"; }
+    static string Name(uint p) { uint type = *(ushort*)(s_base + p); return type == Dispatch.ArrayType ? "array" : type < FreeType ? Dispatch.Types[type].ToString() : "free"; }
 
     /// <summary>The word of a value or a reference.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -344,6 +373,7 @@ public static unsafe partial class Ref
         uint type = *(ushort*)(s_base + p);
         if (type == FreeType) return *(uint*)(s_base + p + 4);
         if (type == Dispatch.ArrayType) return (HeapArray<uint>.kData + *(uint*)(s_base + p + 4) * 4 + 7) & ~7u;
+        if (type == Dispatch.ArrayType + 1) return HeapArray<uint>.kData + *(uint*)(s_base + p + 4) * 8;
         if (type != 0) return ((uint)Dispatch.Sizes[type] + 7) & ~7u;
         // Not allocated yet: the rest of somebody's area.
         if (p >= s_mediumTop && p < s_mediumEnd) return s_mediumEnd - p;
@@ -351,6 +381,15 @@ public static unsafe partial class Ref
         uint end = uint.MaxValue;
         foreach (Span32 x in s_open.Values) if (p >= x.Start && p < x.End) end = Math.Min(end, x.End);
         return end != uint.MaxValue ? end - p : throw new InvalidOperationException($"V8Sharp: no object at {p:x}, after {Before(p)}");
+    }
+
+    /// <summary>What is alive, by type: for the trace.</summary>
+    static string Histogram()
+    {
+        var counts = new int[FreeType];
+        for (uint p = kPageSize; p < (uint)s_pageCount << kPageBits; p += 512)
+            for (ulong w = s_marks[p >> 9]; w != 0; w &= w - 1) counts[*(ushort*)(s_base + p + (uint)BitOperations.TrailingZeroCount(w) * 8)]++;
+        return string.Join("\n", counts.Select(static (n, t) => (n, t)).OrderByDescending(static x => x.n).Take(14).Select(static x => $"  {x.n} {(x.t == Dispatch.ArrayType ? "array" : Dispatch.Types[x.t]?.Name)}"));
     }
 
     static string Before(uint p)
@@ -366,14 +405,18 @@ public static unsafe partial class Ref
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var (array, used) in s_registerStacks)
         {
-            *(uint*)(s_base + array) |= kMark;              // (not through the work list: most of it is unused)
+            s_marks[array >> 9] |= 1UL << (int)(array >> 3 & 63); // (not through the work list: most of it is unused)
             uint* p = (uint*)(s_base + array + HeapArray<uint>.kData), end = p + Math.Min(used() + 256, *(int*)(s_base + array + 4));
             for (; p < end; p++) if ((*p & 1) == 0) MarkCandidate(*p);
         }
         foreach (uint p in s_permanent) Mark(p);
         foreach (FieldInfo f in s_statics!) TraceObject(f.GetValue(null));
         double statics = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
-        foreach (object x in s_new) { s_tracked.Add(GCHandle.Alloc(x, GCHandleType.Weak)); TraceObject(x); }
+        // Most of what is new was a helper on the stack: let .NET say which are gone.
+        bool many = s_new.Count > 1000;
+        foreach (object x in s_new) { s_tracked.Add(GCHandle.Alloc(x, GCHandleType.Weak)); if (!many) TraceObject(x); }
+        s_new.Clear();
+        if (many) GC.Collect(1, GCCollectionMode.Forced, blocking: true);
         int kept = 0;
         for (int i = 0; i < s_tracked.Count; i++)
         {
@@ -384,7 +427,7 @@ public static unsafe partial class Ref
         }
         s_tracked.RemoveRange(kept, s_tracked.Count - kept);
         foreach (object x in s_newBoxes) TraceObject(x);
-        s_new.Clear(); s_newBoxes.Clear();
+        s_newBoxes.Clear();
         double tracked = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
         Platform.IterateStack(&ScanStack);
         if (s_trace) Console.Error.WriteLine($"statics {statics:F2} tracked {tracked:F2} stack {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2}");
@@ -403,7 +446,7 @@ public static unsafe partial class Ref
     }
 
     /// <summary>Whether the object was reached; valid between marking and sweeping.</summary>
-    internal static bool IsMarked(uint p) => p < kPageSize || (*(uint*)(s_base + p) & kMark) != 0;
+    internal static bool IsMarked(uint p) => p < kPageSize || (s_marks[p >> 9] >> (int)(p >> 3 & 63) & 1) != 0;
     /// <summary>Marks what an ephemeron's value holds.</summary>
     internal static bool TraceValue(object? x) { int n = s_work.Count; TraceObject(x); return s_work.Count > n; }
 
@@ -523,34 +566,47 @@ public static unsafe partial class Ref
         long live = 0;
         s_spans.Clear(); s_bigSpans.Clear();
         SweepSlots();
-        foreach (Span32 x in s_open.Values) s_pageMarked[x.Start >> kPageBits] = Collections;
-        if (s_mediumTop < s_mediumEnd) s_pageMarked[s_mediumTop >> kPageBits] = Collections;
-        // The holes at the end of the open areas belong to their threads, so they are not among the spans.
+        // The unused ends of the open areas are not holes; those pages are walked object by object.
+        var open = new HashSet<uint>();
+        foreach (Span32 x in s_open.Values) open.Add(x.Start >> kPageBits);
+        if (s_mediumTop < s_mediumEnd) open.Add(s_mediumTop >> kPageBits);
         for (uint page = (uint)s_pageCount - 1; page > 0; page--)
         {
             if (s_pageKind[page] != 1) continue;
-            if (s_pageMarked[page] != Collections) { s_pageKind[page] = 0; s_freePages++; continue; }
             uint start = page << kPageBits, end = start + kPageSize, hole = start;
-            bool used = false;
-            for (uint p = start; p < end;)
+            if (open.Contains(page))
             {
-                uint header = *(uint*)(s_base + p), type = header & 0xFFFF, size = SizeAt(p);
-                if ((header & kMark) != 0 || type == 0)
+                for (uint p = start; p < end;)
                 {
-                    if (type != 0) { *(uint*)(s_base + p) = header & ~kMark; live += size; }
-                    used = true;
-                    Hole(hole, p);
-                    hole = p + size;
+                    uint size = SizeAt(p);
+                    bool unused = *(ushort*)(s_base + p) == 0;
+                    if (unused || IsMarked(p))
+                    {
+                        if (!unused) live += size;
+                        Hole(hole, p);
+                        hole = p + size;
+                    }
+                    p += size;
                 }
-                p += size;
             }
-            if (!used) { s_pageKind[page] = 0; s_freePages++; continue; }
+            else
+            {
+                if (s_pageMarked[page] != Collections) { s_pageKind[page] = 0; s_freePages++; continue; }
+                ulong* marks = s_marks + (start >> 9);
+                for (uint word = 0; word < kPageSize / 512; word++)
+                    for (ulong w = marks[word]; w != 0; w &= w - 1)
+                    {
+                        uint p = start + (word << 9) + (uint)BitOperations.TrailingZeroCount(w) * 8, size = SizeAt(p);
+                        live += size;
+                        if (p > hole) Hole(hole, p);
+                        hole = p + size;
+                    }
+            }
             Hole(hole, end);
         }
         foreach (var (p, size) in s_large)
         {
-            ref uint header = ref *(uint*)(s_base + p);
-            if ((header & kMark) != 0) { header &= ~kMark; live += size; continue; }
+            if (IsMarked(p)) { live += size; continue; }
             int page = (int)(p >> kPageBits), n = (int)((size + kPageSize - 1) >> kPageBits);
             s_pageKind.AsSpan(page, n).Clear();
             s_freePages += n;
@@ -580,7 +636,7 @@ public static unsafe partial class Ref
         for (int slot = s_slotCount; slot > 0; slot--)
         {
             ref uint owner = ref s_slotOwners[slot >> kSlotBits][slot & ((1 << kSlotBits) - 1)];
-            if (owner == 0 || (*(uint*)(s_base + owner) & kMark) != 0) continue;
+            if (owner == 0 || IsMarked(owner)) continue;
             owner = 0;
             Slot(slot) = null;
             if (s_freeSlotCount == s_freeSlots.Length) Array.Resize(ref s_freeSlots, s_freeSlots.Length * 2);

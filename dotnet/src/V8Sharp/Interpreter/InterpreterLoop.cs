@@ -1089,7 +1089,11 @@ public static partial class InterpreterExecution
                     }
 #endif
                     // Also numbers whose feedback changes (AddSlow updates it).
+#if V8SHARP_NATIVE_HEAP
+                    acc = NumberOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#else
                     acc = AddSlow<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#endif
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     goto starLookahead;
                 }
@@ -1122,7 +1126,11 @@ public static partial class InterpreterExecution
                     }
 #endif
                     // Also numbers whose feedback changes (BinaryOp updates it).
+#if V8SHARP_NATIVE_HEAP
+                    acc = NumberOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#else
                     acc = BinaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#endif
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     goto starLookahead;
                 }
@@ -1156,7 +1164,11 @@ public static partial class InterpreterExecution
                     }
 #endif
                     // Also numbers whose feedback changes (BinaryOp updates it).
+#if V8SHARP_NATIVE_HEAP
+                    acc = NumberOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#else
                     acc = BinaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#endif
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     goto starLookahead;
                 }
@@ -1175,7 +1187,11 @@ public static partial class InterpreterExecution
                         }
                     }
 #endif
+#if V8SHARP_NATIVE_HEAP
+                    acc = NumberOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#else
                     acc = BinaryOp<TS>(st.Isolate, ref st, ref fpSlot, ref ip, acc);
+#endif
                     ip = ref Unsafe.Add(ref ip, 2 + S);
                     continue;
                 case Bytecode.BitwiseOr:

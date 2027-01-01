@@ -42,7 +42,7 @@ sealed class Engine
     }
 
     /// <summary>An array whose elements are values or heap references: a HeapArray&lt;T&gt; of the native heap.</summary>
-    public bool IsHeapArray(ITypeSymbol? t) => t is IArrayTypeSymbol { Rank: 1, ElementType: var x } && (IsValue(x) || IsHeapType(x) || IsHeapArray(x) || x is ITypeParameterSymbol p && IsHeapLike(p));
+    public bool IsHeapArray(ITypeSymbol? t) => t is IArrayTypeSymbol { Rank: 1, ElementType: var x } && (x.SpecialType == SpecialType.System_Double || IsValue(x) || IsHeapType(x) || IsHeapArray(x) || x is ITypeParameterSymbol p && IsHeapLike(p));
 
     /// <summary>A type parameter that stands for heap objects.</summary>
     public bool IsHeapLike(ITypeParameterSymbol p) => p.ConstraintTypes.Any(IsHeapType);
@@ -64,7 +64,7 @@ sealed class Engine
         _ => false,
     };
 
-    // ---- Layout: a header word (type number, collector bits), then the fields of the base, then a class's own. ----
+    // ---- Layout: a header word (type number, instance type), then the fields of the base, then a class's own. ----
 
     public readonly record struct Slot(int Offset, bool Managed, int Size);
     readonly Dictionary<ISymbol, Slot> _slots = new(SymbolEqualityComparer.Default);
@@ -94,11 +94,12 @@ sealed class Engine
                 var m = Measure(type);
                 (int size, int align) = m ?? (4, 4);
                 if (m is not null && !IsHeapType(type)) Assumed[Skeleton.Name(type)] = size;
+                if (member.Name == "InstanceType" && SymbolEqualityComparer.Default.Equals(t, HeapObject)) { _slots[member] = new Slot(2, false, 2); continue; } // in the header word
                 offset = (offset + align - 1) / align * align;
                 _slots[member] = new Slot(offset, m is null, size);
                 offset += size;
             }
-            _sizes[t] = t.Name == "NumberTag" ? 24 : offset;   // (a heap number has its double at 16: NativeValue)
+            _sizes[t] = t.Name == "NumberTag" ? 16 : offset;   // (a heap number has its double at 8: NativeValue)
             foreach (var d in all.Where(x => SymbolEqualityComparer.Default.Equals(x.BaseType, t)).OrderBy(static x => x.ToDisplayString(), StringComparer.Ordinal)) Number(d);
             _numbers[t] = (first, next);
         }

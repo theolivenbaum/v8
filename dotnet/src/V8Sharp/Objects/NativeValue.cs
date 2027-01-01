@@ -12,5 +12,7 @@ static class NativeValue
     public static uint NewNumber(double d) => throw new NotSupportedException();
     public static bool IsHeapNumber(uint v) => throw new NotSupportedException();
     public static bool SameNumber(uint a, uint b) => throw new NotSupportedException();
+    public static bool TryDouble(uint v, out double d) => throw new NotSupportedException();
+    public static JSValue Number(double d) => throw new NotSupportedException();
 }
 #endif

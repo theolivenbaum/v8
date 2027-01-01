@@ -1,13 +1,13 @@
 // The 32-bit value format on the native heap: see Objects/JSValue.cs. 0 is undefined, an odd word a Smi
 // (the integer above the low bit), an even one a reference. A heap number has the type number of
-// NumberTag and its double at offset 16, so the engine's tests against the tag are type tests here.
+// NumberTag and its double at offset 8, so the engine's tests against the tag are type tests here.
 using System.Runtime.CompilerServices;
 
 namespace V8Sharp.Objects;
 
 static class NativeValue
 {
-    const int kValue = 16;
+    const int kValue = 8;
 
     /// <summary>The object whose tests say "number", for a Smi, which has none.</summary>
     public const uint kTag = Ref.kFirstPage;
@@ -36,10 +36,33 @@ static class NativeValue
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static uint NewNumber(double d)
     {
-        uint p = Ref.Allocate(TypeNumber, kValue + 8);
-        Ref.At<InstanceType>(p, 8) = InstanceType.HeapNumberType;
+        uint p = Ref.Allocate(TypeNumber | (uint)InstanceType.HeapNumberType << 16, kValue + 8);
         Ref.At<double>(p, kValue) = d;
         return p;
+    }
+
+    /// <summary>The number of a value, without a call.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryDouble(uint v, out double d)
+    {
+        if ((v & 1) != 0) { d = (int)v >> 1; return true; }
+        if (v != 0 && Ref.At<ushort>(v, 0) == TypeNumber) { d = Ref.At<double>(v, kValue); return true; }
+        d = 0;
+        return false;
+    }
+
+    /// <summary>The value of a double, allocated inline. An integer in range that is not -0 is a Smi, as everywhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static JSValue Number(double d)
+    {
+        int i = double.ConvertToIntegerNative<int>(d);
+        uint v = (uint)i << 1 | 1;
+        if (i != d || (int)v >> 1 != i || i == 0 && BitConverter.DoubleToInt64Bits(d) != 0)
+        {
+            v = Ref.Allocate(TypeNumber | (uint)InstanceType.HeapNumberType << 16, kValue + 8);
+            Ref.At<double>(v, kValue) = d;
+        }
+        return Unsafe.BitCast<uint, JSValue>(v);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -57,7 +80,6 @@ static class NativeValue
     /// <summary>Makes the tag object; the heap calls it before anything else is allocated.</summary>
     public static unsafe void Initialize(byte* tag)
     {
-        *(uint*)tag = TypeNumber;
-        *(InstanceType*)(tag + 8) = InstanceType.HeapNumberType;
+        *(uint*)tag = TypeNumber | (uint)InstanceType.HeapNumberType << 16;
     }
 }

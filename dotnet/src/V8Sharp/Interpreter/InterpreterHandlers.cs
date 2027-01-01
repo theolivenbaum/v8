@@ -464,7 +464,7 @@ public static partial class InterpreterExecution
         else if (elements.AsFixedDoubleArray() is { } doubleArray)
         {
             double[] data = doubleArray._data;
-            if ((uint)index < (uint)data.Length && !FixedDoubleArray.IsHoleBits(data[index])) return JSValue.FromNumber(data[index]);
+            if ((uint)index < (uint)data.Length && !FixedDoubleArray.IsHoleBits(data[index])) return NativeValue.Number(data[index]);
         }
         return InterpreterInlineCalls.NotHandled;
     }
@@ -911,6 +911,23 @@ public static partial class InterpreterExecution
         }
         return InterpreterOps.AddSlow(isolate, lhs, acc, ref Unsafe.Add(ref ip, 1 + S));
     }
+
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>
+    /// Add, Sub, Mul and Div of numbers that are not both Smis, when the feedback says "any number" already.
+    /// It calls nothing on its way, unlike the handlers it leaves the rest to.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static JSValue NumberOp<TS>(Isolate isolate, ref InterpreterState st, ref JSValue fp, ref byte ip, JSValue acc)
+        where TS : struct, IOperandScale
+    {
+        JSValue lhs = Reg<TS>(ref fp, ref ip, 1);
+        if (NativeValue.TryDouble(lhs._v, out double a) && NativeValue.TryDouble(acc._v, out double b) &&
+            InterpreterOps.IsNumberFeedbackSaturated(Unsafe.Add(ref ip, 1 + Scale<TS>())) && ip != (byte)Bytecode.Mod)
+            return NativeValue.Number(ip == (byte)Bytecode.Add ? a + b : ip == (byte)Bytecode.Mul ? a * b : ip == (byte)Bytecode.Sub ? a - b : a / b);
+        return ip == (byte)Bytecode.Add ? AddSlow<TS>(isolate, ref st, ref fp, ref ip, acc) : BinaryOp<TS>(isolate, ref st, ref fp, ref ip, acc);
+    }
+#endif
 
     /// <summary>The binary operators with a register operand (Sub and Mul when an operand is not a number).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]

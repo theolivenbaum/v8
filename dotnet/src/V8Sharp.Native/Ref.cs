@@ -115,7 +115,7 @@ public static unsafe partial class Ref
         int size = Dispatch.Sizes[type];
         int[] managed = Dispatch.Managed[type];
         uint to = Allocate(type, size);
-        new ReadOnlySpan<byte>(s_base + from + 4, size - 4).CopyTo(new Span<byte>(s_base + to + 4, size - 4));
+        new ReadOnlySpan<byte>(s_base + from + 2, size - 2).CopyTo(new Span<byte>(s_base + to + 2, size - 2));
         foreach (int at in managed)
         {
             int old = At<int>(to, Math.Abs(at));
