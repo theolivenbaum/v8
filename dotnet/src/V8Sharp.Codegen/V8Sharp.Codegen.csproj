@@ -14,6 +14,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="V8Sharp" />
     <InternalsVisibleTo Include="V8Sharp.Tests" />
+    <InternalsVisibleTo Include="V8Sharp.NativeHeap" />
   </ItemGroup>
 
 </Project>

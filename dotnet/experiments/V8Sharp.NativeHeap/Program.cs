@@ -1,0 +1,58 @@
+// V8Sharp.NativeHeap [--jit] [--stress N] [--nursery MB] [--runs N] file.js: runs the file, then its run() function.
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using V8Sharp.Common;
+
+namespace V8Sharp.NativeHeap;
+
+static unsafe class Program
+{
+    static int Main(string[] args)
+    {
+        int result = 0;
+        var t = new Thread(() => result = Start(args), 64 << 20);
+        t.Start(); t.Join();
+        return result;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Start(string[] args) { ulong marker = 0; return Run(args, (byte*)(&marker + 1)); }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Run(string[] args, byte* stackBase)
+    {
+        int Option(string name, int fallback) => Array.IndexOf(args, name) is >= 0 and var i ? int.Parse(args[i + 1]) : fallback;
+        int runs = Option("--runs", 50);
+        Isolate isolate = Isolate.New(new FlagList());
+        using var scope = isolate.Enter();
+        FunctionInfo.Isolate = isolate;
+        Heap.Init(Option("--nursery", 16), stackBase);
+        Runtime.Init();
+        Jit.Enabled = args.Contains("--jit");
+        Heap.Stress = Option("--stress", 0);
+        string file = args[^1];
+        var script = V8Sharp.Codegen.Compiler.CompileScript(isolate, isolate.Factory.NewStringFromUtf16(File.ReadAllText(file)), isolate.Factory.NewStringFromUtf16(file));
+        uint* r = Heap.JsStackTop;
+        Heap.JsStackTop += 2;
+        r[0] = JSObj.NewFunction(FunctionInfo.For(script.Shared), Odd.Undefined, Map.Function);
+        r[1] = Odd.Undefined;
+        Runtime.Call(r[0], r + 1, 1);
+        uint name = Str.Intern("run");
+        r[0] = Runtime.Globals.ContainsKey(name) ? Runtime.LoadGlobal(name) : Runtime.GetNamed(Runtime.LoadGlobal(Str.Intern("globalThis")), name);
+        var times = new List<double>();
+        string? first = null;
+        for (int i = 0; i < runs; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            uint v = Runtime.Call(r[0], r + 1, 1);
+            times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            string s = Runtime.Describe(v);
+            first ??= s;
+            if (s != first) { Console.WriteLine($"WRONG: run {i} gave {s}, the first {first}"); return 1; }
+            if (Heap.Stress > 0) Heap.Verify();
+        }
+        var warm = times.Skip(times.Count / 2).Order().ToList();
+        Console.WriteLine(FormattableString.Invariant($"{Path.GetFileName(file)}: {first}  median {warm[warm.Count / 2]:f3} ms, first {times[0]:f1} ms, scavenges {Heap.Scavenges}, majors {Heap.Majors}, pinned {Heap.PinnedObjects}, gc {Heap.GcMs / runs:f2} ms/run"));
+        return 0;
+    }
+}
