@@ -78,6 +78,13 @@ public static unsafe partial class Ref
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ref T Managed<T>(uint p, int offset) => ref Unsafe.As<object?, T>(ref SlotOf(p, offset));
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Read<T>(uint p, int offset) where T : class
+    {
+        int slot = At<int>(p, offset);
+        return slot == 0 ? null! : Unsafe.As<T>(Slot(slot)!);
+    }
+
     /// <summary>A field whose type is a struct with .NET references in it.</summary>
     public static ref T Boxed<T>(uint p, int offset)
     {

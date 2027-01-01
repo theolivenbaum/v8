@@ -532,11 +532,11 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
     public override SyntaxNode? Visit(SyntaxNode? n)
     {
         if (n is not ExpressionSyntax x) return base.Visit(n);
+        if (x is IdentifierNameSyntax or MemberAccessExpressionSyntax && ManagedRead(x) is { } read) return read;
         if (Tracked(x) is { } held)
         {
             Rule("track");
-            string heldName = Skeleton.Name(held).Replace("global::System.WeakReference<", "global::V8Sharp.Objects.HeapWeakReference<").Replace("global::System.Runtime.CompilerServices.ConditionalWeakTable<", "global::V8Sharp.Objects.EphemeronTable<");
-            return Parse($"{R}Track<{heldName}>({base.Visit(x)!.WithoutTrivia()})", x);
+                        return Parse($"{R}Track<{Held(held)}>({base.Visit(x)!.WithoutTrivia()})", x);
         }
         if (x is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression } b && IsObject(b.Left) && IsObject(b.Right)) { Rule("object identity"); return Parse($"{(b.IsKind(SyntaxKind.NotEqualsExpression) ? "!" : "")}{R}SameObject({V(b.Left)}, {V(b.Right)})", b); }
         if (x is InvocationExpressionSyntax { ArgumentList.Arguments: [var l, var r] } c && model.GetSymbolInfo(c).Symbol is { Name: "ReferenceEquals", ContainingType.SpecialType: SpecialType.System_Object } && (IsObject(l.Expression) || IsObject(r.Expression))) { Rule("object identity"); return Parse($"{R}SameObject({V(l.Expression)}, {V(r.Expression)})", c); }
@@ -560,6 +560,33 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         }
         return base.Visit(n);
     }
+
+    /// <summary>The value of a field of a .NET reference type: unlike a reference to the field, it needs no slot while the field is null.</summary>
+    ExpressionSyntax? ManagedRead(ExpressionSyntax x)
+    {
+        if (x.Parent is MemberAccessExpressionSyntax of && of.Name == x || x.Parent is NameColonSyntax or NameEqualsSyntax or QualifiedNameSyntax or MemberBindingExpressionSyntax || InUntypedCode(x)) return null;
+        if (model.GetSymbolInfo(x).Symbol is not { IsStatic: false } s || s is not (IFieldSymbol or IPropertySymbol) || s.ContainingType is not { } t || !e.IsHeapType(t)) return null;
+        if (e.Fields(t).FirstOrDefault(f => SymbolEqualityComparer.Default.Equals(f.Member, s.OriginalDefinition)) is not { Member: not null, Type.IsReferenceType: true } field || !e.SlotOf(field.Member).Managed) return null;
+        if (s is IPropertySymbol && Skeleton.IsVirtual(s)) return null;
+        SyntaxNode at = x;
+        while (at.Parent is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax) at = at.Parent;
+        if (at.Parent is AssignmentExpressionSyntax a && a.Left == at || at.Parent is ArgumentSyntax { RefKindKeyword.RawKind: not 0 } or RefExpressionSyntax) return null;
+        string on;
+        if (x is MemberAccessExpressionSyntax m)
+        {
+            if (m.Expression is BaseExpressionSyntax || model.GetTypeInfo(m.Expression).Type is ITypeParameterSymbol) return null;
+            if (m.Expression.DescendantNodesAndSelf().Any(b => b is MemberBindingExpressionSyntax or ElementBindingExpressionSyntax && !b.Ancestors().TakeWhile(q => q != m).Any(static q => q is ConditionalAccessExpressionSyntax))) return null;
+            on = $"({V(m.Expression)}).Ptr";
+        }
+        else if (x.Ancestors().TakeWhile(static n => n is not MemberDeclarationSyntax).Any(n => n is InitializerExpressionSyntax { RawKind: (int)SyntaxKind.ObjectInitializerExpression } i && i.Expressions.Any(q => q.Span.Contains(x.Span) && q is AssignmentExpressionSyntax b && b.Left == x))) return null;
+        else on = "Ptr";
+        Rule("read of a .NET field");
+        return Parse($"{R}Read<{Held(field.Type)}>({on}, {e.SlotOf(field.Member).Offset})", x);
+    }
+    /// <summary>A .NET type's name with the weak containers of the native heap in it.</summary>
+    string Held(ITypeSymbol t) => t is INamedTypeSymbol { IsGenericType: true } n && !e.Holds(t) ? Skeleton.Name(t)
+        : Skeleton.Name(t).Replace("global::System.WeakReference<", "global::V8Sharp.Objects.HeapWeakReference<").Replace("global::System.Runtime.CompilerServices.ConditionalWeakTable<", "global::V8Sharp.Objects.EphemeronTable<");
+    static bool InUntypedCode(SyntaxNode x) => x.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "nameof" } } };
 
     /// <summary>
     /// Whether the expression makes a .NET object that holds references, which the collector has to know:
