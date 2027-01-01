@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- The compiler of the SDK that builds it: no package, and the same language version as the engine's build. -->
+    <Roslyn>$(NetCoreTargetingPackRoot)/../sdk/$(NETCoreSdkVersion)/Roslyn/bincore</Roslyn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(Roslyn)/Microsoft.CodeAnalysis.dll" />
+    <Reference Include="$(Roslyn)/Microsoft.CodeAnalysis.CSharp.dll" />
+  </ItemGroup>
+</Project>

@@ -35,7 +35,7 @@ static unsafe class Heap
     public const int kMaxRegular = 128 << 10;
     const int kPages = 1 << (32 - kPageBits);
 
-    public static readonly byte* Base = Reserve();
+    public static readonly byte* Base = Platform.Reserve(1UL << 32, 1UL << 32);
     public static readonly Roots* R = (Roots*)NativeMemory.AllocZeroed(Jit.kStubTable + 1024);
 
     static readonly int[] s_owner = new int[kPages];        // page -> first page of its object run, 0 = free
@@ -56,7 +56,6 @@ static unsafe class Heap
     static byte* s_stackBase;
     public static byte* StackBase => s_stackBase;
     public static ulong RealStackLimit => (ulong)s_stackBase - (4 << 20);
-    static delegate* unmanaged<nint, void> s_scanTrampoline;
 
     public static int Scavenges, Majors, PinnedObjects;
     public static double GcMs;
@@ -65,15 +64,6 @@ static unsafe class Heap
     public static bool StressMajor;
     static int s_stressCount;
 
-    [DllImport("libc", SetLastError = true)] static extern nint mmap(nint addr, nuint length, int prot, int flags, int fd, nint offset);
-
-    static byte* Reserve()
-    {
-        nint p = mmap(0, unchecked((nuint)(8L << 30)), 3, 0x4022 /* PRIVATE | ANONYMOUS | NORESERVE */, -1, 0);
-        if (p == -1) throw new OutOfMemoryException("cage");
-        return (byte*)((p + 0xFFFFFFFF) & ~0xFFFFFFFFL);
-    }
-
     public static void Init(int nurseryMb, byte* stackBase)
     {
         s_stackBase = stackBase;
@@ -81,15 +71,6 @@ static unsafe class Heap
         s_nursery = new int[nurseryMb * 1024 * 1024 / kPageSize];
         for (int i = 0; i < s_nursery.Length; i++) s_nursery[i] = NewPage(kYoung);
         SetYoungPage(0);
-        // PushAllRegistersAndIterateStack (src/heap/base/asm/x64): callee-saved
-        // registers go to the stack, where the scan sees them.
-        var a = new Assembler();
-        foreach (var r in new[] { Register.rbp, Register.rbx, Register.r12, Register.r13, Register.r14, Register.r15 }) a.Pushq(r);
-        a.Movq(Register.rsi, Register.rsp); a.Movq(Register.rax, Register.rdi); a.Movq(Register.rdi, Register.rsi);
-        a.Subq(Register.rsp, 8); a.Call(Register.rax); a.Addq(Register.rsp, 8);
-        foreach (var r in new[] { Register.r15, Register.r14, Register.r13, Register.r12, Register.rbx, Register.rbp }) a.Popq(r);
-        a.Ret();
-        s_scanTrampoline = (delegate* unmanaged<nint, void>)ExecutableMemory.Add(a.Code);
     }
 
     // ---- Words ---------------------------------------------------------------------------------------------------
@@ -153,6 +134,7 @@ static unsafe class Heap
         if (s_nextPage > kPages) throw new OutOfMemoryException("heap");
         for (int i = 0; i < n; i++) s_owner[first + i] = first;
         byte* p = Base + ((long)first << kPageBits);
+        Platform.Commit(p, (ulong)n << kPageBits);
         uint at = ((uint)first << kPageBits) + kHeader;
         *(uint*)p = kLarge | kOld; *(uint*)(p + kEnd) = at + (uint)bytes; *(uint*)(p + kDirty) = 1;
         s_large.Add(first);
@@ -181,6 +163,7 @@ static unsafe class Heap
         if (page >= kPages) throw new OutOfMemoryException("heap");
         s_owner[page] = page;
         byte* p = Base + ((long)page << kPageBits);
+        Platform.Commit(p, kPageSize);
         Unsafe.InitBlock(p, 0, kHeader);
         *(uint*)p = flags;
         *(uint*)(p + kEnd) = ((uint)page << kPageBits) + kHeader;
@@ -268,7 +251,7 @@ static unsafe class Heap
     {
         s_candidates.Clear();
         s_scanAll = all;
-        s_scanTrampoline((nint)(delegate* unmanaged<nint, void>)&ScanStack);
+        Platform.IterateStack(&ScanStack);
         s_candidates.Sort();
     }
 

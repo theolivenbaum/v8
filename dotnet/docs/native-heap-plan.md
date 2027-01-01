@@ -1,6 +1,6 @@
 # Plan: moving V8Sharp to its own heap
 
-Status: proposed. No engine code has been changed for it.
+Status: approved, all stages. In progress: stage 0.
 
 `experiments/V8Sharp.NativeHeap` showed that a JavaScript heap of our own, with x64 code generated
 directly against it, runs acorn at the speed of V8's full JIT (3.4x V8Sharp today) and esprima about
@@ -141,15 +141,35 @@ change), `ArrayBuffer`, weak collections, `WeakRef` and `FinalizationRegistry` (
 - **Host API.** A C# program cannot keep a raw value, because the collector would not see it. It gets a
   handle, scoped or persistent. This breaks existing host code. The shell, the test runner and the
   benchmark tool move first and show what the API needs.
-- **Platforms.** The heap and interpreter need a small machine-code helper to spill registers for the stack
-  scan, and the compiler needs a backend per architecture. Today there is only x64 on Linux. Windows on x64
-  needs its calling convention and stack bounds. arm64 would start with the interpreter only.
+- **Platforms.** Full test runs and tuning on every target below. The portable design itself is not left to
+  this stage (see "Platforms").
 - **Done when** each supported platform passes the suites.
 
 ### Stage 6: switch
 
 The new engine becomes the default. The old object layer, the IL tiers and the build switch are removed
 after one release in which both can be selected.
+
+## Platforms
+
+Decided: Linux, Windows and macOS, each on x64 and arm64. What that asks of the earlier stages:
+
+| Part | Needed per platform | From stage |
+|---|---|---|
+| Reserving the cage, committing and releasing pages | `mmap` or `VirtualAlloc`; page size from the OS (16 KB on Apple silicon) | 0 |
+| Stack bounds of the current thread | pthread calls, or `GetCurrentThreadStackLimits` | 0 |
+| Spilling registers for the stack scan | a few instructions each for x64 System V, x64 Windows and arm64 | 0 |
+| Executable memory | `MAP_JIT` and per-thread write protection on Apple silicon; instruction cache flush on arm64 | 2 |
+| Compiler backend | x64 (both calling conventions) and arm64, behind one macro-assembler interface | 3 |
+
+- The interpreter is C# and runs everywhere. A platform without a finished compiler backend uses it.
+- Sharing values with a compiler thread uses acquire and release operations. Code that only works because
+  of x64's memory order is a bug.
+- `V8Sharp.Codegen/Platform.cs` has the first four rows for all six targets. Only Linux has run: x64 natively, and
+  arm64 under qemu with the experiment's interpreter and .NET's tiered compilation off. With tiering on,
+  programs of this size crash under qemu, today's engine included, so that needs real arm64 hardware.
+- Only Linux on x64 can be tested in the development container. The other five need CI machines, and
+  are not called supported before their suites have run there.
 
 ## Rules for every stage
 
@@ -168,11 +188,10 @@ after one release in which both can be selected.
 - **Two object layers** have to be maintained from stage 2 to stage 6. Each engine fix is checked on both.
 - **Memory** is limited to 4 GB of JavaScript objects per process. Array buffers and wasm memories do not count.
 
-## Decisions needed
+## Decisions
 
-1. **Before stage 1:** is ending safe C# in the core acceptable? Stages 1 to 6 only make sense if it is.
-2. **Before stage 2:** is a period with two object layers acceptable?
-3. **Before stage 5:** which platforms matter, and who uses the host API today?
+All stages were approved together, which accepts unsafe code in the core and two object layers until stage 6.
+The platforms are decided (above). Still open, before stage 5: who uses the host API today?
 
 ## What is not known yet
 

@@ -1,4 +1,5 @@
 // V8Sharp.NativeHeap [--jit] [--stress N] [--nursery MB] [--runs N] [--terminate MS] file.js: runs the file, then its run() function.
+using V8Sharp.Codegen;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using V8Sharp.Common;
@@ -15,10 +16,8 @@ static unsafe class Program
         return result;
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    static int Start(string[] args) { ulong marker = 0; return Run(args, (byte*)(&marker + 1)); }
+    static int Start(string[] args) { Platform.GetStackBounds(out _, out byte* stackBase); return Run(args, stackBase); }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
     static int Run(string[] args, byte* stackBase)
     {
         int Option(string name, int fallback) => Array.IndexOf(args, name) is >= 0 and var i ? int.Parse(args[i + 1]) : fallback;
@@ -30,7 +29,7 @@ static unsafe class Program
         Runtime.Init();
         Jit.Init();
         Jit.Trace = args.Contains("--trace");
-        Jit.Enabled = args.Contains("--jit");
+        Jit.Enabled = Jit.Supported && args.Contains("--jit");
         Heap.Stress = Option("--stress", 0);
         Heap.StressMajor = args.Contains("--major");
         string file = args[^1];

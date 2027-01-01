@@ -40,6 +40,9 @@ static unsafe class Jit
     static Exception? s_pending;
     static int s_depth;
 
+    /// <summary>The compiler, its stubs and the regular expression backend generate x64 code with the System V convention.</summary>
+    public static bool Supported => !OperatingSystem.IsWindows() && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64;
+
     public static void Init()
     {
         HelperAddress = (nint)(delegate* unmanaged<uint, uint, uint, int, uint>)&Helper;
@@ -49,6 +52,7 @@ static unsafe class Jit
         NewGenericAddress = (nint)(delegate* unmanaged<uint, ulong*, int, uint>)&NewGeneric;
         NaN = Heap.AllocPermanent(Num.kSize);
         Heap.At(NaN, 0) = Map.HeapNumber; Unsafe.WriteUnaligned(Heap.Address(NaN) + Num.kValue, double.NaN);
+        if (!Supported) return;
         Reg[] saved = [Reg.rbp, Reg.rbx, Reg.r12, Reg.r13, Reg.r14, Reg.r15];
 
         // JSEntry(code, function, arguments, count)
