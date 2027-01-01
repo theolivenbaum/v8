@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The engine and its shell over the native heap: generated from src/V8Sharp and src/V8Sharp.D8 by
+       tools/V8Sharp.NativeTranslator (run tools/V8Sharp.NativeTranslator/build-native.sh), plus Ref.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- The name the engine's own libraries open their internals to. -->
+    <AssemblyName>V8Sharp</AssemblyName>
+    <RootNamespace>V8Sharp</RootNamespace>
+    <!-- Object references are offsets into memory the .NET collector does not manage. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS0108;CS0109;CS0162;CS0164;CS0168;CS0219;CS0414;CS0649;CS0660;CS0661;CS8073;CS86;CS87;CS8600;CS8601;CS8602;CS8603;CS8604;CS8605;CS8618;CS8619;CS8620;CS8621;CS8622;CS8625;CS8629;CS8632;CS8634;CS8714;CS8765;CS8767;CS0436;CS0472;CS0183;CS0184;CS8981;CS9113</NoWarn>
+    <Generated>$(MSBuildThisFileDirectory)../../artifacts/native-engine</Generated>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Generated)/**/*.cs" />
+    <ProjectReference Include="../V8Sharp.Base/V8Sharp.Base.csproj" />
+    <ProjectReference Include="../V8Sharp.Parsing/V8Sharp.Parsing.csproj" />
+    <ProjectReference Include="../V8Sharp.RegExp/V8Sharp.RegExp.csproj" />
+    <ProjectReference Include="../V8Sharp.Wasm/V8Sharp.Wasm.csproj" />
+    <ProjectReference Include="../V8Sharp.Codegen/V8Sharp.Codegen.csproj" />
+  </ItemGroup>
+</Project>

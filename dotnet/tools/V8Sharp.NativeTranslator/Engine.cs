@@ -15,7 +15,9 @@ sealed class Engine
         Source = Path.Combine(dotnet, "src/V8Sharp");
         var options = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.None, preprocessorSymbols: ["NET11_0", "NET11_0_OR_GREATER", "NET10_0_OR_GREATER", "RELEASE"]);
         string obj = Path.Combine(Source, "obj") + "/", bin = Path.Combine(Source, "bin") + "/";
+        string shell = Path.Combine(dotnet, "src/V8Sharp.D8");
         var files = Directory.EnumerateFiles(Source, "*.cs", SearchOption.AllDirectories).Where(f => !f.StartsWith(obj) && !f.StartsWith(bin))
+            .Concat(Directory.EnumerateFiles(shell, "*.cs"))
             .Concat(Directory.EnumerateFiles(Path.Combine(obj, "Release/net11.0"), "*.cs")).Order(StringComparer.Ordinal);
         var trees = files.AsParallel().AsOrdered().Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), options, f)).ToArray();
         string framework = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
@@ -26,6 +28,7 @@ sealed class Engine
             nullableContextOptions: NullableContextOptions.Enable, allowUnsafe: true, concurrentBuild: true));
         HeapObject = Compilation.GetTypeByMetadataName("V8Sharp.Objects.HeapObject")!;
         Value = Compilation.GetTypeByMetadataName("V8Sharp.Objects.JSValue")!;
+        LayOut();
     }
 
     /// <summary>A class that becomes an object of the native heap.</summary>
@@ -54,6 +57,76 @@ sealed class Engine
             (n.TypeKind == TypeKind.Struct && n.SpecialType == SpecialType.None && n.GetMembers().OfType<IFieldSymbol>().Any(f => !f.IsStatic && Holds(f.Type, depth + 1))),
         _ => false,
     };
+
+    // ---- Layout: a header word (type number, collector bits), then the fields of the base, then a class's own. ----
+
+    public readonly record struct Slot(int Offset, bool Managed, int Size);
+    readonly Dictionary<ISymbol, Slot> _slots = new(SymbolEqualityComparer.Default);
+    readonly Dictionary<INamedTypeSymbol, int> _sizes = new(SymbolEqualityComparer.Default);
+    readonly Dictionary<INamedTypeSymbol, (int First, int Last)> _numbers = new(SymbolEqualityComparer.Default);
+    /// <summary>Sizes the layout assumes, for the generated start-up check.</summary>
+    public readonly Dictionary<string, int> Assumed = [];
+
+    /// <summary>The field behind an automatic property, or the field itself, with its place.</summary>
+    public Slot SlotOf(ISymbol member) => _slots[member];
+    public int SizeOf(INamedTypeSymbol t) => _sizes[t];
+    public (int First, int Last) NumberOf(INamedTypeSymbol t) => _numbers[t];
+    public IEnumerable<(ISymbol Member, ITypeSymbol Type)> Fields(INamedTypeSymbol t) => t.GetMembers().OfType<IFieldSymbol>().Where(static f => !f.IsStatic && !f.IsConst)
+        .Select(static f => (f.AssociatedSymbol ?? f, f.Type));
+
+    public void LayOut()
+    {
+        var all = Types().Where(IsHeapType).ToList();
+        int next = 0;
+        void Number(INamedTypeSymbol t)
+        {
+            int first = ++next;
+            int offset = t.BaseType is { } b && IsHeapType(b) ? _sizes[b] : 4;
+            // Widest first, as the CLR does, so that small fields fill one hole.
+            foreach (var (member, type) in Fields(t).OrderByDescending(f => Measure(f.Type)?.Align ?? 4))
+            {
+                var m = Measure(type);
+                (int size, int align) = m ?? (4, 4);
+                if (m is not null && !IsHeapType(type)) Assumed[Skeleton.Name(type)] = size;
+                offset = (offset + align - 1) / align * align;
+                _slots[member] = new Slot(offset, m is null, size);
+                offset += size;
+            }
+            _sizes[t] = offset;
+            foreach (var d in all.Where(x => SymbolEqualityComparer.Default.Equals(x.BaseType, t)).OrderBy(static x => x.ToDisplayString(), StringComparer.Ordinal)) Number(d);
+            _numbers[t] = (first, next);
+        }
+        Number(HeapObject);
+    }
+
+    /// <summary>Size and alignment of a type without references the .NET collector must see; null for the others.</summary>
+    (int Size, int Align)? Measure(ITypeSymbol t)
+    {
+        int basic = t.SpecialType switch
+        {
+            SpecialType.System_Boolean or SpecialType.System_Byte or SpecialType.System_SByte => 1,
+            SpecialType.System_Char or SpecialType.System_Int16 or SpecialType.System_UInt16 => 2,
+            SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single => 4,
+            SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double or SpecialType.System_IntPtr or SpecialType.System_UIntPtr => 8,
+            _ => 0,
+        };
+        if (basic != 0) return (basic, basic);
+        if (IsHeapType(t) || t is ITypeParameterSymbol p && IsHeapLike(p)) return (4, 4);
+        if (t is not INamedTypeSymbol { IsValueType: true } n) return null;
+        if (n.EnumUnderlyingType is { } u) return Measure(u);
+        if (n.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T) return Measure(n.TypeArguments[0]) is { } of ? (of.Size + of.Align, of.Align) : null;
+        if (!n.Locations.Any(static l => l.IsInSource)) return null;
+        int size = 0, align = 1;
+        foreach (var f in n.GetMembers().OfType<IFieldSymbol>().Where(static f => !f.IsStatic))
+        {
+            if (Measure(f.Type) is not { } m) return null;
+            size = (size + m.Align - 1) / m.Align * m.Align + m.Size;
+            align = Math.Max(align, m.Align);
+        }
+        size = (Math.Max(size, 1) + align - 1) / align * align;
+        if (n.GetAttributes().FirstOrDefault(static a => a.AttributeClass?.Name == "InlineArrayAttribute") is { } inline) size *= (int)inline.ConstructorArguments[0].Value!;
+        return (size, align);
+    }
 
     public IEnumerable<INamedTypeSymbol> Types()
     {

@@ -26,6 +26,16 @@ static class Skeleton
     };
     static string Mark(Engine e, ITypeSymbol t) => t.NullableAnnotation == NullableAnnotation.Annotated && t.IsReferenceType && !e.IsHeapType(t) ? "?" : "";
 
+    public static IMethodSymbol? Primary(INamedTypeSymbol t) => t.InstanceConstructors.FirstOrDefault(static c => c.DeclaringSyntaxReferences.Any(static r => r.GetSyntax() is ClassDeclarationSyntax));
+    static string Kind(RefKind k) => k switch { RefKind.Ref => "ref ", RefKind.Out => "out ", RefKind.In or RefKind.RefReadOnlyParameter => "in ", _ => "" };
+    static string Default(Engine e, IParameterSymbol p) => !p.HasExplicitDefaultValue ? "" : " = " + (p.ExplicitDefaultValue switch { null => "default", bool v => v ? "true" : "false", string v => SymbolDisplay.FormatLiteral(v, true), char v => SymbolDisplay.FormatLiteral(v, true), var v => $"({Spell(e, p.Type)})({SymbolDisplay.FormatPrimitive(v, false, false)})" });
+    public static string Parameters(Engine e, IMethodSymbol m) => string.Join(", ", m.Parameters.Select(p => (p.IsParams ? "params " : "") + Kind(p.RefKind) + Spell(e, p.Type) + " " + Id(p.Name) + Default(e, p)));
+    public static string Arguments(IMethodSymbol m) => string.Join(", ", m.Parameters.Select(static p => Kind(p.RefKind) + Id(p.Name)));
+    /// <summary>The calls that run the field initializers of every part of a class.</summary>
+    public static string Initializers(INamedTypeSymbol t) => string.Concat(t.DeclaringSyntaxReferences.Select((_, i) => $"__f{i}({(Primary(t) is { } p ? Arguments(p) : "")}); "));
+    /// <summary>A member called through a dispatch on the object's type: its bodies are named M__impl.</summary>
+    public static bool IsVirtual(ISymbol m) => !m.IsStatic && (m.IsVirtual || m.IsAbstract || m.IsOverride);
+
     static string Id(string name) => SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
     static string Signature(ISymbol s) => s switch
     {
@@ -48,24 +58,75 @@ static class Skeleton
             foreach (var c in outer) b.Append(c.IsStatic ? "static " : "").Append(c.IsValueType && c.IsReadOnly ? "readonly " : "").Append("partial ").Append(e.IsHeapType(c) || c.IsValueType ? "struct " : "class ").Append(c.Name).Append(" {\n");
             string self = Id(t.Name);
             b.Append($"partial struct {self} : global::V8Sharp.Objects.IHeapRef<{self}> {{\n");
-            b.Append($"public uint Ptr; public bool IsNull => Ptr == 0; uint global::V8Sharp.Objects.IHeapRef<{self}>.Ptr {{ get => Ptr; set => Ptr = value; }}\n");
+            var (first, last) = e.NumberOf(t);
+            b.Append($"public uint Ptr; uint global::V8Sharp.Objects.IHeapRef.Address => Ptr; uint global::V8Sharp.Objects.IHeapRef<{self}>.Ptr => Ptr;\n");
+            b.Append($"static uint global::V8Sharp.Objects.IHeapRef<{self}>.First => {first}; static uint global::V8Sharp.Objects.IHeapRef<{self}>.Count => {last - first}; static int global::V8Sharp.Objects.IHeapRef<{self}>.Size => {e.SizeOf(t)};\n");
+            foreach (IMethodSymbol k in t.InstanceConstructors)
+            {
+                b.Append($"public {self}({Parameters(e, k)}) {{ Ptr = global::V8Sharp.Objects.Ref.Allocate({first}, {e.SizeOf(t)}); __init({Arguments(k)}); }}\n");
+                // For a struct, `new T()` would be a null reference, not a call with the default arguments.
+                if (k.Parameters.Length > 0 && k.Parameters.All(static p => p.HasExplicitDefaultValue || p.IsParams) && t.InstanceConstructors.All(static o => o.Parameters.Length > 0))
+                    b.Append($"public {self}() {{ Ptr = global::V8Sharp.Objects.Ref.Allocate({first}, {e.SizeOf(t)}); __init(); }}\n");
+                if (k.IsImplicitlyDeclared) b.Append($"internal void __init() {{ {Initializers(t)}{(bases.Count > 0 ? $"(({Name(bases[0])})this).__init();" : "")} }}\n");
+            }
+            b.Append("public override string ToString() => global::V8Sharp.Objects.Dispatch.ToString(global::V8Sharp.Objects.Ref.Up<" + self + ", global::V8Sharp.Objects.HeapObject>(this));\n");
+            foreach (ISymbol m in t.GetMembers().Where(static m => m is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol && !m.IsStatic && (m.IsVirtual || m.IsAbstract))) Dispatcher(e, b, t, m);
             b.Append($"public static bool operator ==({self} a, {self} b) => a.Ptr == b.Ptr; public static bool operator !=({self} a, {self} b) => a.Ptr != b.Ptr;\n");
-            b.Append($"public override bool Equals(object? o) => o is {self} x && x.Ptr == Ptr; public override int GetHashCode() => (int)Ptr;\n");
-            if (bases.Count > 0) b.Append($"public static implicit operator global::V8Sharp.Objects.JSValue({self} x) => throw null!;\n");
+            b.Append($"public override bool Equals(object? o) => o is global::V8Sharp.Objects.IHeapRef x && x.Address == Ptr; public override int GetHashCode() => (int)Ptr;\n");
+            if (bases.Count > 0) b.Append($"public static implicit operator global::V8Sharp.Objects.JSValue({self} x) => (global::V8Sharp.Objects.JSValue)global::V8Sharp.Objects.Ref.Up<{self}, global::V8Sharp.Objects.HeapObject>(x);\n");
             foreach (var x in bases)
-                b.Append($"public static implicit operator {Name(x)}({self} x) => new() {{ Ptr = x.Ptr }}; public static explicit operator {self}({Name(x)} x) => new() {{ Ptr = x.Ptr }};\n");
-            var seen = new HashSet<string>(t.GetMembers().Select(Signature));
+                b.Append($"public static implicit operator {Name(x)}({self} x) => global::V8Sharp.Objects.Ref.Up<{self}, {Name(x)}>(x); public static explicit operator {self}({Name(x)} x) => global::V8Sharp.Objects.Ref.Up<{Name(x)}, {self}>(x);\n");
+            var seen = new HashSet<string>(t.GetMembers().Where(static m => !m.IsOverride).Select(Signature));
             foreach (var x in bases)
                 foreach (ISymbol m in x.GetMembers())
                 {
-                    if (m.IsImplicitlyDeclared || m is IMethodSymbol { MethodKind: not MethodKind.Ordinary } || m is INamedTypeSymbol || m.DeclaredAccessibility == Accessibility.Private || m.Name is "ToString" or "Equals" or "GetHashCode" || !seen.Add(Signature(m)) || m.Name == t.Name) continue;
+                    if (m.IsImplicitlyDeclared || m.IsOverride || m is IMethodSymbol { MethodKind: not MethodKind.Ordinary } || m is INamedTypeSymbol || m.DeclaredAccessibility == Accessibility.Private || m.Name is "ToString" or "Equals" or "GetHashCode" || !seen.Add(Signature(m)) || m.Name == t.Name) continue;
                     // C# prefers an applicable method of the derived class, whatever the base declares.
                     if (m is IMethodSymbol { IsStatic: true } s && t.GetMembers(m.Name).Any(o => o is IMethodSymbol { IsStatic: true } q && q.Parameters.Length == s.Parameters.Length)) continue;
                     Forward(e, b, x, m);
                 }
             b.Append("}\n"); foreach (var _ in outer) b.Append("}\n"); b.Append("}\n");
         }
+        Shared(e, b);
         return b.ToString();
+    }
+
+    /// <summary>A virtual member: the most derived body for the object's type number.</summary>
+    static void Dispatcher(Engine e, StringBuilder b, INamedTypeSymbol t, ISymbol m)
+    {
+        var bodies = e.Types().Where(x => e.IsHeapType(x)).SelectMany(x => x.GetMembers(m.Name).Where(o => o.IsOverride && Signature(o) == Signature(m) && Under(x, t)).Select(o => x)).OrderByDescending(Depth).ToList();
+        string args = m is IMethodSymbol f ? "(" + Arguments(f) + ")" : "", to = "global::V8Sharp.Objects.Ref.";
+        string body = string.Concat(bodies.Select(x => $"if ({to}Is<{Name(x)}>(this)) return {to}Up<{Name(t)}, {Name(x)}>(this).{m.Name}__impl{args}; "));
+        if (m is IMethodSymbol g)
+        {
+            if (g.ReturnsVoid) body = body.Replace("return ", "{ ").Replace("; ", "; return; } ");
+            b.Append($"internal {(g.ReturnsVoid ? "void" : Spell(e, g.ReturnType))} {m.Name}({Parameters(e, g)}) {{ {body}{(g.ReturnsVoid ? "" : "return ")}{m.Name}__impl{args}; }}\n");
+        }
+        else b.Append($"internal {Spell(e, ((IPropertySymbol)m).Type)} {m.Name} {{ get {{ {body}return {m.Name}__impl; }} }}\n");
+    }
+    static bool Under(INamedTypeSymbol x, INamedTypeSymbol t) { for (INamedTypeSymbol? y = x; y is not null; y = y.BaseType) if (SymbolEqualityComparer.Default.Equals(y, t)) return true; return false; }
+    static int Depth(INamedTypeSymbol x) { int n = 0; for (INamedTypeSymbol? y = x; y is not null; y = y.BaseType) n++; return n; }
+
+    static void Shared(Engine e, StringBuilder b)
+    {
+        var heap = e.Types().Where(e.IsHeapType).ToList();
+        b.Append("namespace V8Sharp.Objects { static class Dispatch {\npublic static string ToString(HeapObject x) { if (x.Ptr == 0) return \"null\"; ");
+        foreach (var x in heap.Where(static x => x.GetMembers("ToString").Any(static m => m.IsOverride)).OrderByDescending(Depth)) b.Append($"if (Ref.Is<{Name(x)}>(x)) return Ref.Up<HeapObject, {Name(x)}>(x).ToString__impl(); ");
+        b.Append("return \"?\"; }\n");
+        b.Append("public static readonly global::System.Type[] Types = new global::System.Type[" + (heap.Count + 1) + "];\npublic static readonly int[] Sizes = new int[" + (heap.Count + 1) + "];\n");
+        b.Append("/// <summary>Offsets of the fields that live in the table of managed references: negative for the boxed ones.</summary>\npublic static readonly int[][] Managed = new int[" + (heap.Count + 1) + "][];\n");
+        b.Append("static void Check<T>(int n) { int size = global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>(); if (size != n) throw new global::System.InvalidOperationException($\"layout: {typeof(T)} has {size} bytes, not {n}\"); }\n");
+        b.Append("static Dispatch() {\n");
+        foreach (var (name, n) in e.Assumed) b.Append($"Check<{name}>({n});\n");
+        foreach (var x in heap)
+        {
+            int k = e.NumberOf(x).First;
+            b.Append($"Types[{k}] = typeof({Name(x)}); Sizes[{k}] = {e.SizeOf(x)}; Managed[{k}] = [");
+            for (INamedTypeSymbol? y = x; y is not null && e.IsHeapType(y); y = y.BaseType)
+                foreach (var (m, type) in e.Fields(y)) if (e.SlotOf(m) is { Managed: true } s) b.Append((type.IsReferenceType ? s.Offset : -s.Offset) + ", ");
+            b.Append("];\n");
+        }
+        b.Append("} } }\n");
     }
 
     static void Forward(Engine e, StringBuilder b, INamedTypeSymbol from, ISymbol m)
@@ -88,44 +149,10 @@ static class Skeleton
                 if (p.SetMethod is not null) b.Append($"set {{ var x = {target}; x[{index}] = value; }} ");
                 b.Append("}\n"); break;
             case IMethodSymbol f:
-                static string Kind(RefKind k) => k switch { RefKind.Ref => "ref ", RefKind.Out => "out ", RefKind.In or RefKind.RefReadOnlyParameter => "in ", _ => "" };
                 string type = f.TypeParameters.Length == 0 ? "" : "<" + string.Join(", ", f.TypeParameters.Select(static x => x.Name)) + ">";
                 string where = string.Concat(f.TypeParameters.Select(x => e.IsHeapLike(x) ? $" where {x.Name} : struct, global::V8Sharp.Objects.IHeapRef<{x.Name}>" : x.HasReferenceTypeConstraint ? $" where {x.Name} : class" : ""));
-                string Default(IParameterSymbol p) => !p.HasExplicitDefaultValue ? "" : " = " + (p.ExplicitDefaultValue switch { null => "default", bool v => v ? "true" : "false", string v => SymbolDisplay.FormatLiteral(v, true), char v => SymbolDisplay.FormatLiteral(v, true), var v => $"({Spell(e, p.Type)})({SymbolDisplay.FormatPrimitive(v, false, false)})" });
-                b.Append($"{access}{(f.ReturnsByRef ? "ref " : "")}{(f.ReturnsVoid ? "void" : Spell(e, f.ReturnType))} {Id(f.Name)}{type}({string.Join(", ", f.Parameters.Select(p => (p.IsParams ? "params " : "") + Kind(p.RefKind) + Spell(e, p.Type) + " " + Id(p.Name) + Default(p)))}){where} => {(f.ReturnsByRef ? "ref " : "")}{target}.{Id(f.Name)}{type}({string.Join(", ", f.Parameters.Select(p => Kind(p.RefKind) + Id(p.Name)))});\n");
+                b.Append($"{access}{(f.ReturnsByRef ? "ref " : "")}{(f.ReturnsVoid ? "void" : Spell(e, f.ReturnType))} {Id(f.Name)}{type}({string.Join(", ", f.Parameters.Select(p => (p.IsParams ? "params " : "") + Kind(p.RefKind) + Spell(e, p.Type) + " " + Id(p.Name) + Default(e, p)))}){where} => {(f.ReturnsByRef ? "ref " : "")}{target}.{Id(f.Name)}{type}({string.Join(", ", f.Parameters.Select(p => Kind(p.RefKind) + Id(p.Name)))});\n");
                 break;
         }
     }
-
-    public const string Support = """
-        #pragma warning disable
-        namespace V8Sharp.Objects {
-        public interface IHeapRef<T> where T : struct, IHeapRef<T> { uint Ptr { get; set; } }
-        /// <summary>What C# has operators for when references are classes.</summary>
-        static class Ref {
-            public static ref T Field<T>() => throw null!;
-            public static bool Same(HeapObject a, HeapObject b) => a.Ptr == b.Ptr;
-            public static bool IsNull<T>(T x) where T : struct, IHeapRef<T> => x.Ptr == 0;
-            public static bool Has<T>(T x, out T y) where T : struct, IHeapRef<T> { y = x; return x.Ptr != 0; }
-            public static bool Let<T>(T x, out T y) { y = x; return true; }
-            public static bool Is<T>(HeapObject x) where T : struct, IHeapRef<T> => throw null!;
-            public static bool Is<T>(HeapObject x, out T y) where T : struct, IHeapRef<T> => throw null!;
-            public static T As<T>(HeapObject x) where T : struct, IHeapRef<T> => throw null!;
-            public static B Up<T, B>(T x) where T : struct, IHeapRef<T> where B : struct, IHeapRef<B> => new() { Ptr = x.Ptr };
-            // A reference kept as an object by code that knows no heap types (the parser's AST).
-            public static bool Is<T>(object x) where T : struct, IHeapRef<T> => throw null!;
-            public static bool Is<T>(object x, out T y) where T : struct, IHeapRef<T> => throw null!;
-            public static T As<T>(object x) where T : struct, IHeapRef<T> => throw null!;
-            public static T Unchecked<T>(object x) where T : struct, IHeapRef<T> => throw null!;
-            public static T Cast<T>(HeapObject x) where T : struct, IHeapRef<T> => throw null!;
-            public static T Unchecked<T>(HeapObject x) where T : struct, IHeapRef<T> => throw null!;
-        }
-        public sealed class HeapWeakReference<T>(T target) where T : struct, IHeapRef<T> {
-            public bool TryGetTarget(out T t) => throw null!; public void SetTarget(T t) => throw null!; }
-        public sealed class EphemeronTable<K, V> : global::System.Collections.Generic.IEnumerable<global::System.Collections.Generic.KeyValuePair<K, V>> {
-            public bool TryGetValue(K k, out V v) => throw null!; public void Add(K k, V v) => throw null!; public bool TryAdd(K k, V v) => throw null!; public void AddOrUpdate(K k, V v) => throw null!; public bool Remove(K k) => throw null!; public bool Remove(K k, out V v) => throw null!; public void Clear() => throw null!;
-            public V GetValue(K k, global::System.Func<K, V> f) => throw null!; public V GetOrAdd(K k, global::System.Func<K, V> f) => throw null!; public V GetOrAdd(K k, V v) => throw null!; public V GetOrCreateValue(K k) => throw null!;
-            public global::System.Collections.Generic.IEnumerator<global::System.Collections.Generic.KeyValuePair<K, V>> GetEnumerator() => throw null!; global::System.Collections.IEnumerator global::System.Collections.IEnumerable.GetEnumerator() => throw null!; }
-        }
-        """;
 }

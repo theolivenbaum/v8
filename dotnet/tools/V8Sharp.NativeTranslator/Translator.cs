@@ -21,7 +21,8 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
     bool Heap(ITypeSymbol? t) => e.IsHeapType(t) || t is ITypeParameterSymbol p && e.IsHeapLike(p);
     bool Heap(ExpressionSyntax x) => Heap(model.GetTypeInfo(x).Type);
     ExpressionSyntax V(ExpressionSyntax x) => ((ExpressionSyntax)Visit(x)!).WithoutTrivia();
-    static ExpressionSyntax Parse(string s, SyntaxNode like) => ParseExpression(s).WithTriviaFrom(like);
+    // `::` would start a format inside an interpolated string.
+    static ExpressionSyntax Parse(string s, SyntaxNode like) => ParseExpression(like.Ancestors().Any(static a => a is InterpolationSyntax) ? "(" + s + ")" : s).WithTriviaFrom(like);
 
     // ---- Types and declarations ----
 
@@ -51,11 +52,26 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         }
         Rule("class to struct");
         var c = (ClassDeclarationSyntax)base.VisitClassDeclaration(n)!;
-        var modifiers = c.Modifiers.Where(static m => !m.IsKind(SyntaxKind.AbstractKeyword) && !m.IsKind(SyntaxKind.SealedKeyword) && !m.IsKind(SyntaxKind.PartialKeyword)).Append(Token(SyntaxKind.PartialKeyword).WithTrailingTrivia(Space));
-        // A primary constructor becomes an ordinary one: its parameters would be state of the reference.
+        var modifiers = c.Modifiers.Where(static m => !m.IsKind(SyntaxKind.AbstractKeyword) && !m.IsKind(SyntaxKind.SealedKeyword) && !m.IsKind(SyntaxKind.PartialKeyword) && !m.IsKind(SyntaxKind.PrivateKeyword)).Append(Token(SyntaxKind.PartialKeyword).WithTrailingTrivia(Space));
+        if (t.DeclaredAccessibility == Accessibility.Private) modifiers = modifiers.Prepend(Token(SyntaxKind.InternalKeyword).WithTrailingTrivia(Space)); // the dispatch names it
+        // `new T(...)` allocates, then calls __init: the field initializers (one __f per part of the class),
+        // the base's __init, the body. A primary constructor's parameters are parameters of all of them.
         var members = c.Members;
-        if (c.ParameterList is { } p) members = members.Insert(0, ParseMemberDeclaration($"public {c.Identifier.Text}{p.ToString().ReplaceLineEndings(" ")} {{ }}")!);
-        else if (!t.Constructors.Any(static k => !k.IsStatic && !k.IsImplicitlyDeclared)) { }
+        int part = t.DeclaringSyntaxReferences.ToList().FindIndex(r => r.SyntaxTree == n.SyntaxTree && r.Span == n.Span);
+        IMethodSymbol? primary = Skeleton.Primary(t);
+        var inits = new List<string>();
+        foreach (MemberDeclarationSyntax x in n.Members)
+        {
+            if (x is FieldDeclarationSyntax f && !f.Modifiers.Any(SyntaxKind.StaticKeyword) && !f.Modifiers.Any(SyntaxKind.ConstKeyword))
+                inits.AddRange(f.Declaration.Variables.Where(static v => v.Initializer is not null).Select(v => $"{v.Identifier.Text} = {Visit(v.Initializer!.Value)};"));
+            if (x is PropertyDeclarationSyntax { Initializer: { } i } q && !q.Modifiers.Any(SyntaxKind.StaticKeyword)) inits.Add($"{q.Identifier.Text} = {Visit(i.Value)};");
+        }
+        members = members.Add(ParseMemberDeclaration($"\ninternal void __f{part}({(primary is null ? "" : Skeleton.Parameters(e, primary))}) {{ {string.Join("\n", inits)} }}\n")!);
+        if (n.ParameterList is not null)
+        {
+            string up = e.IsHeapType(t.BaseType) ? $"(({Skeleton.Name(t.BaseType!)})this).__init{(n.BaseList?.Types.FirstOrDefault() is PrimaryConstructorBaseTypeSyntax b ? Visit(b.ArgumentList)!.ToString() : "()")};" : "";
+            members = members.Add(ParseMemberDeclaration($"\ninternal void __init({Skeleton.Parameters(e, primary!)}) {{ {Skeleton.Initializers(t)} {up} }}\n")!);
+        }
         var interfaces = t.Interfaces.Length == 0 ? null : c.BaseList;
         return StructDeclaration(c.AttributeLists, TokenList(modifiers), Token(SyntaxKind.StructKeyword).WithTrailingTrivia(Space), c.Identifier.WithTrailingTrivia(LineFeed), c.TypeParameterList, null,
             interfaces is null ? null : BaseList(SeparatedList<BaseTypeSyntax>(t.Interfaces.Select(static i => SimpleBaseType(ParseTypeName(Skeleton.Name(i)))))), c.ConstraintClauses, c.OpenBraceToken.IsKind(SyntaxKind.None) ? Token(SyntaxKind.OpenBraceToken) : c.OpenBraceToken, members, c.CloseBraceToken.IsKind(SyntaxKind.None) ? Token(SyntaxKind.CloseBraceToken) : c.CloseBraceToken, default).WithTriviaFrom(n);
@@ -77,8 +93,9 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         var m = (MethodDeclarationSyntax)base.VisitMethodDeclaration(n)!;
         if (!InHeapType(n)) return m;
         if (n.Modifiers.Any(SyntaxKind.VirtualKeyword) || n.Modifiers.Any(SyntaxKind.AbstractKeyword)) Hazard(n, "virtual method of a heap type needs a dispatch on the instance type");
-        if (n.Identifier.Text == "ToString") return m;
+        if (n.Identifier.Text == "ToString" && n.ParameterList.Parameters.Count == 0) return m.WithModifiers(TokenList(Token(SyntaxKind.InternalKeyword).WithTrailingTrivia(Space))).WithIdentifier(Identifier("ToString__impl")).WithLeadingTrivia(n.GetLeadingTrivia());
         m = m.WithModifiers(Plain(m.Modifiers));
+        if (Skeleton.IsVirtual(model.GetDeclaredSymbol(n)!)) m = m.WithIdentifier(Identifier(n.Identifier.Text + "__impl").WithTriviaFrom(n.Identifier));
         return m.Body is null && m.ExpressionBody is null && n.Modifiers.Any(SyntaxKind.AbstractKeyword) ? m.WithExpressionBody(Throw).WithSemicolonToken(Semicolon) : m;
     }
 
@@ -89,9 +106,21 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         if (n.Modifiers.Any(SyntaxKind.VirtualKeyword) || n.Modifiers.Any(SyntaxKind.AbstractKeyword)) Hazard(n, "virtual property of a heap type needs a dispatch on the instance type");
         p = p.WithModifiers(Plain(p.Modifiers));
         bool automatic = p.AccessorList is { } l && l.Accessors.All(static a => a.Body is null && a.ExpressionBody is null);
+        IPropertySymbol symbol = model.GetDeclaredSymbol(n)!;
+        if (Skeleton.IsVirtual(symbol))
+        {
+            p = p.WithIdentifier(Identifier(n.Identifier.Text + "__impl").WithTriviaFrom(n.Identifier));
+            if (symbol.IsAbstract) return ParseMemberDeclaration($"internal {p.Type} {p.Identifier.Text} => throw null!;")!.WithTriviaFrom(n);
+        }
         if (!automatic) return p;
         Rule("field of a heap object");
-        return ParseMemberDeclaration($"{string.Concat(p.Modifiers.Where(static t => !t.IsKind(SyntaxKind.RequiredKeyword)).Select(static t => t.Text + " "))}ref {p.Type.ToString()} {p.Identifier.Text} => ref {R}Field<{p.Type.ToString()}>();")!.WithTriviaFrom(n);
+        return ParseMemberDeclaration($"{string.Concat(p.Modifiers.Where(static t => !t.IsKind(SyntaxKind.RequiredKeyword)).Select(static t => t.Text + " "))}ref {p.Type.ToString()} {p.Identifier.Text} => {Place(symbol, p.Type.ToString())};")!.WithTriviaFrom(n);
+    }
+
+    string Place(ISymbol member, string type)
+    {
+        Engine.Slot s = e.SlotOf(member);
+        return $"ref {R}{(!s.Managed ? "At" : (member is IFieldSymbol f ? f.Type : ((IPropertySymbol)member).Type).IsReferenceType ? "Managed" : "Boxed")}<{type}>(Ptr, {s.Offset})";
     }
 
     public override SyntaxNode? VisitFieldDeclaration(FieldDeclarationSyntax n)
@@ -101,13 +130,18 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         Rule("field of a heap object");
         if (f.Declaration.Variables.Count > 1) Hazard(n, "several fields in one declaration");
         string modifiers = string.Concat(Plain(f.Modifiers).Where(static t => t.Kind() is not (SyntaxKind.ReadOnlyKeyword or SyntaxKind.VolatileKeyword)).Select(static t => t.Text + " "));
-        return ParseMemberDeclaration($"{modifiers}ref {f.Declaration.Type} {f.Declaration.Variables[0].Identifier.Text} => ref {R}Field<{f.Declaration.Type}>();")!.WithTriviaFrom(n);
+        return ParseMemberDeclaration($"{modifiers}ref {f.Declaration.Type} {f.Declaration.Variables[0].Identifier.Text} => {Place(model.GetDeclaredSymbol(n.Declaration.Variables[0])!, f.Declaration.Type.ToString())};")!.WithTriviaFrom(n);
     }
 
     public override SyntaxNode? VisitConstructorDeclaration(ConstructorDeclarationSyntax n)
     {
         var c = (ConstructorDeclarationSyntax)base.VisitConstructorDeclaration(n)!;
-        return InHeapType(n) && !n.Modifiers.Any(SyntaxKind.StaticKeyword) ? c.WithInitializer(null).WithModifiers(TokenList(Token(SyntaxKind.PublicKeyword).WithTrailingTrivia(Space))).WithLeadingTrivia(n.GetLeadingTrivia()) : c;
+        if (!InHeapType(n) || n.Modifiers.Any(SyntaxKind.StaticKeyword)) return c;
+        INamedTypeSymbol t = model.GetDeclaredSymbol(n)!.ContainingType;
+        bool same = n.Initializer.IsKind(SyntaxKind.ThisConstructorInitializer);
+        string head = same ? $"__init{c.Initializer!.ArgumentList};" : Skeleton.Initializers(t) + (e.IsHeapType(t.BaseType) ? $" (({Skeleton.Name(t.BaseType!)})this).__init{c.Initializer?.ArgumentList.ToString() ?? "()"};" : "");
+        string body = c.Body is { } b ? b.ToString() : $"{{ {c.ExpressionBody!.Expression}; }}";
+        return ParseMemberDeclaration($"internal void __init({Skeleton.Parameters(e, model.GetDeclaredSymbol(n)!)}) {{ {head}\n{body} }}")!.WithTriviaFrom(n);
     }
 
     public override SyntaxNode? VisitIdentifierName(IdentifierNameSyntax n)
@@ -148,11 +182,19 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
                 Rule("Unsafe.As");
                 return Parse($"{R}Unchecked<{Skeleton.Name(to)}>({V(a[0].Expression)})", n);
             }
+            if (m is { MethodKind: MethodKind.ReducedExtension, ContainingType.Name: "HeapObjectCasts", ReducedFrom: { Parameters: [{ Type.SpecialType: SpecialType.System_Object }] } } && n.Expression is MemberAccessExpressionSyntax { Expression: var cast } && Heap(cast))
+            {
+                Rule("exact cast");
+                return Parse($"{R}AsExact<{Skeleton.Name(m.ReturnType)}>({V(cast)})", n);
+            }
             if (m is { MethodKind: MethodKind.ReducedExtension, ReducedFrom: { } f } && n.Expression is MemberAccessExpressionSyntax { Expression: var self } && Heap(self) && !SymbolEqualityComparer.Default.Equals(f.Parameters[0].Type, model.GetTypeInfo(self).Type))
             {
                 Rule("extension method");
                 return Parse($"{Skeleton.Name(f.ContainingType)}.{((MemberAccessExpressionSyntax)n.Expression).Name}({string.Join(", ", a.Select(x => Visit(x)!.ToString()).Prepend(V(self).ToString()))})", n);
             }
+            if (m is { Name: "MemberwiseClone", ContainingType.SpecialType: SpecialType.System_Object } && InHeap(n)) { Rule("clone"); return Parse($"{R}Clone(this)", n); }
+            if (m is { Name: "GetHashCode", ContainingType.Name: "RuntimeHelpers" } && Heap(a[0].Expression)) { Rule("identity hash"); return Parse($"{R}Hash({V(a[0].Expression)})", n); }
+            if (m is { Name: "GetType", ContainingType.SpecialType: SpecialType.System_Object } && n.Expression is MemberAccessExpressionSyntax { Expression: var typed } && Heap(typed)) { Rule("GetType"); return Parse($"{R}TypeOf({V(typed)})", n); }
             if (m is { Name: "GetType", ContainingType.SpecialType: SpecialType.System_Object } && n.Expression is MemberAccessExpressionSyntax { Expression: var on } && Heap(on)) Hazard(n, "GetType of a heap object");
         }
         return base.VisitInvocationExpression(n);
@@ -174,9 +216,19 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         return base.VisitMemberAccessExpression(n);
     }
 
+    bool InHeap(SyntaxNode n) => n.FirstAncestorOrSelf<ClassDeclarationSyntax>() is { } c && e.IsHeapType(model.GetDeclaredSymbol(c));
+
     public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax n)
     {
-        if (n.IsKind(SyntaxKind.IsExpression) && Heap(model.GetTypeInfo(n.Right).Type) && Heap(n.Left)) { Rule("is"); return Parse($"{R}Is<{Visit(n.Right)}>({V(n.Left)})", n); }
+        // x.GetType() == typeof(T)
+        if (n.RawKind is (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression && n.Left is InvocationExpressionSyntax g && n.Right is TypeOfExpressionSyntax of &&
+            model.GetSymbolInfo(g).Symbol is { Name: "GetType", ContainingType.SpecialType: SpecialType.System_Object } && Heap(model.GetTypeInfo(of.Type).Type) &&
+            (g.Expression is MemberAccessExpressionSyntax { Expression: var x } ? V(x).ToString() : InHeap(n) ? "this" : null) is { } instance)
+        {
+            Rule("exact type");
+            return Parse($"{(n.IsKind(SyntaxKind.NotEqualsExpression) ? "!" : "")}{R}Exact<{Visit(of.Type)}>({instance})", n);
+        }
+        if (n.IsKind(SyntaxKind.IsExpression) && Heap(model.GetTypeInfo(n.Right).Type)) { Rule("is"); return Parse($"{R}Is<{Visit(n.Right)}>({V(n.Left)})", n); }
         if (n.IsKind(SyntaxKind.AsExpression) && Heap(model.GetTypeInfo(n.Right).Type)) { Rule("as"); return Parse($"{R}As<{Visit(n.Right)}>({V(n.Left)})", n); }
         if (n.IsKind(SyntaxKind.CoalesceExpression) && Heap(n.Left))
         {
@@ -215,38 +267,46 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitCastExpression(CastExpressionSyntax n)
     {
-        if (!Heap(model.GetTypeInfo(n.Type).Type) || n.Expression.IsKind(SyntaxKind.NullLiteralExpression) || model.GetTypeInfo(n.Expression).Type is not { } from || !Heap(from)) return base.VisitCastExpression(n);
+        if (n.Expression is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "GetUninitializedObject" } } && Heap(model.GetTypeInfo(n.Type).Type)) return Parse($"{R}New<{Visit(n.Type)}>()", n);
+        if (!Heap(model.GetTypeInfo(n.Type).Type) || n.Expression.IsKind(SyntaxKind.NullLiteralExpression) || model.GetTypeInfo(n.Expression).Type is not { } from || !Heap(from) && !MayBox(from)) return base.VisitCastExpression(n);
         Rule("cast");
         return Parse($"{R}Cast<{Visit(n.Type)}>({V(n.Expression)})", n);
     }
 
+    /// <summary>Whether an expression may be a boxed heap reference: an object, or an interface.</summary>
+    bool MayBox(ITypeSymbol? t) => t is { SpecialType: SpecialType.System_Object } or { TypeKind: TypeKind.Interface };
+    bool NamesHeap(SyntaxNode p) => p.DescendantNodesAndSelf().Any(x => x is TypeSyntax t && (Heap(model.GetTypeInfo(t).Type) || model.GetSymbolInfo(t).Symbol is ITypeSymbol named && Heap(named)));
+
     public override SyntaxNode? VisitIsPatternExpression(IsPatternExpressionSyntax n)
     {
-        if (model.GetTypeInfo(n.Expression).Type is not { } type || !Heap(type)) return base.VisitIsPatternExpression(n);
-        if (Pattern(V(n.Expression).ToString(), Skeleton.Name(type), n.Pattern) is { } s) { Rule("is pattern"); return Parse("(" + s + ")", n); }
+        if (model.GetTypeInfo(n.Expression).Type is not { } type || !Heap(type) && !(MayBox(type) && NamesHeap(n.Pattern))) return base.VisitIsPatternExpression(n);
+        if (Pattern(V(n.Expression).ToString(), type, n.Pattern) is { } s) { Rule("is pattern"); return Parse("(" + s + ")", n); }
         Hazard(n, "pattern on a heap reference: " + n.Pattern.Kind());
         return base.VisitIsPatternExpression(n);
     }
 
-    /// <summary>A pattern on a heap reference as a condition; null when there is no rule.</summary>
-    string? Pattern(string x, string type, PatternSyntax p)
+    /// <summary>A pattern on a heap reference (or an object that may be one) as a condition; null when there is no rule.</summary>
+    string? Pattern(string x, ITypeSymbol type, PatternSyntax p)
     {
+        bool heap = Heap(type);
+        ITypeSymbol? Named(TypeSyntax t) => model.GetTypeInfo(t).Type;
         switch (p)
         {
             case ParenthesizedPatternSyntax q: return Pattern(x, type, q.Pattern);
-            case ConstantPatternSyntax { Expression: LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression } }: return $"{R}IsNull({x})";
-            case ConstantPatternSyntax c when model.GetSymbolInfo(c.Expression).Symbol is INamedTypeSymbol t: return $"{R}Is<{Skeleton.Name(t)}>({x})";
+            case DiscardPatternSyntax: return "true";
+            case ConstantPatternSyntax { Expression: LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression } }: return heap ? $"{R}IsNull({x})" : $"{x} is null";
+            case ConstantPatternSyntax c when model.GetSymbolInfo(c.Expression).Symbol is INamedTypeSymbol t: return Heap(t) ? $"{R}Is<{Skeleton.Name(t)}>({x})" : $"{x} is {Skeleton.Name(t)}";
             case UnaryPatternSyntax { Pattern: var q }: return Pattern(x, type, q) is { } s ? $"!({s})" : null;
             case BinaryPatternSyntax b:
             {
                 string t = Temp();
                 return Pattern(t, type, b.Left) is { } l && Pattern(t, type, b.Right) is { } r ? $"{R}Let({x}, out var {t}) && ({l} {(b.IsKind(SyntaxKind.OrPattern) ? "||" : "&&")} {r})" : null;
             }
-            case TypePatternSyntax t: return $"{R}Is<{Visit(t.Type)}>({x})";
-            case DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax v } d: return $"{R}Is<{Visit(d.Type)}>({x}, out {Visit(d.Type)} {v.Identifier.Text})";
-            case DeclarationPatternSyntax { Designation: DiscardDesignationSyntax } d: return $"{R}Is<{Visit(d.Type)}>({x})";
+            case TypePatternSyntax t when Heap(Named(t.Type)): return $"{R}Is<{Visit(t.Type)}>({x})";
+            case DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax v } d when Heap(Named(d.Type)): return $"{R}Is<{Visit(d.Type)}>({x}, out {Visit(d.Type)} {v.Identifier.Text})";
+            case DeclarationPatternSyntax { Designation: DiscardDesignationSyntax } d when Heap(Named(d.Type)): return $"{R}Is<{Visit(d.Type)}>({x})";
             case VarPatternSyntax { Designation: SingleVariableDesignationSyntax v }: return $"{R}Let({x}, out var {v.Identifier.Text})";
-            case RecursivePatternSyntax { PositionalPatternClause: null } r:
+            case RecursivePatternSyntax { PositionalPatternClause: null } r when r.Type is null ? heap : Heap(Named(r.Type)):
             {
                 string name = r.Designation is SingleVariableDesignationSyntax v ? v.Identifier.Text : Temp();
                 string inner = r.Type is null ? $"{R}Has({x}, out var {name})" : $"{R}Is<{Visit(r.Type)}>({x}, out {Visit(r.Type)} {name})";
@@ -254,30 +314,28 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
                 {
                     if (sub.ExpressionColon is not { } colon) return null;
                     ExpressionSyntax last = colon.Expression;
-                    ISymbol? member = model.GetSymbolInfo(last is MemberAccessExpressionSyntax a ? a.Name : last).Symbol;
-                    ITypeSymbol? t = member switch { IPropertySymbol q => q.Type, IFieldSymbol q => q.Type, _ => null };
-                    if (t is null) return null;
+                    ITypeSymbol? TypeOf(ExpressionSyntax y) => model.GetSymbolInfo(y is MemberAccessExpressionSyntax a ? a.Name : y).Symbol switch { IPropertySymbol q => q.Type, IFieldSymbol q => q.Type, _ => null };
+                    if (TypeOf(last) is not { } t) return null;
                     string value = $"{name}.{last}";
                     // `A.B: p` also asks that A is not null.
                     for (var on = (last as MemberAccessExpressionSyntax)?.Expression; on is not null; on = (on as MemberAccessExpressionSyntax)?.Expression)
                     {
-                        ITypeSymbol? type2 = model.GetSymbolInfo(on is MemberAccessExpressionSyntax c ? c.Name : on).Symbol switch { IPropertySymbol q => q.Type, IFieldSymbol q => q.Type, _ => null };
-                        if (type2 is null) return null;
-                        if (Heap(type2)) value = $"{name}.{last}"; else if (!type2.IsReferenceType) continue;
-                        inner += Heap(type2) ? $" && !{R}IsNull({name}.{on})" : $" && {name}.{on} is not null";
+                        if (TypeOf(on) is not { } outer) return null;
+                        if (Heap(outer)) inner += $" && !{R}IsNull({name}.{on})";
+                        else if (outer.IsReferenceType) inner += $" && {name}.{on} is not null";
                     }
-                    if (!Heap(t)) inner += $" && {value} is {Visit(sub.Pattern)}";
-                    else if (Pattern(value, Skeleton.Name(t), sub.Pattern) is { } q) inner += " && " + q;
+                    if (!Heap(t) && !(MayBox(t) && NamesHeap(sub.Pattern))) inner += $" && {value} is {Visit(sub.Pattern)}";
+                    else if (Pattern(value, t, sub.Pattern) is { } q) inner += " && " + q;
                     else return null;
                 }
                 return inner;
             }
-            default: return null;
+            default: return heap || NamesHeap(p) ? null : $"{x} is {Visit(p)}";
         }
     }
 
     /// <summary>A switch arm on a heap reference: the pattern becomes a condition.</summary>
-    (PatternSyntax, WhenClauseSyntax)? Arm(string type, PatternSyntax p, WhenClauseSyntax? when, SyntaxNode n)
+    (PatternSyntax, WhenClauseSyntax)? Arm(ITypeSymbol type, PatternSyntax p, WhenClauseSyntax? when, SyntaxNode n)
     {
         if (p is DiscardPatternSyntax) return null;
         string t = Temp();
@@ -290,30 +348,30 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitSwitchExpression(SwitchExpressionSyntax n)
     {
-        if (model.GetTypeInfo(n.GoverningExpression).Type is not { } type || !Heap(type)) return base.VisitSwitchExpression(n);
-        var arms = n.Arms.Select(a => Arm(Skeleton.Name(type), a.Pattern, a.WhenClause, a) is ({ } p, { } w)
+        if (model.GetTypeInfo(n.GoverningExpression).Type is not { } type || !Heap(type) && !(MayBox(type) && n.Arms.Any(a => NamesHeap(a.Pattern)))) return base.VisitSwitchExpression(n);
+        var arms = n.Arms.Select(a => Arm(type, a.Pattern, a.WhenClause, a) is ({ } p, { } w)
             ? SwitchExpressionArm(p.WithLeadingTrivia(a.GetLeadingTrivia()), w, a.EqualsGreaterThanToken, (ExpressionSyntax)Visit(a.Expression)!) : (SwitchExpressionArmSyntax)Visit(a)!);
         return n.WithGoverningExpression((ExpressionSyntax)Visit(n.GoverningExpression)!).WithArms(SeparatedList(arms, n.Arms.GetSeparators()));
     }
 
     public override SyntaxNode? VisitSwitchStatement(SwitchStatementSyntax n)
     {
-        if (model.GetTypeInfo(n.Expression).Type is not { } type || !Heap(type)) return base.VisitSwitchStatement(n);
+        if (model.GetTypeInfo(n.Expression).Type is not { } type || !Heap(type) && !(MayBox(type) && n.Sections.Any(x => x.Labels.Any(NamesHeap)))) return base.VisitSwitchStatement(n);
         var sections = n.Sections.Select(s => SwitchSection(List(s.Labels.Select(l =>
         {
             PatternSyntax? p = l switch { CasePatternSwitchLabelSyntax c => c.Pattern, CaseSwitchLabelSyntax c => ConstantPattern(c.Value), _ => null };
             if (l is CaseSwitchLabelSyntax { Value: LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression } })
             {
                 string t = Temp();
-                return CasePatternSwitchLabel(ParsePatternOf("var " + t).WithLeadingTrivia(Space), WhenClause(ParseExpression($" {R}IsNull({t})")).WithLeadingTrivia(Space), Token(SyntaxKind.ColonToken)).WithTriviaFrom(l);
+                return CasePatternSwitchLabel(ParsePatternOf("var " + t).WithLeadingTrivia(Space), WhenClause(ParseExpression(Heap(type) ? $" {R}IsNull({t})" : $" {t} is null")).WithLeadingTrivia(Space), Token(SyntaxKind.ColonToken)).WithTriviaFrom(l);
             }
             if (l is CaseSwitchLabelSyntax { Value: var v } && model.GetSymbolInfo(v).Symbol is INamedTypeSymbol named)
             {
                 string t = Temp();
                 Rule("switch on type");
-                return CasePatternSwitchLabel(ParsePatternOf("var " + t).WithLeadingTrivia(Space), WhenClause(ParseExpression($" {R}Is<{Skeleton.Name(named)}>({t})")).WithLeadingTrivia(Space), Token(SyntaxKind.ColonToken)).WithTriviaFrom(l);
+                return CasePatternSwitchLabel(ParsePatternOf("var " + t).WithLeadingTrivia(Space), WhenClause(ParseExpression(Heap(named) ? $" {R}Is<{Skeleton.Name(named)}>({t})" : $" {t} is {Skeleton.Name(named)}")).WithLeadingTrivia(Space), Token(SyntaxKind.ColonToken)).WithTriviaFrom(l);
             }
-            return p is not null && l is CasePatternSwitchLabelSyntax c2 && Arm(Skeleton.Name(type), p, c2.WhenClause, l) is ({ } q, { } w)
+            return p is not null && l is CasePatternSwitchLabelSyntax c2 && Arm(type, p, c2.WhenClause, l) is ({ } q, { } w)
                 ? CasePatternSwitchLabel(q.WithLeadingTrivia(Space), w, c2.ColonToken).WithTriviaFrom(l) : (SwitchLabelSyntax)Visit(l)!;
         })), List(s.Statements.Select(x => (StatementSyntax)Visit(x)!))));
         return n.WithExpression((ExpressionSyntax)Visit(n.Expression)!).WithSections(List(sections));
@@ -361,23 +419,29 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         return ParseStatement($"{{ var {t} = {V(on)}; {rest}; }}").WithTriviaFrom(n);
     }
 
-    string Sink(ExpressionSyntax x) => x.Parent switch
-    {
-        ArgumentSyntax { Parent.Parent: { } call } => model.GetSymbolInfo(call).Symbol is { } m ? "argument of " + m.ContainingType.Name + "." + m.Name : "argument",
-        InterpolationSyntax => "interpolated string",
-        MemberAccessExpressionSyntax m => "call of ." + m.Name,
-        BinaryExpressionSyntax b => "operand of " + b.OperatorToken.Text,
-        { } p => p.Kind().ToString(),
-        _ => "?",
-    };
-
-    /// <summary>Boxing: a struct stored as an object hides the reference from the collector and compares by box.</summary>
+    /// <summary>
+    /// A heap reference that becomes an object or an interface is boxed, null as null. Two boxes of one
+    /// reference are Equal but not the same, so code that compares objects by identity is a hazard.
+    /// </summary>
     public override SyntaxNode? Visit(SyntaxNode? n)
     {
-        if (n is ExpressionSyntax x && x is not (PostfixUnaryExpressionSyntax or LiteralExpressionSyntax or ParenthesizedExpressionSyntax) && model.GetTypeInfo(x) is { Type: { } t, ConvertedType.SpecialType: SpecialType.System_Object } && Heap(t) &&
+        if (n is not ExpressionSyntax x) return base.Visit(n);
+        if (x is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression } b && IsObject(b.Left) && IsObject(b.Right)) { Rule("object identity"); return Parse($"{(b.IsKind(SyntaxKind.NotEqualsExpression) ? "!" : "")}{R}SameObject({V(b.Left)}, {V(b.Right)})", b); }
+        if (x is InvocationExpressionSyntax { ArgumentList.Arguments: [var l, var r] } c && model.GetSymbolInfo(c).Symbol is { Name: "ReferenceEquals", ContainingType.SpecialType: SpecialType.System_Object } && (IsObject(l.Expression) || IsObject(r.Expression))) { Rule("object identity"); return Parse($"{R}SameObject({V(l.Expression)}, {V(r.Expression)})", c); }
+        if (x is MemberAccessExpressionSyntax m && model.GetSymbolInfo(m).Symbol is IPropertySymbol { Name: "Instance", ContainingType.Name: "ReferenceEqualityComparer" } && model.GetTypeInfo(m).ConvertedType is INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Object }] }) { Rule("object identity"); return Parse($"{R}ByIdentity", m); }
+        if (x is not (PostfixUnaryExpressionSyntax or LiteralExpressionSyntax or ParenthesizedExpressionSyntax or TypeSyntax { Parent: not (ArgumentSyntax or ExpressionSyntax or EqualsValueClauseSyntax or ArrowExpressionClauseSyntax or ReturnStatementSyntax or SwitchExpressionArmSyntax) }) &&
+            model.GetTypeInfo(x) is { Type: { } t, ConvertedType: { } to } && !SymbolEqualityComparer.Default.Equals(t, to) && MayBox(to) && Heap(t) && model.GetSymbolInfo(x).Symbol is not ITypeSymbol &&
             !(x.Parent is MemberAccessExpressionSyntax of && of.Name == x) &&
-            !(x.Parent is PostfixUnaryExpressionSyntax) && !(x.Parent is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression }) && // == has an operator now, or fails to compile
-            !(x.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax i } && model.GetSymbolInfo(i).Symbol is { Name: "ReferenceEquals" or "As" })) Hazard(x, "heap reference stored as object: " + Sink(x));
+            !(x.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax cast } && model.GetSymbolInfo(cast).Symbol is { ContainingType.Name: "HeapObjectCasts" }) &&
+            !(x.Parent is PostfixUnaryExpressionSyntax) &&
+            !(x.Parent is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression } eq && Heap(eq.Left) && Heap(eq.Right)) &&
+            !(x.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax i } && model.GetSymbolInfo(i).Symbol is { Name: "ReferenceEquals" or "As" or "GetHashCode" }))
+        {
+            Rule("box");
+            string name = Skeleton.Name(to);
+            return Parse(to.SpecialType == SpecialType.System_Object ? $"{R}Box({base.Visit(x)!.WithoutTrivia()})" : $"(({name}){R}Box({base.Visit(x)!.WithoutTrivia()})!)", x);
+        }
         return base.Visit(n);
     }
+    bool IsObject(ExpressionSyntax x) => x is not LiteralExpressionSyntax && model.GetTypeInfo(x).Type is { SpecialType: SpecialType.System_Object };
 }
