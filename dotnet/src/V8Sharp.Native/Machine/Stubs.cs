@@ -15,6 +15,12 @@ public static unsafe partial class Machine
     /// <summary>The entry for a helper that loads a named property: it looks in the isolate's table of loads first.</summary>
     public static HelperStub WithLoads(System.Reflection.MethodInfo method, HelperStub stub)
     {
+        if (stub.Address != 0 && method.Name == nameof(Maglev.MaglevReducedBuiltins.RegExpPrototypeTest))
+            lock (s_withLoads)
+            {
+                if (!s_withLoads.TryGetValue(stub.Address, out nint test)) s_withLoads[stub.Address] = test = RegExpAssembler.GenerateTest(stub.Address);
+                return test == 0 ? stub : stub with { Address = test };
+            }
         bool keyed = method.Name == nameof(Baseline.BaselineBuiltins.GetKeyedPropertySlow);
         if (stub.Address == 0 || !keyed && method.Name != nameof(Maglev.MaglevBuiltins.LoadICMegamorphic)) return stub;
         lock (s_withLoads)

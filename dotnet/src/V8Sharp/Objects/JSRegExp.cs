@@ -31,6 +31,14 @@ public sealed class RegExpData : HeapObject
         CaptureIndices = captureIndices;
     }
 
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>The address of its machine code, or 0, and how many registers its matches have.</summary>
+    internal long Machine;
+    internal int MachineRegisters;
+    /// <summary>Uses so far, or -1 if it has none.</summary>
+    internal int MachineUses;
+#endif
+
     /// <summary>The engine's compiled regexp (code, bytecode, tier-up state).</summary>
     public CompiledRegExp Compiled { get; }
 

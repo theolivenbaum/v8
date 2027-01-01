@@ -40,8 +40,13 @@ namespace V8Sharp.Machine
         /// <summary>Loads that compiled code can repeat (LoadEntry), found by the addresses of the map and the name.</summary>
         public LoadEntry* Loads;
         public int LoadCount;
+        /// <summary>What an unmodified regexp of the current realm looks like (RegExpAssembler.Tested); zero if that is not known.</summary>
+        public uint RegExpMap, RegExpPrototype, RegExpPrototypeMap, RegExpExecAt, RegExpExec, RegExpMatchInfo;
+        uint _padding;
+        public int* RegExpCaptures;
+        public byte* RegExpStack;
 
-        public const int kAllocationTop = 56, kLoads = 72, kAllocationEnd = 60, kIncoming = 52, kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
+        public const int kAllocationTop = 56, kLoads = 72, kRegExpMap = 84, kRegExpPrototype = 88, kRegExpPrototypeMap = 92, kRegExpExecAt = 96, kRegExpExec = 100, kRegExpMatchInfo = 104, kRegExpCaptures = 112, kRegExpStack = 120, kAllocationEnd = 60, kIncoming = 52, kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
     }
 
     /// <summary>
@@ -180,6 +185,8 @@ namespace V8Sharp.Machine
                 EnsureStubs();
                 var block = (MachineIsolate*)NativeMemory.AllocZeroed((nuint)sizeof(MachineIsolate));
                 block->Loads = (LoadEntry*)NativeMemory.AllocZeroed((nuint)(LoadEntry.kCount * sizeof(LoadEntry)));
+                block->RegExpCaptures = (int*)NativeMemory.Alloc(4 * 64);
+                block->RegExpStack = (byte*)NativeMemory.Alloc(RegExpAssembler.kStackSize);
                 block->Index = s_states.Count;
                 var state = new MachineState { Isolate = isolate, Block = block };
                 s_states.Add(state);
@@ -207,7 +214,10 @@ namespace V8Sharp.Machine
         {
             lock (s_lock)
                 foreach (MachineState s in s_states)
+                {
+                    s.Block->RegExpMap = 0;
                     if (s.Block->LoadCount != 0) { s.Block->LoadCount = 0; new Span<LoadEntry>(s.Block->Loads, LoadEntry.kCount).Clear(); }
+                }
         }
 
         static MachineState StateOf(MachineIsolate* m) => s_states[m->Index];
@@ -755,6 +765,7 @@ namespace V8Sharp.Machine
         {
             InterpreterFrameRecord.MachineFrames = new Frames();
             MachineHooks.CacheLoad = CacheLoad;
+            MachineHooks.RegExpTested = static (isolate, regexp) => RegExpAssembler.Tested(isolate, BlockOf(isolate), regexp);
             MachineHooks.LoadsChanged = ClearLoads;
             Ref.s_moreRoots = static () => { ClearLoads(); foreach (MachineState s in s_states) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); } };
             // (Diagnosis: where JavaScript exceptions come from.)

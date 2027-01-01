@@ -90,6 +90,9 @@ public static class MaglevReducedBuiltins
         if (str._obj is { IsString: true } && BuiltinsRegExp.HasInitialRegExpMap(isolate, receiver._obj) &&
             BuiltinsRegExp.IsFastRegExpPermissive(isolate, receiver))
         {
+#if V8SHARP_NATIVE_HEAP
+            MachineHooks.RegExpTested?.Invoke(isolate, Unsafe.As<JSRegExp>(receiver._obj!));
+#endif
             return JSValue.FromBoolean(BuiltinsRegExp.RegExpPrototypeExecBodyWithoutResultFast(isolate,
                 Unsafe.As<JSRegExp>(receiver._obj!), Unsafe.As<JSString>(str._obj!)) is not null);
         }

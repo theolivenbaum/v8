@@ -319,5 +319,7 @@ public static class MachineHooks
     /// </summary>
     public static Action<Isolate, Name, Map, int, JSValue>? CacheLoad;
     public static Action? LoadsChanged;
+    /// <summary>RegExp.prototype.test of an unmodified regexp ran here; machine code may do it the next time.</summary>
+    public static Action<Isolate, JSRegExp>? RegExpTested;
 }
 #endif
