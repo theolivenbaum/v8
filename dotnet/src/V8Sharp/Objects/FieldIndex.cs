@@ -106,7 +106,8 @@ public static class FieldType
 {
     sealed class Sentinel(string name) : HeapObject(InstanceType.CellType)
     {
-        public override string ToString() => name;
+        readonly string _name = name;
+        public override string ToString() => _name;
     }
 
     public static readonly HeapObject None = new Sentinel("None");

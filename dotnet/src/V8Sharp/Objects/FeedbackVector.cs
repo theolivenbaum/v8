@@ -354,7 +354,8 @@ public sealed class FeedbackVector : HeapObject
     public bool OsrTieringInProgress;
 
     /// <summary>The concurrent Maglev jobs in progress (regular and OSR), for MaglevConcurrentDispatcher.Prioritize.</summary>
-    internal Maglev.MaglevCompilationJob? MaglevJob, MaglevOsrJob;
+    internal Maglev.MaglevCompilationJob? MaglevJob;
+    internal Maglev.MaglevCompilationJob? MaglevOsrJob;
 
     /// <summary>
     /// The write sequence of the (feedback, extra) pairs (odd while a pair is

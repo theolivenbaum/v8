@@ -116,12 +116,27 @@ public static class Execution
     /// <summary>Builtins::CallBoundFunction: prepends the bound arguments and calls the target.</summary>
     public static JSValue CallBoundFunction(Isolate isolate, JSBoundFunction function, ReadOnlySpan<JSValue> args)
     {
-        FixedArray boundArgs = function.BoundArguments;
-        if (boundArgs.Length == 0) return Call(isolate, function.BoundTargetFunction, function.BoundThis, args);
-        JSValue[] all = new JSValue[boundArgs.Length + args.Length];
-        boundArgs.Data.AsSpan().CopyTo(all);
-        args.CopyTo(all.AsSpan(boundArgs.Length));
-        return Call(isolate, function.BoundTargetFunction, function.BoundThis, all);
+        // A bound function of a bound function is unwrapped here, not by
+        // recursion (V8 loops through Builtins::Call in the same frame): a
+        // long chain must not use native stack.
+        int count = function.BoundArguments.Length;
+        JSBoundFunction last = function;
+        while (last.BoundTargetFunction is JSBoundFunction next)
+        {
+            count += next.BoundArguments.Length;
+            last = next;
+        }
+        if (count == 0) return Call(isolate, last.BoundTargetFunction, last.BoundThis, args);
+        // The innermost function's arguments come first.
+        JSValue[] all = new JSValue[count + args.Length];
+        args.CopyTo(all.AsSpan(count));
+        for (JSBoundFunction? f = function; f is not null; f = f.BoundTargetFunction as JSBoundFunction)
+        {
+            FixedArray boundArgs = f.BoundArguments;
+            count -= boundArgs.Length;
+            boundArgs.Data.AsSpan().CopyTo(all.AsSpan(count));
+        }
+        return Call(isolate, last.BoundTargetFunction, last.BoundThis, all);
     }
 
     /// <summary>Execution::New: [[Construct]] with new.target equal to the constructor.</summary>

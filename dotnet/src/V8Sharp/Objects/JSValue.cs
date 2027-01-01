@@ -140,7 +140,8 @@ public readonly struct JSValue : IEquatable<JSValue>
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int TruncateToInt32(double d) =>
-        Sse2.IsSupported ? Sse2.ConvertToInt32WithTruncation(Vector128.CreateScalarUnsafe(d)) : (int)d;
+        Sse2.IsSupported ? Sse2.ConvertToInt32WithTruncation(Vector128.CreateScalarUnsafe(d))
+            : d > int.MinValue - 1.0 && d < int.MaxValue + 1.0 ? (int)d : int.MinValue;
 
     /// <summary>
     /// Stores <paramref name="value"/> into a heap slot (a field or an element),

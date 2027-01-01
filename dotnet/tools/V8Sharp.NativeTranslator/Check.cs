@@ -36,6 +36,7 @@ static class Check
         }
         Console.WriteLine($"\n{errors.Count} errors:");
         foreach (var g in errors.GroupBy(static x => x.Id).OrderByDescending(static g => g.Count()).Take(25)) Console.WriteLine($"  {g.Count(),5} {g.Key} {string.Join(" | ", g.Take(3).Select(static x => $"{Path.GetFileName(x.Location.SourceTree?.FilePath)}:{x.Location.GetLineSpan().StartLinePosition.Line + 1} {x.GetMessage()}"))}");
+        if (output is not null) File.WriteAllLines(Path.Combine(output, "errors.txt"), errors.Select(static x => $"{Path.GetFileName(x.Location.SourceTree?.FilePath)}:{x.Location.GetLineSpan().StartLinePosition.Line + 1} {x.Id} {x.GetMessage()}").Order());
         Console.WriteLine("\nhazards:");
         foreach (var g in done.SelectMany(static d => d.Hazards).GroupBy(static h => h.What).OrderByDescending(static g => g.Count())) Console.WriteLine($"  {g.Count(),5} {g.Key}");
     }

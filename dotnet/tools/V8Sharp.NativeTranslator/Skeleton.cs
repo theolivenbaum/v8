@@ -18,6 +18,8 @@ static class Skeleton
         IArrayTypeSymbol a => Spell(e, a.ElementType) + "[]",
         ITypeParameterSymbol p => p.Name + (t.NullableAnnotation == NullableAnnotation.Annotated && !e.IsHeapLike(p) ? "?" : ""),
         INamedTypeSymbol { IsTupleType: true } n => "(" + string.Join(", ", n.TupleElements.Select(x => Spell(e, x.Type) + " " + x.Name)) + ")",
+        INamedTypeSymbol { Name: "WeakReference" or "ConditionalWeakTable", IsGenericType: true } n when n.TypeArguments.Any(a => e.IsHeapType(a)) =>
+            (n.Name == "WeakReference" ? "global::V8Sharp.Objects.HeapWeakReference<" : "global::V8Sharp.Objects.EphemeronTable<") + string.Join(", ", n.TypeArguments.Select(a => Spell(e, a))) + ">" + Mark(e, t),
         INamedTypeSymbol { IsGenericType: true } n when n.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T =>
             (n.ContainingType is { } c ? Spell(e, c) + "." : n.ContainingNamespace is { IsGlobalNamespace: false } ns ? "global::" + ns.ToDisplayString() + "." : "global::") + n.Name + "<" + string.Join(", ", n.TypeArguments.Select(a => Spell(e, a))) + ">" + Mark(e, t),
         _ => Name(t) + Mark(e, t),
@@ -43,7 +45,7 @@ static class Skeleton
             b.Append("namespace ").Append(t.ContainingNamespace.ToDisplayString()).Append(" {\n");
             var outer = new Stack<INamedTypeSymbol>();
             for (var c = t.ContainingType; c is not null; c = c.ContainingType) outer.Push(c);
-            foreach (var c in outer) b.Append(c.IsStatic ? "static " : "").Append("partial ").Append(e.IsHeapType(c) || c.IsValueType ? "struct " : "class ").Append(c.Name).Append(" {\n");
+            foreach (var c in outer) b.Append(c.IsStatic ? "static " : "").Append(c.IsValueType && c.IsReadOnly ? "readonly " : "").Append("partial ").Append(e.IsHeapType(c) || c.IsValueType ? "struct " : "class ").Append(c.Name).Append(" {\n");
             string self = Id(t.Name);
             b.Append($"partial struct {self} : global::V8Sharp.Objects.IHeapRef<{self}> {{\n");
             b.Append($"public uint Ptr; public bool IsNull => Ptr == 0; uint global::V8Sharp.Objects.IHeapRef<{self}>.Ptr {{ get => Ptr; set => Ptr = value; }}\n");
@@ -56,7 +58,9 @@ static class Skeleton
             foreach (var x in bases)
                 foreach (ISymbol m in x.GetMembers())
                 {
-                    if (m.IsImplicitlyDeclared || m is IMethodSymbol { MethodKind: not MethodKind.Ordinary } || m is INamedTypeSymbol || m.DeclaredAccessibility == Accessibility.Private || m.Name is "ToString" or "Equals" or "GetHashCode" || !seen.Add(Signature(m))) continue;
+                    if (m.IsImplicitlyDeclared || m is IMethodSymbol { MethodKind: not MethodKind.Ordinary } || m is INamedTypeSymbol || m.DeclaredAccessibility == Accessibility.Private || m.Name is "ToString" or "Equals" or "GetHashCode" || !seen.Add(Signature(m)) || m.Name == t.Name) continue;
+                    // C# prefers an applicable method of the derived class, whatever the base declares.
+                    if (m is IMethodSymbol { IsStatic: true } s && t.GetMembers(m.Name).Any(o => o is IMethodSymbol { IsStatic: true } q && q.Parameters.Length == s.Parameters.Length)) continue;
                     Forward(e, b, x, m);
                 }
             b.Append("}\n"); foreach (var _ in outer) b.Append("}\n"); b.Append("}\n");
@@ -107,8 +111,21 @@ static class Skeleton
             public static bool Is<T>(HeapObject x) where T : struct, IHeapRef<T> => throw null!;
             public static bool Is<T>(HeapObject x, out T y) where T : struct, IHeapRef<T> => throw null!;
             public static T As<T>(HeapObject x) where T : struct, IHeapRef<T> => throw null!;
+            public static B Up<T, B>(T x) where T : struct, IHeapRef<T> where B : struct, IHeapRef<B> => new() { Ptr = x.Ptr };
+            // A reference kept as an object by code that knows no heap types (the parser's AST).
+            public static bool Is<T>(object x) where T : struct, IHeapRef<T> => throw null!;
+            public static bool Is<T>(object x, out T y) where T : struct, IHeapRef<T> => throw null!;
+            public static T As<T>(object x) where T : struct, IHeapRef<T> => throw null!;
+            public static T Unchecked<T>(object x) where T : struct, IHeapRef<T> => throw null!;
             public static T Cast<T>(HeapObject x) where T : struct, IHeapRef<T> => throw null!;
             public static T Unchecked<T>(HeapObject x) where T : struct, IHeapRef<T> => throw null!;
-        } }
+        }
+        public sealed class HeapWeakReference<T>(T target) where T : struct, IHeapRef<T> {
+            public bool TryGetTarget(out T t) => throw null!; public void SetTarget(T t) => throw null!; }
+        public sealed class EphemeronTable<K, V> : global::System.Collections.Generic.IEnumerable<global::System.Collections.Generic.KeyValuePair<K, V>> {
+            public bool TryGetValue(K k, out V v) => throw null!; public void Add(K k, V v) => throw null!; public bool TryAdd(K k, V v) => throw null!; public void AddOrUpdate(K k, V v) => throw null!; public bool Remove(K k) => throw null!; public bool Remove(K k, out V v) => throw null!; public void Clear() => throw null!;
+            public V GetValue(K k, global::System.Func<K, V> f) => throw null!; public V GetOrAdd(K k, global::System.Func<K, V> f) => throw null!; public V GetOrAdd(K k, V v) => throw null!; public V GetOrCreateValue(K k) => throw null!;
+            public global::System.Collections.Generic.IEnumerator<global::System.Collections.Generic.KeyValuePair<K, V>> GetEnumerator() => throw null!; global::System.Collections.IEnumerator global::System.Collections.IEnumerable.GetEnumerator() => throw null!; }
+        }
         """;
 }

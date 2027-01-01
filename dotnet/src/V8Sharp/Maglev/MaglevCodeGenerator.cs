@@ -3224,6 +3224,8 @@ internal sealed partial class MaglevCodeGenerator
             [typeof(System.Runtime.Intrinsics.Vector128<double>)])
         : null;
 
+    static readonly MethodInfo s_truncateToInt32 = typeof(Baseline.BaselineBuiltins).GetMethod(nameof(Baseline.BaselineBuiltins.TruncateToInt32))!;
+
     /// <summary>
     /// The double on the stack truncated to an int32, int.MinValue for NaN and
     /// out of range (cvttsd2si; JSValue.TruncateToInt32). IL's conv.i4
@@ -3234,7 +3236,7 @@ internal sealed partial class MaglevCodeGenerator
     {
         if (s_cvttsd2si is null)
         {
-            _il.Emit(OpCodes.Conv_I4);
+            _il.Emit(OpCodes.Call, s_truncateToInt32);
             return;
         }
         _il.Emit(OpCodes.Call, s_createScalarUnsafe!);

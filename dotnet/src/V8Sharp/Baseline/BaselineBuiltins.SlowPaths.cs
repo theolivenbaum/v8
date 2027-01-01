@@ -279,7 +279,7 @@ public static partial class BaselineBuiltins
 
     /// <summary>The int32 conversion of a number that the inline paths test for exactness (cvttsd2si).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int TruncateToInt32(double value) => double.ConvertToIntegerNative<int>(value);
+    public static int TruncateToInt32(double value) => JSValue.TruncateToInt32(value);
 
     // ---- Comparisons ----------------------------------------------------------------------------------
 
