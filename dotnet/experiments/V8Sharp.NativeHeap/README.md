@@ -17,7 +17,12 @@ bytecode generator and x64 assembler. This project alone turns on unsafe code.
   needs handles or stack maps.
 - **Interpreter** (`Interpreter.cs`): Ignition bytecode, collecting feedback.
 - **Compiler** (`Graph.cs`, `RegisterAllocator.cs`, `CodeGenerator.cs`): a small Maglev. It has
-  known maps and fields, inlining, and deoptimization through frame tables (`Jit.cs`).
+  known maps and fields, polymorphic access, inlining, and deoptimization through frame tables (`Jit.cs`).
+  Every call site has a table entry for the frame after the call. Exceptions unwind through it, and
+  when an assumption changes, frames on the stack are deoptimized lazily by replacing their return addresses.
+- **Stubs** (`Stubs.cs`): machine code for megamorphic loads and stores, `===`, `slice`, `charCodeAt`
+  and `RegExp.prototype.test`, which call into C# only when the fast path does not apply.
+- **Regular expressions** (`RegExpAssembler.cs`): V8Sharp's irregexp compiler with an x64 backend.
 
 ## Run
 
@@ -28,34 +33,43 @@ makes one in eight of those a full collection, `--nursery MB` sets the nursery s
 logs compiles and deopts (and appends code addresses to `nh.map`). Building with
 `-p:DefineConstants=COUNT` prints how often compiled code calls into C#.
 
+## Programs
+
+- `js/tree.js`, `js/tokens.js`: the first two programs, a syntax tree and acorn's tokenizer (with its
+  keyword regular expression replaced by a table).
+- acorn and esprima, unmodified, doing what the Web Tooling Benchmark does with them. They are not in
+  the repository: `js/make-acorn.py` and `js/make-esprima.py` build them from a checkout of it.
+- `js/exits.js` (exceptions, lazy deoptimization, stack overflow), `js/values.js` (equality, constants,
+  growing objects): tests whose results were checked against Node. `js/endless.js` is for `--terminate MS`.
+
 ## Result
 
-The bar set beforehand: at least 2.5x faster than V8Sharp today on both programs, with equal
-results, and correct while collecting constantly. It was met.
-
-Median ms per run over the last 100 of 200 runs, two rounds, one session, V8 14.7:
+Median ms per run over the second half of the runs (50 for acorn and esprima, 200 for the others),
+two rounds, one session, V8 14.7:
 
 | | V8 full JIT | V8Sharp today | this | vs V8Sharp |
 |---|---|---|---|---|
-| `tree.js`: build a syntax tree and walk it | 3.99, 4.16 | 12.84, 13.09 | 2.19, 2.11 | about 6x |
-| `tokens.js`: acorn's tokenizer | 1.45, 1.51 | 7.38, 7.06 | 2.43, 2.47 | about 2.9x |
+| acorn | 63.8, 66.0 | 215, 210 | 61.4, 63.4 | 3.4x |
+| esprima | 78.8, 66.1 | 227, 233 | 83.1, 83.1 | 2.8x |
+| `tree.js` | 4.47, 3.93 | 11.9, 11.0 | 1.71, 1.79 | 6.5x |
+| `tokens.js` | 1.40, 1.54 | 6.85, 6.88 | 2.36, 2.21 | 3.0x |
 
-Results stay correct with a collection on every allocation (`--stress 1`; the tokenizer also with
-a 1 MB nursery) and with frequent full collections (`--stress 101 --major`).
+The first pass is slow: about 1.0 s for acorn and 0.75 s for esprima.
+
+All programs give V8's results, also with a collection on every allocation (the small ones), on every
+37th (acorn, esprima) and with frequent full collections.
 
 ## What it leaves out
 
 These make it faster than a full engine would be, or hide work that remains:
 
-- No regular expressions: `tokens.js` replaces acorn's keyword regex with a table lookup.
-- No try/catch, getters, proxies, generators, interrupts or stack-overflow checks in compiled code.
-- No lazy deoptimization: changing a folded assumption while compiled code is on the stack
-  throws `NotSupportedException`.
-- Single-threaded and blocking: compiling happens on the main thread.
+- No getters, setters, proxies, generators, property attributes or wrapper objects, and only the
+  built-ins these programs use. Anything else throws `NotSupportedException`.
+- Catch blocks run in the interpreter; there is no on-stack replacement.
+- Single-threaded and blocking: compiling happens on the main thread, so a first pass is slow.
 - x64 on Linux only.
 
 These make it slower than it could be: values are always tagged (no int32 or double
-representations), and polymorphic calls are not inlined.
+representations), polymorphic calls are not inlined, and the scavenger promotes every survivor.
 
-Two small programs are not the Web Tooling suite. They show that the design works and where it
-can get to on allocation-heavy parser code, not what a whole program would gain.
+Both full programs are parsers. Other kinds of program have not been tried.

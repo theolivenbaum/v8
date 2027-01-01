@@ -12,9 +12,9 @@ Legend: `[ ]` not started, `[~]` in progress, `[x]` done (tests green).
 ## Native heap experiment (branch `claude/native-heap`)
 
 `experiments/V8Sharp.NativeHeap`: compressed heap, scavenger with conservative stack scanning,
-bytecode to x64 without IL. Against V8Sharp today, warm: about 6x on a syntax-tree program, 2.9x on
-acorn's tokenizer (V8's full JIT: 2.0x slower and 1.7x faster than the experiment). Correct with a
-collection on every allocation. Limits and method are in its README. Not decided: moving the engine to it.
+bytecode to x64 without IL. It runs all of acorn and esprima. Warm, against V8Sharp today: 3.4x on acorn
+and 2.8x on esprima, which is level with V8's full JIT on acorn and about 15% slower on esprima. Correct
+under constant collection. Limits and method are in its README. Not decided: moving the engine to it.
 
 ## Infrastructure
 
