@@ -225,6 +225,7 @@ sealed unsafe class CodeGenerator(CompiledCode code, GraphBuilder graph, Registe
             {
                 Label done = _a.NewLabel();
                 Label slow = Defer(() => { _a.Movl(s1, In(n, 0, s1)); _a.Movl(s2, In(n, 1, s2)); CallStub((Helpers)n.Imm); _a.Movl(o, s1); _a.Jmp(done); });
+                if (n.In.Any(static i => i.IsConst && !Num.IsSmi(i.Value))) { _a.Jmp(slow); _a.Bind(done); break; }
                 for (int i = 0; i < 2; i++) if (n.InRegs[i] >= 0) { _a.Testl(R(n.InRegs[i]), 1); _a.J(Condition.not_equal, slow); }
                 if ((Op)n.Imm2 is Op.SmiAdd or Op.SmiSub or Op.SmiAnd or Op.SmiOr)
                 {
@@ -261,6 +262,7 @@ sealed unsafe class CodeGenerator(CompiledCode code, GraphBuilder graph, Registe
                 Label done = _a.NewLabel(), no = _a.NewLabel();
                 Register x = In(n, 0, s1), y = In(n, 1, s2);
                 Label slow = Defer(() => { _a.Movl(s1, In(n, 0, s1)); _a.Movl(s2, In(n, 1, s2)); CallStub(Helpers.StrictEquals); _a.Movl(o, s1); _a.Jmp(done); });
+                if (n.Imm == 1) { _a.Jmp(slow); _a.Bind(done); break; }          // (not known to be strings)
                 _a.Movl(o, (int)Odd.True);
                 _a.Cmpl(x, y); _a.J(Condition.equal, done);
                 _a.Movl(o, Field(x, Str.kLength)); _a.Cmpl(o, Field(y, Str.kLength)); _a.J(Condition.not_equal, no);

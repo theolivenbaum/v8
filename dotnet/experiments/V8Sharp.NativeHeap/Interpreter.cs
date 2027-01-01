@@ -235,6 +235,7 @@ static unsafe class Interpreter
                 case Bytecode.CreateEmptyArrayLiteral: acc = JSObj.NewArray(0, 0); break;
                 case Bytecode.CallRuntime when (V8Sharp.Runtime.FunctionId)n.A == V8Sharp.Runtime.FunctionId.DeclareGlobals:
                     Runtime.DeclareGlobals(f, f.Constants.First(static c => c is V8Sharp.Objects.FixedArray)!, r[ctx]); acc = Odd.Undefined; break;
+                case Bytecode.CallRuntime when (V8Sharp.Runtime.FunctionId)n.A == V8Sharp.Runtime.FunctionId.InternalSetPrototype: Runtime.SetPrototype(r[n.B], r[n.B + 1]); acc = r[n.B]; break;
                 default: throw new NotSupportedException($"{f.Name}: {n.Op}");
             }
             pc++;

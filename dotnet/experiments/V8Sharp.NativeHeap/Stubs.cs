@@ -86,6 +86,7 @@ static unsafe class Stubs
         InitSlice();
         InitTest();
         InitCharCodeAt();
+        InitStrictEquals();
     }
 
     /// <summary>rdi: a string, or anything; rsi, rdx: from and to. Factory::NewProperSubString.</summary>
@@ -171,6 +172,58 @@ static unsafe class Stubs
         a.Bind(no); a.Movl(Reg.rax, (int)Odd.False); a.Ret();
         Miss(a, miss, Helpers.RegExpTest);
         Test = ExecutableMemory.Add(a.Code);
+    }
+
+    /// <summary>r10 === r11, true or false in r10; every other register is kept. Numbers and two-byte strings go on to C#.</summary>
+    static void InitStrictEquals()
+    {
+        ref nint entry = ref *(nint*)((byte*)Heap.R + Jit.kStubTable + 8 * (int)Helpers.StrictEquals);
+        var a = new Assembler();
+        Label slow = a.NewLabel(), yes = a.NewLabel(), no = a.NewLabel(), differ = a.NewLabel(), isSmi = a.NewLabel(), done = a.NewLabel(), strings = a.NewLabel(), words = a.NewLabel(), tail = a.NewLabel(), bytes = a.NewLabel();
+        Reg x = Reg.r10, y = Reg.r11, p = Reg.rax, q = Reg.rcx, n = Reg.rdx;
+        a.Pushq(p); a.Pushq(q); a.Pushq(n);
+        a.Cmpl(x, y); a.J(Condition.not_equal, differ);
+        a.Testl(x, 1); a.J(Condition.equal, yes);
+        a.Movl(p, Field(x, 0)); a.Movzxwl(p, Field(p, Map.kTypeAndSize)); a.Cmpl(p, (int)InstanceType.HeapNumber); a.J(Condition.equal, slow);
+        a.Bind(yes); a.Movl(x, (int)Odd.True); a.Jmp(done);
+        a.Bind(differ);
+        a.Testl(x, 1); a.J(Condition.equal, isSmi);
+        a.Movl(p, Field(x, 0)); a.Movzxwl(p, Field(p, Map.kTypeAndSize)); a.Cmpl(p, (int)InstanceType.HeapNumber); a.J(Condition.equal, slow);
+        a.Testl(y, 1); a.J(Condition.equal, no);
+        a.Movl(q, Field(y, 0)); a.Movzxwl(q, Field(q, Map.kTypeAndSize));
+        a.Leal(n, new Operand(p, -(int)InstanceType.OneByteString)); a.Cmpl(n, (int)InstanceType.TwoByteSliced - (int)InstanceType.OneByteString); a.J(Condition.above, no);
+        a.Leal(n, new Operand(q, -(int)InstanceType.OneByteString)); a.Cmpl(n, (int)InstanceType.TwoByteSliced - (int)InstanceType.OneByteString); a.J(Condition.above, no);
+        a.Movl(n, Field(x, Str.kLength)); a.Cmpl(n, Field(y, Str.kLength)); a.J(Condition.not_equal, no);
+        a.Jmp(strings);
+        a.Bind(isSmi);
+        a.Testl(y, 1); a.J(Condition.equal, no);
+        a.Movl(q, Field(y, 0)); a.Movzxwl(q, Field(q, Map.kTypeAndSize)); a.Cmpl(q, (int)InstanceType.HeapNumber); a.J(Condition.equal, slow);
+        a.Bind(no); a.Movl(x, (int)Odd.False);
+        a.Bind(done); a.Popq(n); a.Popq(q); a.Popq(p); a.Ret();
+        a.Bind(slow); a.Movq(n, entry); a.Movq(q, new Operand(Reg.rsp, 16)); a.Movq(new Operand(Reg.rsp, 16), n); a.Movq(p, q); a.Popq(n); a.Popq(q); a.Ret();   // (on to the C# stub, with every register as it was)
+
+        a.Bind(strings);                                                        // of the same length, a Smi in n
+        Label either = a.NewLabel();
+        a.Testl(p, 2); a.J(Condition.equal, either); a.Testl(q, 2); a.J(Condition.not_equal, no);
+        a.Bind(either);
+        a.Testl(p, 1); a.J(Condition.not_equal, slow); a.Testl(q, 1); a.J(Condition.not_equal, slow);
+        void Characters(Reg s, Reg type)
+        {
+            Label flat = a.NewLabel(), ready = a.NewLabel();
+            a.Testl(type, (int)InstanceType.OneByteSliced); a.J(Condition.equal, flat);
+            a.Movl(type, Field(s, Str.kOffset)); a.Shrl(type, 1); a.Addl(type, Field(s, Str.kParent)); a.Jmp(ready);
+            a.Bind(flat); a.Movl(type, s);
+            a.Bind(ready);
+        }
+        Characters(x, p); Characters(y, q);
+        a.Shrl(n, 1);
+        a.Bind(words); a.Cmpl(n, 4); a.J(Condition.below, tail);
+        a.Movl(x, Field(p, Str.kChars)); a.Cmpl(x, Field(q, Str.kChars)); a.J(Condition.not_equal, no);
+        a.Addl(p, 4); a.Addl(q, 4); a.Subl(n, 4); a.Jmp(words);
+        a.Bind(tail); a.Testl(n, n); a.J(Condition.equal, yes);
+        a.Bind(bytes); a.Movzxbl(x, Field(p, Str.kChars)); a.Movzxbl(y, Field(q, Str.kChars)); a.Cmpl(x, y); a.J(Condition.not_equal, no);
+        a.Addl(p, 1); a.Addl(q, 1); a.Subl(n, 1); a.J(Condition.not_equal, bytes); a.Jmp(yes);
+        entry = ExecutableMemory.Add(a.Code);
     }
 
     /// <summary>r10: a sliced string, r11: an index in it, a Smi; the result, a Smi, in r10 and every other register kept but r11.</summary>

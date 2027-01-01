@@ -13,9 +13,9 @@ enum Builtin
 {
     None,
     FunctionCall, FunctionApply, CharCodeAt, CharAt, Slice, Substring, Substr, IndexOf, LastIndexOf, Split, Replace, Match, ToLowerCase, ToUpperCase, Trim, FromCharCode, StringConstructor,
-    Push, Pop, ArraySlice, ArrayIndexOf, Join, ArrayMap, ForEach, Concat, IsArray, ArrayConstructor,
+    Push, Pop, Shift, Unshift, Splice, ArraySlice, ArrayIndexOf, Join, ArrayMap, ForEach, Concat, IsArray, ArrayConstructor,
     Exec, Test, RegExpConstructor,
-    HasOwnProperty, ObjectToString, Create, DefineProperty, Assign, Keys, ObjectConstructor,
+    HasOwnProperty, ObjectToString, Create, SetPrototypeOf, DefineProperty, Assign, Keys, ObjectConstructor,
     ErrorConstructor, ParseInt, ParseFloat, Print,
 }
 
@@ -67,12 +67,12 @@ static unsafe partial class Runtime
         Method(s, "charCodeAt", Builtin.CharCodeAt, 2); Method(s, "charAt", Builtin.CharAt, 2); Method(s, "slice", Builtin.Slice, 3); Method(s, "substring", Builtin.Substring, 3); Method(s, "substr", Builtin.Substr, 3);
         Method(s, "indexOf", Builtin.IndexOf, 3); Method(s, "lastIndexOf", Builtin.LastIndexOf, 3); Method(s, "split", Builtin.Split, 3); Method(s, "replace", Builtin.Replace, 3); Method(s, "match", Builtin.Match, 2);
         Method(s, "toLowerCase", Builtin.ToLowerCase, 1); Method(s, "toUpperCase", Builtin.ToUpperCase, 1); Method(s, "trim", Builtin.Trim, 1);
-        Method(a, "push", Builtin.Push, 2, true); Method(a, "pop", Builtin.Pop, 1); Method(a, "slice", Builtin.ArraySlice, 3); Method(a, "indexOf", Builtin.ArrayIndexOf, 3); Method(a, "join", Builtin.Join, 2);
+        Method(a, "push", Builtin.Push, 2, true); Method(a, "pop", Builtin.Pop, 1); Method(a, "slice", Builtin.ArraySlice, 3); Method(a, "shift", Builtin.Shift, 1); Method(a, "unshift", Builtin.Unshift, 2, true); Method(a, "splice", Builtin.Splice, 3, true); Method(a, "indexOf", Builtin.ArrayIndexOf, 3); Method(a, "join", Builtin.Join, 2);
         Method(a, "map", Builtin.ArrayMap, 3); Method(a, "forEach", Builtin.ForEach, 3); Method(a, "concat", Builtin.Concat, 2, true);
         Method(Roots2.RegExpPrototype, "exec", Builtin.Exec, 2); Method(Roots2.RegExpPrototype, "test", Builtin.Test, 2);
         Method(Roots2.ObjectPrototype, "hasOwnProperty", Builtin.HasOwnProperty, 2); Method(Roots2.ObjectPrototype, "toString", Builtin.ObjectToString, 1);
         uint o = Constructor("Object", Builtin.ObjectConstructor, 2, Roots2.ObjectPrototype);
-        Method(o, "create", Builtin.Create, 3); Method(o, "defineProperty", Builtin.DefineProperty, 4); Method(o, "assign", Builtin.Assign, 3, true); Method(o, "keys", Builtin.Keys, 2);
+        Method(o, "create", Builtin.Create, 3); Method(o, "setPrototypeOf", Builtin.SetPrototypeOf, 3); Method(o, "defineProperty", Builtin.DefineProperty, 4); Method(o, "assign", Builtin.Assign, 3, true); Method(o, "keys", Builtin.Keys, 2);
         Method(Constructor("String", Builtin.StringConstructor, 2, s), "fromCharCode", Builtin.FromCharCode, 2, true);
         Method(Constructor("Array", Builtin.ArrayConstructor, 2, a), "isArray", Builtin.IsArray, 2);
         Constructor("RegExp", Builtin.RegExpConstructor, 3, Roots2.RegExpPrototype);
@@ -122,6 +122,35 @@ static unsafe partial class Runtime
         uint o = NewObject(constructor);
         if (message != Odd.Undefined) SetNamed(o, s_message, ToStr(message));
         return o;
+    }
+
+    /// <summary>Removes and inserts elements; `items` is on the JavaScript stack.</summary>
+    static void Splice(uint a, int at, int remove, uint* items, int insert)
+    {
+        int n = (int)Heap.At(a, JSObj.kArrayLength) >> 1;
+        uint e = Heap.At(a, JSObj.kElements);
+        remove = Math.Min(remove, n - at); int length = n - remove + insert;
+        if (length > FixedArrays.Length(e)) { e = FixedArrays.Grow(e, length + (length >> 1) + 16); Heap.Store(a, JSObj.kElements, e); }
+        static int Slot(int i) => FixedArrays.kHeader + 4 * i;
+        if (insert < remove) for (int i = at + remove; i < n; i++) Heap.Store(e, Slot(i - remove + insert), Heap.At(e, Slot(i)));
+        else if (insert > remove) for (int i = n - 1; i >= at + remove; i--) Heap.Store(e, Slot(i - remove + insert), Heap.At(e, Slot(i)));
+        for (int i = 0; i < insert; i++) Heap.Store(e, Slot(at + i), items[i]);
+        for (int i = length; i < n; i++) Heap.At(e, Slot(i)) = Odd.Hole;
+        Heap.At(a, JSObj.kArrayLength) = (uint)length << 1;
+    }
+
+    /// <summary>JSObject::SetPrototype: the object moves to a map of its own.</summary>
+    public static void SetPrototype(uint o, uint prototype)
+    {
+        if (prototype != Odd.Null && (Num.IsSmi(prototype) || Map.Type(prototype) < InstanceType.JSObject)) throw new JsError("TypeError: Object prototype may only be an Object or null: " + Describe(prototype));
+        uint to = prototype == Odd.Null ? 0 : prototype;
+        for (uint p = to; p != 0; p = Map.InfoOf(Heap.At(p, 0)).Prototype) if (p == o) throw new JsError("TypeError: Cyclic __proto__ value");
+        MapInfo old = Map.InfoOf(Heap.At(o, 0));
+        if (old.Prototype == to) return;
+        MapInfo m = Map.InfoOf(Map.New(old.Type, old.Size, to, old.InObject, old.Header));
+        m.Names = old.Names[..old.Count]; m.Count = old.Count; m.Constructions = 7;
+        Heap.At(o, 0) = m.Map;
+        old.Leave(); old.Changed();
     }
 
     static readonly Dictionary<uint, MapInfo> s_mapsByPrototype = [];
@@ -405,6 +434,22 @@ static unsafe partial class Runtime
                 CopyElements(self, x, r, 0, y - x);
                 return r;
             }
+            case Builtin.Shift:
+            {
+                uint r = Heap.At(self, JSObj.kArrayLength) == 0 ? Odd.Undefined : Heap.At(Heap.At(self, JSObj.kElements), FixedArrays.kHeader);
+                Splice(self, 0, 1, null, 0);
+                return r == Odd.Hole ? Odd.Undefined : r;
+            }
+            case Builtin.Unshift: Splice(self, 0, 0, args + 1, argc - 1); return Heap.At(self, JSObj.kArrayLength);
+            case Builtin.Splice:
+            {
+                int n = (int)Heap.At(self, JSObj.kArrayLength) >> 1, x = Relative(a, 0, n);
+                int count = argc == 1 ? 0 : argc == 2 ? n - x : Math.Clamp((int)Math.Clamp(ToNumber(a2), 0, int.MaxValue), 0, n - x);
+                uint r = JSObj.NewArray(count, count);
+                CopyElements(self, x, r, 0, count);
+                Splice(self, x, count, args + 3, Math.Max(0, argc - 3));
+                return r;
+            }
             case Builtin.ArrayIndexOf:
             {
                 int n = (int)Heap.At(self, JSObj.kArrayLength) >> 1;
@@ -460,6 +505,7 @@ static unsafe partial class Runtime
                     _ => InstanceOf(self, LoadGlobal(Str.Intern("Error"))) ? "[object Error]" : "[object Object]",
                 });
             case Builtin.Create: return a2 == Odd.Undefined ? NewWithPrototype(a) : throw new NotSupportedException("Object.create with descriptors");
+            case Builtin.SetPrototypeOf: if (!Num.IsSmi(a) && Map.Type(a) >= InstanceType.JSObject) SetPrototype(a, a2); return a;
             case Builtin.DefineProperty:
             {
                 uint descriptor = argc > 3 ? args[3] : Odd.Undefined;

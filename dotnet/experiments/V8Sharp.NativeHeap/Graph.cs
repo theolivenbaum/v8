@@ -831,6 +831,7 @@ sealed unsafe class GraphBuilder
                 Acc = Condition(CondKind.Equal, Emit(new Node(Op.StringEqual, a, b) { Type = T.Heap | T.Bool }), Const(Odd.True));
                 return;
             }
+            if (!loose) { Acc = Condition(CondKind.Equal, Emit(new Node(Op.StringEqual, a, b) { Type = T.Heap | T.Bool, Imm = 1 }), Const(Odd.True)); return; }
             if (Jit.Trace) Console.WriteLine($"[{_f.F.Id}:{_f.Pc} compares {fb.Kind} in C#, loose: {loose}]");
             Acc = Condition(CondKind.Equal, Helper(loose ? Helpers.LooseEquals : Helpers.StrictEquals, false, a, b), Const(Odd.True));
             return;
@@ -922,11 +923,18 @@ sealed unsafe class GraphBuilder
             return;
         }
         index = map.Count;
-        if (index >= map.InObject) { Store(Helpers.SetNamed, o, Const(name), v); return; }
+        int extra = index - map.InObject;
+        if (extra >= 3) { Store(Helpers.SetNamed, o, Const(name), v); return; }                 // (Runtime.GrowProperties: three at a time)
         map.Leave();
         CheckMaps(o, maps!);
         MapInfo to = map!.With(name);
-        StoreField(o, map.Header + 4 * index, v);
+        if (extra < 0) StoreField(o, map.Header + 4 * index, v);
+        else if (extra > 0) StoreField(LoadField(o, JSObj.kProperties, T.Heap), FixedArrays.kHeader + 4 * extra, v);
+        else
+        {
+            Node p = Alloc(Map.FixedArray, FixedArrays.kHeader + 12, [(FixedArrays.kLength, Const(6)), (FixedArrays.kHeader, v), (FixedArrays.kHeader + 4, Const(Odd.Undefined)), (FixedArrays.kHeader + 8, Const(Odd.Undefined))]);
+            StoreField(o, JSObj.kProperties, p);
+        }
         // Another reference to the same object would have the old map.
         foreach (Node other in _env.Maps.Keys.Where(k => k != o && k.Op != Op.Alloc && _env.Maps[k].Contains(map)).ToList()) _env.Maps.Remove(other);
         if (o.Op == Op.Alloc && _block!.Nodes.LastOrDefault() == o) o.Value = to.Map;

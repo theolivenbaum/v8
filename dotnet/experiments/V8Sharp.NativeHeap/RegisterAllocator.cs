@@ -140,6 +140,16 @@ sealed class RegisterAllocator(GraphBuilder graph)
             if (HasOutput(n.Op))
             {
                 if (late) foreach (Loc l in n.StateLocs ?? []) if (l.Reg >= 0) locked |= 1u << l.Reg;
+                if (late && s_allocatable.All(r => (locked >> r & 1) != 0))
+                {
+                    // Every register is read by this node: one of those read only from a location is read from its slot instead.
+                    int r = s_allocatable.First(r => !n.InRegs.Contains(r));
+                    Node v = _regs[r]!;
+                    Spill(v);
+                    for (int i = 0; i < n.StateLocs!.Length; i++) if (n.StateLocs[i] == Loc.R(r)) n.StateLocs[i] = Loc.S(v.Slot);
+                    _regs[r] = null;
+                    locked &= ~(1u << r);
+                }
                 // (a value evicted for the output is still read by this node if it is one of its inputs: those are locked)
                 n.Out = Free(late ? locked : 0, pos);
                 _regs[n.Out] = n;
