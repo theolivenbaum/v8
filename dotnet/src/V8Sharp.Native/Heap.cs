@@ -168,6 +168,13 @@ public static unsafe partial class Ref
     }
 
     /// <summary>A run of zeroed pages.</summary>
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void CountExternalMemory() => SeqString.ExternalMemoryAllocated = static bytes =>
+    {
+        Interlocked.Add(ref s_allocated, bytes);
+        if (bytes > 1L << 28 && Volatile.Read(ref s_allocated) > s_limit) Collect();
+    };
+
     /// <summary>The first of n neighbouring free pages among those used before, or -1.</summary>
     static int FindFreePages(int n)
     {

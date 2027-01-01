@@ -190,12 +190,21 @@ public sealed class SeqString : JSString
 #if V8SHARP_NATIVE_HEAP
     // The text is in the heap; a .NET string is made for the callers that need one, and kept if it is long.
     const int kKeepValue = 128;
+    /// <summary>Text from this length on stays a .NET string (<see cref="_chars"/> is null): a few maximum-length strings would fill the heap's 4 GB range.</summary>
+    const int kExternalText = 1 << 24;
+    /// <summary>Tells the heap about memory that its objects keep alive outside it.</summary>
+    internal static Action<long>? ExternalMemoryAllocated;
     readonly CharPair[] _chars;
     readonly int _length;
     string? _value;
 
-    public SeqString(string value) : this(value, default)
+    public SeqString(string value) : this(value.Length < kExternalText ? value : default, default)
     {
+        if (value.Length >= kExternalText)
+        {
+            _length = value.Length;
+            ExternalMemoryAllocated?.Invoke(2L * value.Length);
+        }
         if (value.Length >= kKeepValue) _value = value;
     }
 
@@ -213,15 +222,26 @@ public sealed class SeqString : JSString
     internal SeqString(int length) : base(InstanceType.SeqStringType)
     {
         _length = length;
+        if (length >= kExternalText)
+        {
+            _value = new string('\0', length);
+            ExternalMemoryAllocated?.Invoke(2L * length);
+            return;
+        }
         _chars = new CharPair[(length + 1) >> 1];
     }
 
-    internal Span<char> Writable => MemoryMarshal.Cast<CharPair, char>(_chars.AsSpan())[.._length];
+    internal Span<char> Writable => MemoryMarshal.CreateSpan(ref MemoryMarshal.GetReference(Chars), _length);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    ReadOnlySpan<char> ExternalChars() => _value.AsSpan();
 
     public ReadOnlySpan<char> Chars
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<CharPair, char>(ref MemoryMarshal.GetArrayDataReference(_chars)), _length);
+        get => _length < kExternalText
+            ? MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<CharPair, char>(ref MemoryMarshal.GetArrayDataReference(_chars)), _length)
+            : ExternalChars();
     }
 
     public string Value
