@@ -11,6 +11,12 @@ same names, so that a reader can hold a C# file next to the `.cc` it came from.
 What is replaced is what .NET already provides: the heap and GC, the machine
 code backends, and the platform layer.
 
+
+> **Two engines.** This document describes the source in `src/V8Sharp`, and where it says how objects are stored and how hot
+> code is compiled, the *managed* engine: .NET objects, and IL. The *native* engine is the default. It is the same source
+> translated to a heap of its own, with its own collector and machine code in place of sections 3, 9 and the garbage
+> collector's row of section 2: see `native-heap-plan.md`.
+
 ## 1. Projects
 
 | Project | V8 source | Depends on |

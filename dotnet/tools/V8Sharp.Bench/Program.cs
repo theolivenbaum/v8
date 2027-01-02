@@ -119,7 +119,7 @@ public static partial class Program
             engines: v8:jit, v8:jitless, v8:sparkplug, v8:maglev, v8sharp, v8sharp:jitless, v8sharp:sparkplug,
                      v8sharp:always-sparkplug, v8sharp:maglev, v8sharp:maglev-native, v8sharp:maglev-il, v8sharp:maglev-native-all (V8SHARP_BENCH_FLAGS adds V8 flags to v8sharp runs);
                      <engine>@<dir> runs it with the V8Sharp.Bench build in <dir> (another revision, a publish);
-                     d8sharp[:mode]@<dir> runs the d8sharp shell built or published in <dir> as its own process
+                     d8sharp[:mode]@<dir> runs the shell of either engine built or published in <dir> as its own process
             suites:  octane (all), octane:<name>, octane-cpu (all) | octane-cpu:<name> (fixed work, scored
                      by thread CPU time; V8SHARP_BENCH_SCALE divides the iterations, default 50),
                      octane-steady (all) | octane-steady:<name> (octane-cpu after one unmeasured pass),
@@ -456,10 +456,12 @@ public static partial class Program
             if (!V8SharpModes.TryGetValue(mode, out var flags)) throw new ArgumentException("unknown v8sharp mode " + mode);
             if (childSuite.StartsWith("octane-cpu:", StringComparison.Ordinal) || childSuite.StartsWith("octane-steady:", StringComparison.Ordinal))
                 throw new ArgumentException("octane-cpu, octane-steady and octane-quick need the in-process hosts (cpuTimeMs)");
-            string shell = Path.Combine(buildDir, OperatingSystem.IsWindows() ? "d8sharp.exe" : "d8sharp");
+            // (The native engine's shell, src/V8Sharp.Native, is called V8Sharp.)
+            string program = File.Exists(Path.Combine(buildDir, "d8sharp.dll")) || File.Exists(Path.Combine(buildDir, "d8sharp")) ? "d8sharp" : "V8Sharp";
+            string shell = Path.Combine(buildDir, OperatingSystem.IsWindows() ? program + ".exe" : program);
             var (workDir, files, driver) = Workload(suite);
             psi.FileName = File.Exists(shell) ? shell : "dotnet";
-            if (!File.Exists(shell)) psi.ArgumentList.Add(Path.Combine(buildDir, "d8sharp.dll"));
+            if (!File.Exists(shell)) psi.ArgumentList.Add(Path.Combine(buildDir, program + ".dll"));
             psi.WorkingDirectory = workDir;
             foreach (string flag in (flags + " " + Environment.GetEnvironmentVariable("V8SHARP_BENCH_FLAGS")).Split(' ',
                          StringSplitOptions.RemoveEmptyEntries))

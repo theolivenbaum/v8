@@ -7,6 +7,7 @@
 // the site of the current call, the window on the register stack, the spill slots, the outgoing arguments. The collector scans the stack
 // conservatively, so frames need no maps. Exceptions never unwind through machine code: an entry into C#
 // catches them (MachineIsolate.Pending), and the code returns or goes to its catch block.
+using System.Runtime.Intrinsics.X86;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -638,7 +639,8 @@ namespace V8Sharp.Machine
             m->Context = saved.Ptr;
             if (argc < 0 && m->Incoming == 0 && code.TakesNewTarget) { m->Incoming = isolate.MaglevNewTarget._v; isolate.MaglevNewTarget = default; }
             m->Segment = &segment;
-            uint result = ((delegate* unmanaged<nint, uint, int, ulong*, int, MachineIsolate*, uint>)s_entry)(code.Address, function, argc, args, count, m);
+            CleanVectors();
+            uint result = Enter(code.Address, function, argc, args, count, m);
             m->Segment = outer;
             if (outer is not null) m->Top = outer->Top;
             m->RegisterTop = registers;
@@ -649,6 +651,21 @@ namespace V8Sharp.Machine
             if (m->Pending != 0) Rethrow(m);
             return Unsafe.BitCast<uint, JSValue>(result);
         }
+
+        // (Not inlined: .NET prepares for the call at the start of the method, which has to come after CleanVectors.)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static uint Enter(nint code, uint function, int argc, ulong* args, int count, MachineIsolate* m) =>
+            ((delegate* unmanaged<nint, uint, int, ulong*, int, MachineIsolate*, uint>)s_entry)(code, function, argc, args, count, m);
+
+        static readonly delegate* unmanaged[SuppressGCTransition]<void> s_clean = X86Base.IsSupported && Avx.IsSupported
+            ? (delegate* unmanaged[SuppressGCTransition]<void>)ExecutableMemory.Add([0xC5, 0xF8, 0x77, 0xC3]) : null;      // vzeroupper; ret
+
+        /// <summary>
+        /// Before a call from C# to native code. C# clears the locals of a method with 256-bit registers and doesn't reset
+        /// them before it calls native code. Intel processors then take about 50 ns for the first SSE instruction there.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CleanVectors() { if (s_clean != null) s_clean(); }
 
         [ThreadStatic] static ulong t_stack;
 

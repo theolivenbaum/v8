@@ -110,7 +110,7 @@ hand in `src/V8Sharp.Native`.
 - **Speed** of the interpreter on Octane: 1.13x today's, 47% of V8 `--jitless`. Slower only on number-heavy code (navier-stokes 0.56x).
 - **Cycles** through both heaps (an object, its .NET part, and back) are found by full collections (`Cycles.cs`).
 
-To build and test it: `tools/V8Sharp.NativeTranslator/build-native.sh`, then
+To build and test it: `dotnet build -c Release src/V8Sharp.Native`, then
 `dotnet build -c Release tools/V8Sharp.TestRunner.Native -o <dir>` and run it with
 `V8SHARP_TESTS_PER_WORKER=25`.
 
@@ -205,6 +205,11 @@ not given a machine yet.
 The new engine becomes the default. The old object layer, the IL tiers and the build switch are removed
 after one release in which both can be selected.
 
+**Where it stands.** It is the default on this branch. `dotnet build src/V8Sharp.Native` generates and builds it, the solution
+includes it, and programs reference `$(V8SharpEngineProject)`, which `-p:V8SharpEngine=managed` points at today's engine.
+`V8Sharp.Bench` is such a program. What is left is the release itself, and after it the removal. The unit tests are compiled
+against the engine's source, so `dotnet test` stays on today's engine until then, and `run.sh` translates them for the new one.
+
 ## Platforms
 
 Decided: Linux, Windows and macOS, each on x64 and arm64. What that asks of the earlier stages:
@@ -231,7 +236,7 @@ Decided: Linux, Windows and macOS, each on x64 and arm64. What that asks of the 
 
 ## Rules for every stage
 
-- The default build stays today's engine until stage 6, and main stays releasable.
+- The default build is today's engine until stage 6, and main stays releasable.
 - No stage starts before the one before it meets its "done when". A missed stop condition is reported, not
   worked around.
 - Work is merged to main in small pull requests, not kept on a long-lived branch.

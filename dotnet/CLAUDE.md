@@ -30,7 +30,10 @@ Read `dotnet/todo.md` for live status and the work queue, and
    `dotnet/deviations.md` under the component's heading. Replacing V8's GC, handles, snapshot and
    machine-code backends is by design (architecture.md section 2) and needs no
    per-site comment.
-5. **Safe C#.** `AllowUnsafeBlocks` is off. A project that needs `unsafe`
+5. **Safe C#, except in the core of the native engine.** Unsafe code belongs in
+   `V8Sharp.Native` (heap, values, machine code) and `V8Sharp.Codegen`, behind
+   their types: a bug there can corrupt memory instead of throwing.
+   Everywhere else `AllowUnsafeBlocks` is off. Another project that needs `unsafe`
    turns it on in its own `.csproj` with a comment, and each `unsafe` block
    says why a safe alternative (spans, `MemoryMarshal`, `Unsafe.As`,
    `BitConverter`, `Vector<T>`) is not enough. Prefer `Span<T>`,
@@ -46,6 +49,21 @@ Read `dotnet/todo.md` for live status and the work queue, and
    `in` parameters, `[MethodImpl(AggressiveInlining)]` for tiny helpers,
    sealed classes, and `switch` on `InstanceType` rather than type tests
    chains.
+
+## Two engines
+
+- **The native engine is the default** (`src/V8Sharp.Native`): JavaScript objects live in a heap
+  of its own, and hot functions become machine code. Its source is **generated** from `src/V8Sharp` and
+  `src/V8Sharp.D8` by `tools/V8Sharp.NativeTranslator`, as a part of its build. So fix bugs in
+  `src/V8Sharp`, never in `artifacts/native-engine`; only the heap, the collector and the code
+  generator are written by hand, in `src/V8Sharp.Native`.
+- **The managed engine** (`src/V8Sharp` itself) keeps objects in .NET's heap and compiles to IL. It stays
+  selectable for one release (docs/native-heap-plan.md, stage 6). It is also what the source is checked with.
+- A program is built for one of them: reference `$(V8SharpEngineProject)` and choose with
+  `-p:V8SharpEngine=native|managed` (Directory.Build.props). Code that uses only `V8Sharp.Hosting`
+  (docs/hosting.md) builds with both.
+- **Test a change on both**: `dotnet test` runs the unit tests on the managed engine,
+  `tests/V8Sharp.Native.Tests/run.sh <project>` on the native one.
 
 ## Target and language level
 
@@ -84,9 +102,9 @@ dotnet/
                                     the only engine project with unsafe code)
     V8Sharp/                     <- src/objects, execution, init, interpreter, builtins,
                                     runtime, ic, json, date, compiler (IL tiers) ...
-    V8Sharp.D8/                  <- src/d8 : the d8sharp shell (also used in-process by tests)
-    V8Sharp.Native/              the engine's own heap, values and machine code (unsafe); the rest of that engine is
-                                    src/V8Sharp, translated by tools/V8Sharp.NativeTranslator (docs/native-heap-plan.md)
+    V8Sharp.D8/                  <- src/d8 : the d8sharp shell of the managed engine (also used in-process by tests)
+    V8Sharp.Native/              the native engine, the default, with its shell: heap, values and machine code (unsafe);
+                                    the rest is src/V8Sharp, translated (docs/native-heap-plan.md)
     V8Sharp.Oracle/              the real V8 (ClearScript) for differential testing
   tests/
     V8Sharp.<Area>.Tests/        ports of test/unittests and test/cctest
@@ -106,6 +124,12 @@ cd dotnet
 dotnet build -c Release
 dotnet test -c Release                               # everything
 dotnet test -c Release tests/V8Sharp.Base.Tests       # one area
+dotnet run -c Release --project src/V8Sharp.Native -- -e 'print(1+1)'      # the shell
+dotnet run -c Release --project tools/V8Sharp.TestRunner.Native -- mjsunit --engine v8sharp
+tests/V8Sharp.Native.Tests/run.sh V8Sharp.Tests -parallel none   # unit tests on the native engine
+# as it ships, one native program:
+dotnet publish -c Release src/V8Sharp.Native -r linux-x64 -p:PublishAot=true -o artifacts/aot
+# the managed engine:
 dotnet run -c Release --project src/V8Sharp.D8 -- -e 'print(1+1)'
 dotnet run -c Release --project tools/V8Sharp.TestRunner -- mjsunit --engine v8sharp
 dotnet run -c Release --project tools/V8Sharp.TestRunner -- test262 --engine oracle

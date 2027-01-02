@@ -990,6 +990,7 @@ sealed unsafe partial class MachineCompiler
             case Opcode.CheckSymbol: Check(n, nameof(MaglevBuiltins.IsSymbol), true, Arg.T(n.Inputs[0])); return;
             case Opcode.CheckInstanceType:
                 if (n.Int0 == 2) { int a = Tagged(n.Inputs[0]); CheckReceiver(a, Exit(n)); return; }
+                if (n.Int0 == 3) { int a = Tagged(n.Inputs[0]); _.CompareHeap(a, 4, 0); _.Jump(Cond.NotEqual, Exit(n)); return; }     // (FixedArrayBase.IsCowArray)
                 Check(n, n.Int0 switch
                 {
                     1 => nameof(MaglevBuiltins.IsInternalizedString), 4 => nameof(MaglevBuiltins.IsJSReceiverOrNullOrUndefined),

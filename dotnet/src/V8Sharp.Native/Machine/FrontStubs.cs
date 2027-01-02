@@ -36,6 +36,7 @@ sealed unsafe class FrontStubs
             case nameof(MaglevBuiltins.StringAt):
             case nameof(MaglevReducedBuiltins.StringCharAt): s.CharAt(Argument(1), Argument(2)); break;
             case nameof(MaglevBuiltins.ArrayPop): s.ArrayPop(Argument(1)); break;
+            case nameof(MaglevBuiltins.MaybeGrowFastElements): s.GrowForStore(Argument(1), Argument(2), Argument(3)); break;
             case nameof(MaglevBuiltins.MaybeGrowFastElementsForPush): s.GrowForPush(Argument(1), Argument(2), Argument(3)); break;
             case nameof(MaglevBuiltins.StringAdd): s.StringAdd(Argument(1), Argument(2)); break;
             // (These need more registers than Windows leaves for arguments.)
@@ -373,6 +374,29 @@ sealed unsafe class FrontStubs
     {
         a.Movl(r10, Heap(array, Layout.JSObject_Elements));
         a.Cmpl(Heap(r10, 4), 0); IfNotEqual(slow);                  // (copy on write)
+    }
+
+    /// <summary>A store below the capacity: to an element, or to the one after the last.</summary>
+    void GrowForStore(Reg obj, Reg index, Reg isJSArray)
+    {
+        Label tagged = a.NewLabel(), writable = a.NewLabel();
+        WritableElements(obj);
+        a.Movzxwl(rax, Heap(r10, 0));
+        a.Cmpl(rax, Layout.FixedArray__Type); IfEqual(tagged);
+        a.Cmpl(rax, Layout.FixedDoubleArray__Type); IfNotEqual(slow);
+        a.Bind(tagged);
+        a.Movl(r11, Heap(r10, Layout.FixedArray__data));
+        a.Testl(r11, r11); IfEqual(slow);
+        a.Cmpl(index, Heap(r11, 4)); a.J(above_equal, slow);
+        a.Testl(isJSArray, isJSArray); IfEqual(writable);
+        a.Movsd(XMMRegister.xmm0, Heap(obj, Layout.JSArray__length)); a.Cvttsd2si(r11, XMMRegister.xmm0);
+        a.Cmpl(index, r11); a.J(below, writable); IfNotEqual(slow);
+        a.Addl(r11, 1);
+        a.Cvtlsi2sd(XMMRegister.xmm0, r11);
+        a.Movsd(Heap(obj, Layout.JSArray__length), XMMRegister.xmm0);
+        a.Bind(writable);
+        a.Movl(rax, r10);
+        a.Ret();
     }
 
     void GrowForPush(Reg array, Reg oldLength, Reg count)

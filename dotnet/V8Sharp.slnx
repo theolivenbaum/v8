@@ -7,6 +7,7 @@
     <Project Path="src/V8Sharp.Codegen/V8Sharp.Codegen.csproj" />
     <Project Path="src/V8Sharp/V8Sharp.csproj" />
     <Project Path="src/V8Sharp.D8/V8Sharp.D8.csproj" />
+    <Project Path="src/V8Sharp.Native/V8Sharp.Native.csproj" />
     <Project Path="src/V8Sharp.Oracle/V8Sharp.Oracle.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -21,7 +22,9 @@
     <Project Path="tests/V8Sharp.Conformance.Tests/V8Sharp.Conformance.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/V8Sharp.NativeTranslator/V8Sharp.NativeTranslator.csproj" />
     <Project Path="tools/V8Sharp.TestRunner/V8Sharp.TestRunner.csproj" />
+    <Project Path="tools/V8Sharp.TestRunner.Native/V8Sharp.TestRunner.Native.csproj" />
     <Project Path="tools/V8Sharp.Diff/V8Sharp.Diff.csproj" />
     <Project Path="tools/V8Sharp.Bench/V8Sharp.Bench.csproj" />
     <Project Path="tools/V8Sharp.RegExp.Bench/V8Sharp.RegExp.Bench.csproj" />

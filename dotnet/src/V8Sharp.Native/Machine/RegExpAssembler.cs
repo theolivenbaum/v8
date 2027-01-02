@@ -378,8 +378,15 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
             t_block = (MachineIsolate*)NativeMemory.AllocZeroed((nuint)sizeof(MachineIsolate));
             t_block->RegExpStack = (byte*)NativeMemory.Alloc(kStackSize);
         }
-        fixed (char* p = subject) fixed (int* o = output) return s_enter(p, subject.Length, index, o, t_block, address);
+        fixed (char* p = subject) fixed (int* o = output)
+        {
+            Machine.CleanVectors();
+            return Call(p, subject.Length, index, o, t_block, address);
+        }
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Call(char* subject, nint length, nint index, int* output, MachineIsolate* block, nint address) => s_enter(subject, length, index, output, block, address);
 
     public static void Install()
     {

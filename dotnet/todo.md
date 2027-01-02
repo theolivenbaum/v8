@@ -19,11 +19,16 @@ The plan and its status are in `docs/native-heap-plan.md`, the differences from 
 - [x] Compiler for x64 (System V and Windows) and arm64; regular expressions in machine code on both
 - [x] Several isolates and threads; `Isolate.Deinit` frees everything; cycles through both heaps are collected
 - [x] Unit tests on the native engine (`tests/V8Sharp.Native.Tests/run.sh`): V8Sharp.Tests, Wasm, AsmJs, Conformance
-- [ ] A fresh test262 on it (Lumen passes)
-- [ ] mjsunit and test262 with a collection every few hundred allocations, and with optimization forced
-- [ ] WebAssembly's compiler emits IL, which a program compiled ahead of time cannot run: wasm is interpreted there
-- [ ] Stage 5: handles for hosts; mjsunit and test262 on each platform
-- [ ] Stage 6: make it the default
+- [x] test262 on it: 94,881 of 95,123 as expected, none newly failing; the same with a collection every 20,000 allocations
+- [x] mjsunit with a collection every 5,000 allocations and with optimization forced: what newly fails needs the
+      baseline tier, fails on the managed engine with the same flags, or runs out of time under stress (`max-wasm-functions`)
+- [ ] test262 with optimization forced
+- [x] The program compiled ahead of time passes mjsunit, message and webkit
+- [ ] A machine-code compiler for WebAssembly: the one there is makes IL, so a program compiled ahead of time interprets wasm
+- [x] Stage 5: handles for hosts (`V8Sharp.Hosting`, docs/hosting.md)
+- [ ] Stage 5: mjsunit and test262 on each platform (the `conformance` jobs of `.github/workflows/v8sharp-platforms.yml`)
+- [x] Stage 6: the default of the build, the solution and the tools; `-p:V8SharpEngine=managed` selects the old one
+- [ ] Stage 6: after a release with both, remove the managed object layer, the IL tiers and the switch
 
 The experiment that started it, `experiments/V8Sharp.NativeHeap`, stays as a small model of the design.
 

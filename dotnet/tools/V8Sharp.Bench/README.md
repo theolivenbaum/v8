@@ -49,6 +49,18 @@ V8's: see `lumen/README.md`.
   the thread's CPU time varies far less than Octane's wall-clock score; use it
   for A/B of V8Sharp builds, and the wall-clock `octane` suites against V8.
 
+**Which engine.** `V8Sharp.Bench` is built with the native engine, the default, or with the managed one
+(`-p:V8SharpEngine=managed`, output in `bin/managed`). Its `v8sharp` engine is the one it was built with. Measure the native engine
+in the form it ships in, one program compiled ahead of time, through its shell:
+
+```bash
+dotnet publish -c Release src/V8Sharp.Native -r linux-x64 -p:PublishAot=true -o artifacts/aot
+dotnet tools/V8Sharp.Bench/bin/Release/net11.0/V8Sharp.Bench.dll compare --suites octane \
+    --engines d8sharp@artifacts/aot,v8:jit --runs 3
+```
+
+What follows about ReadyToRun and the tiers is about the managed engine.
+
 **Measure start-up-sensitive runs against a publish, not `bin/`.** From
 `bin/`, every engine method is compiled by the JIT at tier 0 on first use
 (the bootstrapper, parser, interpreter), which is most of a short run: a
