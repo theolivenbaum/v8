@@ -1,0 +1,5 @@
+mjsunit/baseline/batch-compilation  # no baseline tier
+mjsunit/baseline/test-baseline  # no baseline tier
+mjsunit/baseline/test-osr-maglev  # no baseline tier
+mjsunit/es6/for-of-array-iterator-optimization-baseline  # no baseline tier
+mjsunit/regress/regress-508532603  # no baseline tier

@@ -78,3 +78,53 @@ jobs:
         # On Windows the reference V8 (ClearScript) exports no function to set
         # its flags, and has no ARM64 build: nothing to compare with there.
         run: dotnet test -c Release tests/V8Sharp.Tests ${{ runner.os == 'Windows' && '--filter FullyQualifiedName!~Oracle' || '' }}
+
+  # The whole conformance suites on the native heap.
+  conformance:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04 }
+          - { name: linux-arm64, os: ubuntu-24.04-arm }
+          - { name: windows-x64, os: windows-2025 }
+          - { name: windows-arm64, os: windows-11-arm }
+          - { name: macos-x64, os: macos-15-intel }
+          - { name: macos-arm64, os: macos-latest }
+    name: conformance ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+        working-directory: dotnet
+    steps:
+      - name: Keep line ends as they are
+        run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            dotnet
+            test/mjsunit
+            test/message
+            test/webkit
+            test/test262
+            include
+      - uses: actions/checkout@v4
+        with:
+          repository: theolivenbaum/test262
+          ref: 7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd
+          path: test/test262/data
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: dotnet/global.json
+      - name: Build
+        run: |
+          tools/V8Sharp.NativeTranslator/build-native.sh artifacts/native
+          dotnet build -c Release -v q tools/V8Sharp.TestRunner.Native -o artifacts/native-runner
+      - name: mjsunit, message and webkit
+        run: tests/V8Sharp.Native.Tests/conformance.sh mjsunit message webkit --jobs 4
+      - name: test262
+        if: always()
+        run: tests/V8Sharp.Native.Tests/conformance.sh test262 --jobs 4
