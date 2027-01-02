@@ -84,11 +84,14 @@ dotnet/
     V8Sharp/                     <- src/objects, execution, init, interpreter, builtins,
                                     runtime, ic, json, date, compiler (IL tiers) ...
     V8Sharp.D8/                  <- src/d8 : the d8sharp shell (also used in-process by tests)
+    V8Sharp.Native/              the engine's own heap, values and machine code (unsafe); the rest of that engine is
+                                    src/V8Sharp, translated by tools/V8Sharp.NativeTranslator (docs/native-heap-plan.md)
     V8Sharp.Oracle/              the real V8 (ClearScript) for differential testing
   tests/
     V8Sharp.<Area>.Tests/        ports of test/unittests and test/cctest
     V8Sharp.Parity.Tests/        same script through V8Sharp and the oracle
     V8Sharp.Lumen.Tests/         the JavaScript of lumen's tests, and generated programs, against the oracle
+    V8Sharp.Native.Tests/        runs the other test projects on the native heap (run.sh); V8Sharp.Native.Scripts: under stress
     V8Sharp.Conformance.Tests/   curated mjsunit/test262 gates for CI
   tools/
     V8Sharp.Diff/                corpus and fuzzer runs of V8Sharp's tiers against the oracle

@@ -9,7 +9,23 @@ namespace V8Sharp.Tests.Builtins;
 
 public class WeakRefsBuiltinsTest : CoreBuiltinsTest
 {
-    void EndJob() => i_isolate.DefaultMicrotaskQueue.PerformCheckpoint(i_isolate);
+    void EndJob()
+    {
+        i_isolate.DefaultMicrotaskQueue.PerformCheckpoint(i_isolate);
+        ClearStack();
+    }
+
+    /// <summary>
+    /// Overwrites what earlier calls left on the stack: the frames of a collection come to lie there, and the one
+    /// that scans the stack (V8SHARP_NATIVE_HEAP) would find the targets in what they have not written yet.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void ClearStack()
+    {
+        Span<byte> words = stackalloc byte[16 << 10];
+        words.Clear();
+        GC.KeepAlive(words[^1]);
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     JSValue NewWeakRefToGarbage() => New("WeakRef", Obj());

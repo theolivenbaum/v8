@@ -22,4 +22,7 @@
     <EmbeddedResource Include="../V8Sharp.TestRunner/Shell/d8-shim.js" LogicalName="V8Sharp.TestRunner.Shell.d8-shim.js" />
     <None Include="../V8Sharp.TestRunner/buildconfig/*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="buildconfig" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="V8Sharp.Conformance.Tests" />
+  </ItemGroup>
 </Project>

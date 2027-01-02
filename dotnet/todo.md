@@ -9,13 +9,23 @@ See `docs/architecture.md` for the design.
 Legend: `[ ]` not started, `[~]` in progress, `[x]` done (tests green).
 
 
-## Native heap experiment (branch `claude/native-heap`)
+## Native heap (branch `claude/native-heap`)
 
-`experiments/V8Sharp.NativeHeap`: compressed heap, scavenger with conservative stack scanning,
-bytecode to x64 without IL. It runs all of acorn and esprima. Warm, against V8Sharp today: 3.4x on acorn
-and 2.8x on esprima, which is level with V8's full JIT on acorn and about 15% slower on esprima. Correct
-under constant collection. Limits and method are in its README. The staged plan for
-moving the engine to it is `docs/native-heap-plan.md` (approved; stage 0 in progress: the translated engine runs mjsunit in its interpreter, without a collector).
+The plan and its status are in `docs/native-heap-plan.md`, the differences from V8 in `deviations.md` ("The native heap").
+
+- [x] Stage 0 and 1: `tools/V8Sharp.NativeTranslator` turns the engine's source into code over `src/V8Sharp.Native`
+- [x] Stage 2, speed: the interpreter runs Octane 1.13x as fast as today's (47% of V8 `--jitless`)
+- [x] Stage 3, speed: Web Tooling 2.4x today's engine once warm (41% of V8's full JIT)
+- [x] Compiler for x64 (System V and Windows) and arm64; regular expressions in machine code on both
+- [x] Several isolates and threads; `Isolate.Deinit` frees everything; cycles through both heaps are collected
+- [x] Unit tests on the native engine (`tests/V8Sharp.Native.Tests/run.sh`): V8Sharp.Tests, Wasm, AsmJs, Conformance
+- [ ] The Lumen suite and a fresh test262 on it
+- [ ] mjsunit and test262 with a collection every few hundred allocations, and with optimization forced
+- [ ] WebAssembly's compiler emits IL, which a program compiled ahead of time cannot run: wasm is interpreted there
+- [ ] Stage 5: handles for hosts; mjsunit and test262 on each platform
+- [ ] Stage 6: make it the default
+
+The experiment that started it, `experiments/V8Sharp.NativeHeap`, stays as a small model of the design.
 
 ## Infrastructure
 

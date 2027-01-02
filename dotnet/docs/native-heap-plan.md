@@ -1,8 +1,9 @@
 # Plan: moving V8Sharp to its own heap
 
-Status: approved, all stages. Stages 0 and 1 are done (by translation instead of by hand). Stage 3 has passed its speed
-condition on x64: the Web Tooling programs run 2.4x as fast as on today's engine once warm. Still open in stages 2 and 3: the suites
-under constant collection and with optimization forced, and the arm64 compiler.
+Status: approved, all stages. Stages 0 and 1 are done (by translation instead of by hand). Stages 2 and 3 meet their
+speed conditions: the interpreter runs Octane 1.13x as fast as today's, and the Web Tooling programs run 2.4x as fast as on
+today's engine once warm. Still open in both: the suites under constant collection and with optimization forced. Stage 4
+is under way: the unit test projects run on the new engine. The checklist is in `todo.md`.
 
 `experiments/V8Sharp.NativeHeap` showed that a JavaScript heap of our own, with x64 code generated
 directly against it, runs acorn at the speed of V8's full JIT (3.4x V8Sharp today) and esprima about
@@ -105,7 +106,8 @@ hand in `src/V8Sharp.Native`.
 - **Values** are 32 bits; arrays, strings and objects are in the native heap.
 - **Collector:** mark-sweep, non-moving, with conservative stack scanning. Marking and sweeping run on up to four
   threads. Roots in C# (statics, fields, lambdas) are found through generated tracing code and reflection.
-- **Speed** of the interpreter is about today's (estimate: 1.03x on Octane, not yet one full run).
+- **Speed** of the interpreter on Octane: 1.13x today's, 47% of V8 `--jitless`. Slower only on number-heavy code (navier-stokes 0.56x).
+- **Cycles** through both heaps (an object, its .NET part, and back) are found by full collections (`Cycles.cs`).
 
 To build and test it: `tools/V8Sharp.NativeTranslator/build-native.sh`, then
 `dotnet build -c Release tools/V8Sharp.TestRunner.Native -o <dir>` and run it with
@@ -153,7 +155,7 @@ reused where they do not assume IL.
 - **Expected** 60 to 80% of V8's full JIT, warm, on programs like acorn. Less where built-ins dominate.
 - **Stop if** Web Tooling as a whole is below 2x today's engine.
 
-**Where it stands.** `src/V8Sharp.Native/Machine` generates x64 code from today's Maglev graphs, on a background thread,
+**Where it stands.** `src/V8Sharp.Native/Machine` generates x64 and arm64 code from today's Maglev graphs, on a background thread,
 with V8's stub cache, the small built-ins and the regular expressions in machine code too. There is no baseline
 tier. The engine is meant to ship compiled ahead of time (`PublishAot`), with a recorded profile (`engine.mibc`).
 All 18 Web Tooling programs, one round on Linux x64, geometric means:
@@ -175,6 +177,12 @@ change), `ArrayBuffer`, weak collections, `WeakRef` and `FinalizationRegistry` (
 .NET weak references, all replaced by the collector's own), serialization, workers.
 
 - **Done when** every suite that passes today passes on the new engine.
+
+**Where it stands.** On the native engine pass: `V8Sharp.Tests` (without the tests listed, with reasons, in
+`tests/V8Sharp.Native.Tests/not-applicable.txt`), `V8Sharp.Wasm.Tests`, `V8Sharp.AsmJs.Tests`, `V8Sharp.Conformance.Tests`,
+and the `message`, `webkit` and `mjsunit` suites, apart from five mjsunit tests that assert the baseline tier. Several
+isolates run at once, each on its thread, and give everything back on `Deinit`. Open: compiled WebAssembly is IL, which works
+under .NET's JIT but not in the program compiled ahead of time.
 
 ### Stage 5: hosts and platforms
 
@@ -206,10 +214,10 @@ Decided: Linux, Windows and macOS, each on x64 and arm64. What that asks of the 
 - Sharing values with a compiler thread uses acquire and release operations. Code that only works because
   of x64's memory order is a bug.
 - `V8Sharp.Codegen/Platform.cs` has the first four rows for all six targets.
-- `.github/workflows/v8sharp-platforms.yml` runs the experiment (`check.sh`, with constant collection) and
-  today's engine's unit tests on every push to this branch. Passing: Linux, Windows on x64 and arm64, macOS on x64. macOS on
-  arm64 has not run: GitHub had no machine free. On Windows, tests that compare with real V8 are left out,
-  because ClearScript's Windows library cannot set V8's flags and has none for arm64.
+- `.github/workflows/v8sharp-platforms.yml` runs the experiment, scripts under constant collection, the compiler, maglev and
+  regexp directories of mjsunit, and the unit tests of both engines, on all six targets, on every push to this branch.
+  On Windows, tests that compare with real V8 are left out, because ClearScript's Windows library cannot set V8's flags and
+  has none for arm64.
 - The first run found two bugs in today's engine, both fixed: compiled code on arm64 gave 2147483647
   where a sum had to wrap around (`.NET` conversions saturate there), and a call through thousands of
   nested bound functions overflowed the native stack on Windows.

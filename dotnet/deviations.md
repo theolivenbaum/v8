@@ -1975,3 +1975,28 @@ vendored code carry a `V8Sharp:` comment at the site.
   to such code) is compiled per instance. A new instance installs every
   shared function when it is created, since shared code calls its callees'
   shared code directly.
+
+## The native heap (`V8SHARP_NATIVE_HEAP`, `src/V8Sharp.Native`)
+
+How the engine over its own heap differs from V8, beyond the differences above, which it shares.
+
+- **No baseline tier.** Code goes from the interpreter to Maglev's machine code. Sparkplug's gain is small next to an
+  interpreter in C#, and it would be a third code generator. `%HasBaseline...` and `isBaseline` are false, which five mjsunit tests
+  notice: baseline/test-baseline, baseline/test-osr-maglev, baseline/batch-compilation,
+  es6/for-of-array-iterator-optimization-baseline, regress/regress-508532603.
+- **Collector.** One generation, mark-sweep, non-moving, with the program stopped; V8 has a scavenger and a concurrent,
+  compacting collector. The stack is scanned conservatively, which V8 also supports (`v8_enable_conservative_stack_scanning`): a stale
+  word on it can keep an object alive for a while.
+- **Objects with .NET parts.** What a heap object holds in .NET is in a table of slots. .NET objects that hold heap references
+  are roots for most collections; full ones (`gc()`, and when the heap has doubled) look for garbage cycles through both heaps,
+  as V8's unified heap does for Blink. An entry of a .NET-side ephemeron table whose value reaches its own key is not freed.
+- **Stopping threads.** A collection waits 250 ms for the other threads of the process to reach a safepoint, then goes
+  without a collection until they do. V8 waits as long as it takes. All isolates share one heap and one 4 GB cage.
+- **Disposal is explicit.** `Isolate.Deinit` frees an isolate's code, constants and tables, as V8's `Isolate::Dispose` does. Without
+  it they stay: machine code refers to them by address.
+- **One code generator for two processors.** Arm64 code goes through the x64 assembler's interface
+  (`V8Sharp.Codegen/Arm64/Assembler.cs` derives from it), with x64's register names. V8 has a backend for each. Some sequences
+  take more instructions than they would.
+- **Regular expressions** in machine code match once per call (not for `/g` and `/y` loops), use a backtrack stack of a
+  fixed size and no SIMD; a match that overflows the stack or backtracks very often goes on in the C# engine. On Windows,
+  patterns with back references are not compiled. The header of `Machine/RegExpAssembler.cs` has the details.

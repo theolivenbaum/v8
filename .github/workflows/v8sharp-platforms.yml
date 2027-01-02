@@ -68,7 +68,11 @@ jobs:
       - name: Engine unit tests on the native heap
         if: always()
         # (One at a time: some of them want to see what a garbage collection frees.)
-        run: tests/V8Sharp.Native.Tests/run.sh V8Sharp.Tests -parallel none ${{ runner.os == 'Windows' && '-class- "*Oracle*"' || '' }}
+        run: |
+          tests/V8Sharp.Native.Tests/run.sh V8Sharp.Tests -parallel none ${{ runner.os == 'Windows' && '-method- "*Oracle*"' || '' }} || failed=1
+          tests/V8Sharp.Native.Tests/run.sh V8Sharp.AsmJs.Tests || failed=1
+          ${{ runner.os != 'Windows' && 'tests/V8Sharp.Native.Tests/run.sh V8Sharp.Wasm.Tests || failed=1' || '' }}
+          exit ${failed:-0}
       - name: Engine unit tests
         if: always()
         # On Windows the reference V8 (ClearScript) exports no function to set

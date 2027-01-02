@@ -21,7 +21,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(Artifacts)/native-tests/$(Suite)/**/*.cs" />
-    <Compile Include="shared/*.cs" />
+    <Compile Include="shared/*.cs" Exclude="shared/IsolateMemoryTest.cs" />
+    <Compile Include="shared/IsolateMemoryTest.cs" Condition="'$(Suite)' == 'V8Sharp.Tests'" />
     <Reference Include="$(Artifacts)/native/V8Sharp.dll" />
     <ProjectReference Include="../../src/V8Sharp.Oracle/V8Sharp.Oracle.csproj" />
     <ProjectReference Include="../../src/V8Sharp.Parsing/V8Sharp.Parsing.csproj" />
@@ -29,6 +30,15 @@
     <ProjectReference Include="../../src/V8Sharp.Wasm/V8Sharp.Wasm.csproj" />
     <ProjectReference Include="../../src/V8Sharp.Codegen/V8Sharp.Codegen.csproj" />
     <ProjectReference Include="../../src/V8Sharp.Base/V8Sharp.Base.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Suite)' == 'V8Sharp.AsmJs.Tests' Or '$(Suite)' == 'V8Sharp.Conformance.Tests' Or '$(Suite)' == 'V8Sharp.Lumen.Tests'">
+    <ProjectReference Include="../../tools/V8Sharp.TestRunner.Native/V8Sharp.TestRunner.Native.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Suite)' == 'V8Sharp.Lumen.Tests'">
+    <Compile Include="../../tools/V8Sharp.Diff/*.cs" Exclude="../../tools/V8Sharp.Diff/Program.cs" />
+    <EmbeddedResource Include="../../tools/V8Sharp.Diff/prelude.js" LogicalName="V8Sharp.Diff.prelude.js" />
+    <None Include="../V8Sharp.Lumen.Tests/corpus/**" Exclude="../V8Sharp.Lumen.Tests/corpus/coverage.tsv" CopyToOutputDirectory="PreserveNewest" LinkBase="corpus" />
+    <None Include="../V8Sharp.Lumen.Tests/regressions/*.js" CopyToOutputDirectory="PreserveNewest" LinkBase="regressions" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
