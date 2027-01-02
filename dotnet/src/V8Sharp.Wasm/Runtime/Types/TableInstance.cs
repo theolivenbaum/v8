@@ -27,7 +27,7 @@ namespace Wacs.Core.Runtime.Types
     public class TableInstance
     {
         //The actual data array, filled in by InstantiateModule with table.init instructions
-        public readonly List<Value> Elements;
+        public readonly TableElements Elements;
 
         public readonly TableType Type;
 
@@ -51,7 +51,7 @@ namespace Wacs.Core.Runtime.Types
         public TableInstance(TableType type, Value refVal)
         {
             Type = (TableType)type.Clone();
-            Elements = new List<Value>((int)type.Limits.Minimum);
+            Elements = new TableElements((int)type.Limits.Minimum);
 
             for (long i = 0; i < type.Limits.Minimum; i++)
             {
@@ -64,8 +64,12 @@ namespace Wacs.Core.Runtime.Types
         /// </summary>
         /// <param name="type">Clones the type</param>
         /// <param name="elems">Makes a copy of the element list</param>
-        private TableInstance(TableType type, IEnumerable<Value> elems) =>
-            (Type, Elements) = ((TableType)type.Clone(), elems.ToList());
+        private TableInstance(TableType type, IEnumerable<Value> elems)
+        {
+            Type = (TableType)type.Clone();
+            Elements = new TableElements(0);
+            foreach (Value v in elems) Elements.Add(v);
+        }
 
         public TableInstance Clone() => new(Type, Elements);
 

@@ -60,11 +60,19 @@ internal sealed class WasmModuleCompiler
     WasmModuleCompiler(WasmEngine engine) => _engine = engine;
 
     /// <summary>
-    /// Whether the isolate compiles wasm (V8: not --wasm-jitless). Compiled wasm is IL, which a program compiled
-    /// ahead of time can't make: there the interpreter runs all of it.
+    /// Whether the isolate compiles wasm (V8: not --wasm-jitless). This compiler makes IL, which a program compiled
+    /// ahead of time can't; there the native engine compiles wasm to machine code itself (src/V8Sharp.Native/Machine/Wasm).
     /// </summary>
     public static bool IsEnabled(Isolate isolate) =>
-        !s_disabled && RuntimeFeature.IsDynamicCodeSupported && !isolate.Flags.wasm_jitless && !isolate.Flags.jitless;
+        !s_disabled && (RuntimeFeature.IsDynamicCodeSupported || ToMachineCode) && !isolate.Flags.wasm_jitless && !isolate.Flags.jitless;
+
+    /// <summary>Whether wasm becomes machine code directly (V8SHARP_WASM_MACHINE=1: also where IL could be made).</summary>
+#if V8SHARP_NATIVE_HEAP
+    public static bool ToMachineCode { get; } = Maglev.MachineHooks.AttachWasm is not null &&
+        (!RuntimeFeature.IsDynamicCodeSupported || Environment.GetEnvironmentVariable("V8SHARP_WASM_MACHINE") == "1");
+#else
+    public const bool ToMachineCode = false;
+#endif
 
     /// <summary>
     /// Sets up compiled code for a new instance (V8: the NativeModule's code
@@ -76,6 +84,13 @@ internal sealed class WasmModuleCompiler
         Isolate isolate = engine.Isolate;
         if (!IsEnabled(isolate)) return;
         ModuleInstance module = instanceObject.Instance;
+#if V8SHARP_NATIVE_HEAP
+        if (ToMachineCode)
+        {
+            Maglev.MachineHooks.AttachWasm!(engine, module, instanceObject.ModuleObject.WireBytes, instanceObject.ModuleObject.IsAsmJs);
+            return;
+        }
+#endif
         var data = new WasmInstanceData(engine, module, instanceObject.ModuleObject.WireBytes, new WasmModuleCompiler(engine),
             instanceObject.ModuleObject.SharedCode);
         data.AsmJs = instanceObject.ModuleObject.IsAsmJs;

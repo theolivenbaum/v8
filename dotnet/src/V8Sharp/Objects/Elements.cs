@@ -2094,7 +2094,7 @@ internal sealed class FastDoubleElementsAccessor(ElementsKind kind) : FastElemen
 
         var elements = (FixedDoubleArray)receiver.Elements;
         double value = objValue.Number;
-        if (double.IsNaN(value)) value = double.NaN;
+        if (double.IsNaN(value)) value = JSValue.QuietNaN;
         elements.Data.AsSpan((int)start, (int)(end - start)).Fill(value);
         return receiver;
     }
@@ -2198,7 +2198,7 @@ internal sealed class TypedElementsAccessor(ElementsKind kind) : ElementsAccesso
             case ElementsKind.BIGUINT64_ELEMENTS:
                 return BigInt.AsUint64((BigInt)value.Object, out lossless);
         }
-        double d = value.IsUndefined ? double.NaN : value.Number;
+        double d = value.IsUndefined ? JSValue.QuietNaN : value.Number;
         return FromScalar(d);
     }
 

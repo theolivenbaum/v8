@@ -758,9 +758,9 @@ namespace V8Sharp.Wasm
                 case ValType.I64:
                     return new Value(BigInt.AsInt64(BigInt.FromObject(isolate, value), out _));
                 case ValType.F32:
-                    return new Value((float)ObjectOps.ToNumber(isolate, value).Number);
+                    return new Value(WasmJsFast.ToF32(isolate, value));
                 case ValType.F64:
-                    return new Value(ObjectOps.ToNumber(isolate, value).Number);
+                    return new Value(WasmJsFast.ToF64(isolate, value));
                 case ValType.V128:
                     isolate.ThrowTypeError(MessageTemplate.WasmTrapJSTypeError);
                     return default;

@@ -1176,7 +1176,7 @@ sealed unsafe partial class MachineCompiler
                 Label nan = _.NewLabel();
                 _.JumpUnordered(nan);
                 _.Bind(number);
-                Defer(nan, () => { _.FloatImmediate(t, double.NaN); _.Jump(number); });
+                Defer(nan, () => { _.FloatImmediate(t, JSValue.QuietNaN); _.Jump(number); });
                 ElementsAddress(a);
                 _.StoreIndexedFloat(Masm.Scratch, i, t);
                 return;
@@ -1224,7 +1224,7 @@ sealed unsafe partial class MachineCompiler
                 CharCodeAt(t, a, i);
                 _.IntToFloat(d, t);
                 _.Bind(done);
-                Defer(outside, () => { _.FloatImmediate(d, double.NaN); _.Jump(done); });
+                Defer(outside, () => { _.FloatImmediate(d, JSValue.QuietNaN); _.Jump(done); });
                 return;
             }
             case Opcode.CheckedObjectToIndex:

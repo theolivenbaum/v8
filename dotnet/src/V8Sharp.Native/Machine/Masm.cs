@@ -38,9 +38,9 @@ sealed class Masm
     public readonly Assembler A = Assembler.Create();
     public Masm() => A.EntryPoint();
 
-    static Reg R(int r) => (Reg)r;
-    static XMMRegister X(int r) => (XMMRegister)(r - 16);
-    static Condition C(Cond c) => c switch
+    internal static Reg R(int r) => (Reg)r;
+    internal static XMMRegister X(int r) => (XMMRegister)(r - 16);
+    internal static Condition C(Cond c) => c switch
     {
         Cond.Equal => Condition.equal, Cond.NotEqual => Condition.not_equal, Cond.Less => Condition.less, Cond.GreaterEqual => Condition.greater_equal,
         Cond.LessEqual => Condition.less_equal, Cond.Greater => Condition.greater, Cond.Below => Condition.below, Cond.AboveEqual => Condition.above_equal,

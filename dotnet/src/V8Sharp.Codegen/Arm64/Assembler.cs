@@ -504,4 +504,77 @@ public sealed class Assembler : X64.Assembler
         Select(false, R(dst), kValue, kConstant, EQ);
         _flags = FlagsOf.Nothing;
     }
+
+    // ---- What WebAssembly needs besides ----------------------------------------------------------------------
+
+    public override void Addss(XMMRegister dst, XMMRegister src) => Real(0x1E202800, dst, dst, src);
+    public override void Subss(XMMRegister dst, XMMRegister src) => Real(0x1E203800, dst, dst, src);
+    public override void Mulss(XMMRegister dst, XMMRegister src) => Real(0x1E200800, dst, dst, src);
+    public override void Divss(XMMRegister dst, XMMRegister src) => Real(0x1E201800, dst, dst, src);
+    public override void Sqrtss(XMMRegister dst, XMMRegister src) => Real(0x1E21C000, dst, src);
+    /// <summary>fmin and fmax, which are WebAssembly's.</summary>
+    public void FloatMinMax(XMMRegister dst, XMMRegister a, XMMRegister b, bool max, bool single) => Real((single ? 0x1E204800u : 0x1E604800) | (max ? 0u : 0x1000), dst, a, b);
+    public override void Ucomiss(XMMRegister a, XMMRegister b) { EmitWord(0x1E202000u | (uint)D(b) << 16 | (uint)D(a) << 5); _flags = FlagsOf.Float; }
+    public override void Orpd(XMMRegister dst, XMMRegister src) => Real(0x4EA01C00, dst, dst, src);
+    static uint Rounding(RoundingMode mode) => mode switch { RoundingMode.kRoundToNearest => 0x4000, RoundingMode.kRoundUp => 0xC000, RoundingMode.kRoundDown => 0x14000, _ => 0x1C000 };
+    public override void Roundss(XMMRegister dst, XMMRegister src, RoundingMode mode) => Real(0x1E240000 + Rounding(mode), dst, src);
+    public override void Roundsd(XMMRegister dst, XMMRegister src, RoundingMode mode) => Real(0x1E640000 + Rounding(mode), dst, src);
+    public override void Cvtqsi2ss(XMMRegister dst, Reg src) => EmitWord(0x9E220000u | (uint)R(src) << 5 | (uint)D(dst));
+    public override void Movl(XMMRegister dst, Reg src) => EmitWord(0x1E270000u | (uint)R(src) << 5 | (uint)D(dst));
+    public override void Movl(Reg dst, XMMRegister src) => EmitWord(0x1E260000u | (uint)D(src) << 5 | (uint)R(dst));
+    /// <summary>The double truncated, long.MinValue for NaN and out of range.</summary>
+    public override void Cvttsd2siq(Reg dst, XMMRegister src)
+    {
+        EmitWord(0x1E602000u | (uint)D(src) << 16 | (uint)D(src) << 5);                          // fcmp d, d
+        EmitWord(0x9E780000u | (uint)D(src) << 5 | kValue);                                      // fcvtzs x17, d: the nearest number, or 0
+        Constant(kConstant, long.MinValue, true);
+        Select(true, kValue, kConstant, kValue, VS);
+        TryImmediate(0x11000000, true, kDisplacement, kValue, 1);
+        Rrr(0x6B000000, true, zr, kDisplacement, kConstant);                                     // long.MaxValue + 1
+        Select(true, R(dst), kConstant, kValue, EQ);
+        _flags = FlagsOf.Nothing;
+    }
+
+    public override void Andq(Reg dst, int imm) => Op(Alu.And, true, dst, imm, true);
+    public override void Orq(Reg dst, int imm) => Op(Alu.Or, true, dst, imm, true);
+    public override void Xorq(Reg dst, int imm) => Op(Alu.Xor, true, dst, imm, true);
+    public override void Imulq(Reg dst, Reg src) => EmitWord(0x9B007C00u | (uint)R(src) << 16 | (uint)R(dst) << 5 | (uint)R(dst));
+    void Extend(uint op, Reg dst, Reg src) => EmitWord(op | (uint)R(src) << 5 | (uint)R(dst));
+    public override void Movsxbl(Reg dst, Reg src) => Extend(0x13001C00, dst, src);
+    public override void Movsxwl(Reg dst, Reg src) => Extend(0x13003C00, dst, src);
+    public override void Movsxbq(Reg dst, Reg src) => Extend(0x93401C00, dst, src);
+    public override void Movsxwq(Reg dst, Reg src) => Extend(0x93403C00, dst, src);
+    public override void Movsxbq(Reg dst, Operand src) => Access(0, 2, false, R(dst), src);
+    public override void Movsxwq(Reg dst, Operand src) => Access(1, 2, false, R(dst), src);
+    public override void Movsxlq(Reg dst, Operand src) => Access(2, 2, false, R(dst), src);
+
+    public override void Rotate(Reg r, int amount, bool wide)
+    {
+        int bits = wide ? 64 : 32;
+        amount = bits - (amount & bits - 1) & bits - 1;
+        if (amount != 0) EmitWord((wide ? 0x93C00000u : 0x13800000u) | (uint)R(r) << 16 | (uint)amount << 10 | (uint)R(r) << 5 | (uint)R(r));      // extr
+    }
+    /// <summary>dst = a shifted or rotated by a register, modulo the size.</summary>
+    public void ShiftBy(ShiftKind kind, Reg dst, Reg a, Reg by, bool wide)
+    {
+        int n = R(by);
+        if (kind == ShiftKind.RotateLeft) { Rrr(0x4B000000, wide, kValue, zr, n); n = kValue; }
+        int which = kind switch { ShiftKind.Left => 0, ShiftKind.RightLogical => 1, ShiftKind.Right => 2, _ => 3 };
+        EmitWord(0x1AC02000u | W(wide) | (uint)which << 10 | (uint)n << 16 | (uint)R(a) << 5 | (uint)R(dst));
+    }
+    public override void Lzcnt(Reg dst, Reg src, bool wide) => Extend((wide ? 0xDAC00000u : 0x5AC00000) | 0x1000, dst, src);
+    public override void Tzcnt(Reg dst, Reg src, bool wide) { Extend(wide ? 0xDAC00000u : 0x5AC00000, dst, src); Lzcnt(dst, dst, wide); }
+    public override void Popcnt(Reg dst, Reg src, bool wide)
+    {
+        if (wide) Movq(XMMRegister.xmm15, src); else Movl(XMMRegister.xmm15, src);
+        Real(0x0E205800, XMMRegister.xmm15, XMMRegister.xmm15);                                  // cnt v.8b
+        Real(0x0E31B800, XMMRegister.xmm15, XMMRegister.xmm15);                                  // addv b
+        Movl(dst, XMMRegister.xmm15);
+    }
+    /// <summary>dst = a / b, or the remainder; dst may be a or b.</summary>
+    public void Divide(Reg dst, Reg a, Reg b, bool remainder, bool signed, bool wide)
+    {
+        EmitWord(0x1AC00800u | W(wide) | (signed ? 0x400u : 0) | (uint)R(b) << 16 | (uint)R(a) << 5 | (uint)(remainder ? kValue : R(dst)));
+        if (remainder) EmitWord(0x1B008000u | W(wide) | (uint)R(b) << 16 | (uint)R(a) << 10 | (uint)kValue << 5 | (uint)R(dst));
+    }
 }

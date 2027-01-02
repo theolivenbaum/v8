@@ -159,10 +159,10 @@ public static partial class RuntimeWasm
     /// target as feedback and caches it.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Delegate CallIndirectTarget(long index, List<Value> elements, Baseline.WasmCallSite site, WasmCode code, int pc)
+    public static Delegate CallIndirectTarget(long index, TableElements elements, Baseline.WasmCallSite site, WasmCode code, int pc)
     {
         if ((ulong)index < (ulong)elements.Count &&
-            CollectionsMarshal.AsSpan(elements)[(int)index].Data.Ptr == site.CachedPtr)
+            elements[(int)index].Data.Ptr == site.CachedPtr)
         {
             site.Hits++;
             return site.CachedTarget!.Entry;
@@ -171,7 +171,7 @@ public static partial class RuntimeWasm
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static Delegate CallIndirectMiss(long index, List<Value> elements, Baseline.WasmCallSite site, WasmCode code, int pc)
+    static Delegate CallIndirectMiss(long index, TableElements elements, Baseline.WasmCallSite site, WasmCode code, int pc)
     {
         WasmInstanceData data = code.Instance!;
         if ((ulong)index >= (ulong)elements.Count)
@@ -202,9 +202,9 @@ public static partial class RuntimeWasm
     /// inlining's target check), or -1 if the index is out of bounds.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static long CallIndirectTargetAddress(long index, List<Value> elements)
+    public static long CallIndirectTargetAddress(long index, TableElements elements)
     {
-        return (ulong)index < (ulong)elements.Count ? CollectionsMarshal.AsSpan(elements)[(int)index].Data.Ptr : -1;
+        return (ulong)index < (ulong)elements.Count ? elements[(int)index].Data.Ptr : -1;
     }
 
     /// <summary>A function reference's address (a null reference's never names a function).</summary>

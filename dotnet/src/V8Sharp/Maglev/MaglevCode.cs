@@ -333,5 +333,7 @@ public static class MachineHooks
     public static Action<Isolate>? IsolateDeinit;
     /// <summary>RegExp.prototype.test of an unmodified regexp ran here; machine code may do it the next time.</summary>
     public static Action<Isolate, JSRegExp>? RegExpTested;
+    /// <summary>Compiles the functions of a new WebAssembly instance to machine code when they are first called: the module, its bytes, and whether it was asm.js.</summary>
+    public static Action<Wasm.WasmEngine, Wacs.Core.Runtime.Types.ModuleInstance, byte[], bool>? AttachWasm;
 }
 #endif

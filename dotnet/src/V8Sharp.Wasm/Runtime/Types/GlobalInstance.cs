@@ -23,7 +23,8 @@ namespace Wacs.Core.Runtime.Types
     public class GlobalInstance
     {
         public readonly GlobalType Type;
-        private Value _value;
+        /// <summary>V8Sharp: the value, in a cell that does not move: machine code has its address.</summary>
+        private readonly Value[] _cell = System.GC.AllocateArray<Value>(1, pinned: true);
 
         /// <summary>
         /// Per-instance lock used to serialize reads and writes of
@@ -68,7 +69,7 @@ namespace Wacs.Core.Runtime.Types
         public GlobalInstance(GlobalType type, Value initialValue)
         {
             Type = type;
-            _value = initialValue;
+            _cell[0] = initialValue;
         }
 
         /// <summary>
@@ -88,15 +89,18 @@ namespace Wacs.Core.Runtime.Types
         /// V8Sharp: the value's storage, for compiled code (a global that is
         /// neither shared nor thread-local).
         /// </summary>
-        public ref Value ValueRef => ref _value;
+        public ref Value ValueRef => ref _cell[0];
+
+        /// <summary>V8Sharp: the value's storage; it is pinned.</summary>
+        public Value[] Cell => _cell;
 
         public Value Value
         {
             get
             {
                 var l = _lock;
-                if (l == null) return _value;
-                lock (l) return _value;
+                if (l == null) return _cell[0];
+                lock (l) return _cell[0];
             }
             set
             {
@@ -105,11 +109,11 @@ namespace Wacs.Core.Runtime.Types
                 var l = _lock;
                 if (l == null)
                 {
-                    _value = value;
+                    _cell[0] = value;
                 }
                 else
                 {
-                    lock (l) _value = value;
+                    lock (l) _cell[0] = value;
                 }
             }
         }

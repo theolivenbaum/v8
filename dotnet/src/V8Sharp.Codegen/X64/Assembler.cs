@@ -142,7 +142,7 @@ public class Assembler
         // The instructions with a third operand take the upper half of the result from it, and arithmetic its first value.
         int vvvv = (map == 3 ? 0x51 : op[1]) switch
         {
-            0x58 or 0x5C or 0x59 or 0x5E or 0x57 or 0x54 or 0x2A or 0x67 => reg,
+            0x58 or 0x5C or 0x59 or 0x5E or 0x5D or 0x5F or 0x57 or 0x56 or 0x54 or 0x2A or 0x67 => reg,
             0x51 or 0x5A => source >= 0 ? source : reg,
             _ => 0,
         };
@@ -509,6 +509,7 @@ public class Assembler
     public virtual void Movsd(XMMRegister dst, Operand src) => SseM(0xF2, (int)dst, src, 0x10);
     public virtual void Movsd(Operand dst, XMMRegister src) => SseM(0xF2, (int)src, dst, 0x11);
     public virtual void Movupd(Operand dst, XMMRegister src) => SseM(0x66, (int)src, dst, 0x11);
+    public void Movupd(XMMRegister dst, Operand src) => SseM(0x66, (int)dst, src, 0x10);
     public virtual void Movss(XMMRegister dst, Operand src) => SseM(0xF3, (int)dst, src, 0x10);
     public virtual void Movss(Operand dst, XMMRegister src) => SseM(0xF3, (int)src, dst, 0x11);
     /// <summary>cvtss2sd: float -> double.</summary>
@@ -540,6 +541,70 @@ public class Assembler
     public virtual void Cvttsd2si(Register dst, XMMRegister src) => Sse(0xF2, (int)dst, (int)src, 0x2C);
     /// <summary>cvttsd2siq: double -> int64, truncating (long.MinValue for NaN and out of range).</summary>
     public virtual void Cvttsd2siq(Register dst, XMMRegister src) => Sse(0xF2, (int)dst, (int)src, 0x2C, w: true);
+
+    // ---- What WebAssembly needs besides (src/V8Sharp.Native/Machine/Wasm) ------------------------------------
+
+    public virtual void Addss(XMMRegister dst, XMMRegister src) => Sse(0xF3, (int)dst, (int)src, 0x58);
+    public virtual void Subss(XMMRegister dst, XMMRegister src) => Sse(0xF3, (int)dst, (int)src, 0x5C);
+    public virtual void Mulss(XMMRegister dst, XMMRegister src) => Sse(0xF3, (int)dst, (int)src, 0x59);
+    public virtual void Divss(XMMRegister dst, XMMRegister src) => Sse(0xF3, (int)dst, (int)src, 0x5E);
+    public virtual void Sqrtss(XMMRegister dst, XMMRegister src) => Sse(0xF3, (int)dst, (int)src, 0x51);
+    /// <summary>The smaller (or larger) value, the second operand if they are equal or not ordered (x64 only).</summary>
+    public void MinMax(XMMRegister dst, XMMRegister src, bool max, bool single) => Sse(single ? 0xF3 : 0xF2, (int)dst, (int)src, (byte)(max ? 0x5F : 0x5D));
+    public virtual void Ucomiss(XMMRegister a, XMMRegister b) => Sse(0, (int)a, (int)b, 0x2E);
+    public virtual void Orpd(XMMRegister dst, XMMRegister src) => Sse(0x66, (int)dst, (int)src, 0x56);
+    public virtual void Roundss(XMMRegister dst, XMMRegister src, RoundingMode mode)
+    {
+        EmitRR(0x66, false, (int)dst, (int)src, false, [0x0F, 0x3A, 0x0A]);
+        Emit((int)mode | 8);
+    }
+    public virtual void Cvtqsi2ss(XMMRegister dst, Register src) => Sse(0xF3, (int)dst, (int)src, 0x2A, w: true);
+    /// <summary>movd.</summary>
+    public virtual void Movl(XMMRegister dst, Register src) => EmitRR(0x66, false, (int)dst, (int)src, false, [0x0F, 0x6E]);
+    public virtual void Movl(Register dst, XMMRegister src) => EmitRR(0x66, false, (int)src, (int)dst, false, [0x0F, 0x7E]);
+
+    public virtual void Andq(Register dst, int imm) => AluRI(Alu.And, dst, imm, true);
+    public virtual void Orq(Register dst, int imm) => AluRI(Alu.Or, dst, imm, true);
+    public virtual void Xorq(Register dst, int imm) => AluRI(Alu.Xor, dst, imm, true);
+    public virtual void Movsxbl(Register dst, Register src) => EmitRR(0, false, (int)dst, (int)src, true, [0x0F, 0xBE]);
+    public virtual void Movsxwl(Register dst, Register src) => EmitRR(0, false, (int)dst, (int)src, false, [0x0F, 0xBF]);
+    public virtual void Movsxbq(Register dst, Register src) => EmitRR(0, true, (int)dst, (int)src, false, [0x0F, 0xBE]);
+    public virtual void Movsxwq(Register dst, Register src) => EmitRR(0, true, (int)dst, (int)src, false, [0x0F, 0xBF]);
+    public virtual void Movsxbq(Register dst, Operand src) => EmitRM(0, true, (int)dst, src, [0x0F, 0xBE]);
+    public virtual void Movsxwq(Register dst, Operand src) => EmitRM(0, true, (int)dst, src, [0x0F, 0xBF]);
+    public virtual void Movsxlq(Register dst, Operand src) => EmitRM(0, true, (int)dst, src, [0x63]);
+
+    /// <summary>A rotation to the left by a constant.</summary>
+    public virtual void Rotate(Register r, int amount, bool wide) => ShiftImm(Shift.Rol, r, amount, wide);
+    public enum ShiftKind { Left, RightLogical, Right, RotateLeft, RotateRight }
+    /// <summary>A shift or rotation by cl (x64 only).</summary>
+    public void Shift_cl(ShiftKind kind, Register r, bool wide) =>
+        EmitRR(0, wide, (int)(kind switch { ShiftKind.Left => Shift.Shl, ShiftKind.RightLogical => Shift.Shr, ShiftKind.Right => Shift.Sar, ShiftKind.RotateLeft => Shift.Rol, _ => Shift.Ror }), (int)r, false, [0xD3]);
+    /// <summary>shlx, shrx, sarx (BMI2; x64 only).</summary>
+    public void Shiftx(ShiftKind kind, Register dst, Register src, Register by, bool wide)
+    {
+        int pp = kind switch { ShiftKind.Left => 1, ShiftKind.RightLogical => 3, _ => 2 };
+        Emit(0xC4);
+        Emit(((int)dst < 8 ? 0x80 : 0) | 0x40 | ((int)src < 8 ? 0x20 : 0) | 2);
+        Emit((wide ? 0x80 : 0) | (~(int)by & 15) << 3 | pp);
+        Emit(0xF7);
+        Emit(0xC0 | ((int)dst & 7) << 3 | ((int)src & 7));
+    }
+
+    void BitCount(Register dst, Register src, bool wide, byte op)
+    {
+        Emit(0xF3);
+        EmitRex(wide, (int)dst, 0, (int)src);
+        Emit(0x0F); Emit(op);
+        Emit(0xC0 | ((int)dst & 7) << 3 | ((int)src & 7));
+    }
+    public virtual void Lzcnt(Register dst, Register src, bool wide) => BitCount(dst, src, wide, 0xBD);
+    public virtual void Tzcnt(Register dst, Register src, bool wide) => BitCount(dst, src, wide, 0xBC);
+    public virtual void Popcnt(Register dst, Register src, bool wide) => BitCount(dst, src, wide, 0xB8);
+
+    /// <summary>rax, rdx = rdx:rax / src (x64 only).</summary>
+    public void DivideAccumulator(Register src, bool signed, bool wide) => EmitRR(0, wide, signed ? 7 : 6, (int)src, false, [0xF7]);
+    public void Cqo() { Emit(0x48); Emit(0x99); }
 
     // ---- x87 (fmod: fprem is exact, as V8's Float64Mod on ia32 and x64) ------------------------------------
 

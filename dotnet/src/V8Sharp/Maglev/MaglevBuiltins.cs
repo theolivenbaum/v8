@@ -416,7 +416,7 @@ public static class MaglevBuiltins
     public static void StoreDoubleData(double[] data, int index, double value)
     {
         // Every NaN but the hole is stored canonical (FixedDoubleArray::set).
-        if (double.IsNaN(value)) value = double.NaN;
+        if (double.IsNaN(value)) value = JSValue.QuietNaN;
         data[index] = value;
     }
 
@@ -432,7 +432,7 @@ public static class MaglevBuiltins
     public static void StoreFixedDoubleArrayElement(JSValue elements, int index, double value)
     {
         // Every NaN but the hole is stored canonical (FixedDoubleArray::set).
-        if (double.IsNaN(value)) value = double.NaN;
+        if (double.IsNaN(value)) value = JSValue.QuietNaN;
         Unsafe.As<FixedDoubleArray>(elements._obj!)._data[index] = value;
     }
 

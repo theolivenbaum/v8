@@ -493,7 +493,7 @@ public static class TypedArrayElementsOps
         }
         // Clamp undefined here as well. All other types have been
         // converted to a number type further up in the call chain.
-        StoreDoubleToBytes(kind, d, value.IsUndefined ? double.NaN : value.Number);
+        StoreDoubleToBytes(kind, d, value.IsUndefined ? JSValue.QuietNaN : value.Number);
     }
 
     /// <summary>FromScalar(double) + SetImpl for the Number kinds.</summary>
@@ -782,7 +782,7 @@ public static class TypedArrayElementsOps
                     Span<byte> d = dest.Slice(i * size, size);
                     if (elem.IsTheHole)
                     {
-                        StoreDoubleToBytes(destKind, d, double.NaN);  // FromObject(undefined)
+                        StoreDoubleToBytes(destKind, d, JSValue.QuietNaN);  // FromObject(undefined)
                     }
                     else
                     {
@@ -810,7 +810,7 @@ public static class TypedArrayElementsOps
                     // Use the from_double conversion for this specific TypedArray type,
                     // rather than relying on C++ to convert elem.
                     double elem = data[i];
-                    if (FixedDoubleArray.IsHoleBits(elem)) elem = double.NaN;  // FromObject(undefined)
+                    if (FixedDoubleArray.IsHoleBits(elem)) elem = JSValue.QuietNaN;  // FromObject(undefined)
                     StoreDoubleToBytes(destKind, dest.Slice(i * size, size), elem);
                 }
                 return true;

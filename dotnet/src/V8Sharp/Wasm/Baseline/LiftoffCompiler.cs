@@ -644,7 +644,7 @@ internal sealed partial class LiftoffCompiler
                     int table = (int)ReadLeb(ref p);
                     if (!_tableElements.ContainsKey(table))
                     {
-                        LocalBuilder elements = _il.DeclareLocal(typeof(List<Value>));
+                        LocalBuilder elements = _il.DeclareLocal(typeof(TableElements));
                         _il.Emit(OpCodes.Ldloc, _dataLocal);
                         _il.Emit(OpCodes.Ldfld, s_dataTables);
                         _il.Emit(OpCodes.Ldc_I4, table);

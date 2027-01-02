@@ -15,6 +15,14 @@ using Wacs.Core.Runtime.Types;
 
 namespace V8Sharp.Wasm;
 
+/// <summary>A function whose code is not a delegate (the native engine's machine code).</summary>
+public interface IWasmMachineFunction : Wacs.Core.Runtime.ICompiledFunctionCode
+{
+    /// <summary>Whether <see cref="Call"/> can call it: it takes numbers and returns at most one.</summary>
+    bool HasFastWrapper { get; }
+    JSValue Call(Isolate isolate, ReadOnlySpan<JSValue> args);
+}
+
 /// <summary>A compiled JS-to-wasm wrapper of a signature.</summary>
 public delegate JSValue JSToWasmWrapper(WasmCode code, Isolate isolate, ReadOnlySpan<JSValue> args);
 
@@ -39,8 +47,15 @@ public static class WasmJsFast
         BigInt.AsInt64(BigInt.FromObject(isolate, value), out _);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static double ToF64(Isolate isolate, JSValue value) =>
-        value.IsNumber ? value.Number : ObjectOps.ToNumber(isolate, value).Number;
+    public static double ToF64(Isolate isolate, JSValue value)
+    {
+        double d = value.IsNumber ? value.Number : ObjectOps.ToNumber(isolate, value).Number;
+        return double.IsNaN(d) ? NaN(d) : d;
+    }
+
+    /// <summary>.NET's NaN has the sign bit set and V8's has not, which copysign and reinterpretations show.</summary>
+    public static double NaN(double d) =>
+        BitConverter.DoubleToInt64Bits(d) == unchecked((long)0xFFF8000000000000) ? BitConverter.Int64BitsToDouble(0x7FF8000000000000) : d;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float ToF32(Isolate isolate, JSValue value) => (float)ToF64(isolate, value);
@@ -132,24 +147,38 @@ public static partial class WasmJs
     {
         result = default;
         WasmEngine engine = data.Engine;
-        if (engine.FindCode(data.Address) is not { } code || code.Instance is null) return false;
-        if (code.State == WasmCodeState.Lazy) code.Compile();
-        if (code.State != WasmCodeState.Compiled) return false;
-        JSToWasmWrapper? wrapper = code.Signature.JSWrapper;
-        if (wrapper is null) return false;
+        WasmCode? code = engine.FindCode(data.Address);
+        JSToWasmWrapper? wrapper = null;
+        IWasmMachineFunction? machine = null;
+        FunctionInstance function;
+        if (code is { Instance: not null })
+        {
+            if (code.State == WasmCodeState.Lazy) code.Compile();
+            if (code.State != WasmCodeState.Compiled) return false;
+            wrapper = code.Signature.JSWrapper;
+            if (wrapper is null) return false;
+            function = (FunctionInstance)code.Function;
+        }
+        else
+        {
+            if (!WasmModuleCompiler.ToMachineCode || engine.Store[data.Address] is not FunctionInstance f) return false;
+            machine = f.GetCompiledCode() as IWasmMachineFunction;
+            if (machine is not { HasFastWrapper: true }) return false;
+            function = f;
+        }
         ExecContext context = engine.ExecContext;
         CompiledFrames frames = context.CompiledFrames;
         int sp = frames.Sp;
         int segments = frames.SegmentCount;
         frames.PushSegment(context.StackHeight, ExecContext.AbortSequence);
-        ((FunctionInstance)code.Function).CallCount++;
+        function.CallCount++;
         // Instructions the interpreter runs for compiled code (casts of
         // function references) look functions up in the current store.
         Store? savedStore = Store.Current;
         Store.Current = engine.Store;
         try
         {
-            result = wrapper(code, isolate, arguments);
+            result = machine is not null ? machine.Call(isolate, arguments) : wrapper!(code!, isolate, arguments);
             return true;
         }
         catch (TrapException trap)

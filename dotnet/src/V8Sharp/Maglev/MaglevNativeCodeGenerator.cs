@@ -2771,13 +2771,13 @@ internal sealed class MaglevNativeCodeGenerator
                 return;
             case Opcode.StoreFixedDoubleArrayElement:
             {
-                // Every NaN is stored as double.NaN (MaglevBuiltins.StoreDoubleData).
+                // Every NaN is stored as JSValue.QuietNaN (MaglevBuiltins.StoreDoubleData).
                 LoadFloat64(node.Inputs[2], xmm0);
                 EmitElementAddress(node, NativeLayout.FixedDoubleArrayData, 8);
                 XLabel store = _masm.NewLabel();
                 _masm.Ucomisd(xmm0, xmm0);
                 _masm.J(Condition.parity_odd, store);
-                _masm.Movq(rax, BitConverter.DoubleToInt64Bits(double.NaN));
+                _masm.Movq(rax, BitConverter.DoubleToInt64Bits(JSValue.QuietNaN));
                 _masm.Movq(xmm0, rax);
                 _masm.Bind(store);
                 _masm.Movsd(new Operand(rcx, NativeLayout.ArrayData), xmm0);
@@ -3188,7 +3188,7 @@ internal sealed class MaglevNativeCodeGenerator
             // Undefined is NaN.
             _masm.Testq(rax, rax);
             _masm.J(Condition.not_equal, exit);
-            _masm.Movq(rdx, BitConverter.DoubleToInt64Bits(double.NaN));
+            _masm.Movq(rdx, BitConverter.DoubleToInt64Bits(JSValue.QuietNaN));
             _masm.Movq(xmm0, rdx);
             _masm.Jmp(done);
         }
@@ -3727,7 +3727,7 @@ internal sealed class MaglevNativeCodeGenerator
         {
             XLabel inBounds = _masm.NewLabel();
             _masm.J(Condition.below, inBounds);
-            _masm.Movq(rdx, BitConverter.DoubleToInt64Bits(double.NaN));
+            _masm.Movq(rdx, BitConverter.DoubleToInt64Bits(JSValue.QuietNaN));
             _masm.Movq(xmm0, rdx);
             StoreFloat64Result(r, xmm0);
             _masm.Jmp(done);

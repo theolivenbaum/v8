@@ -305,10 +305,10 @@ public static partial class WasmJs
                 wasmValue = new Value(value.IsUndefined ? 0L : BigInt.AsInt64(BigInt.FromObject(isolate, value), out _));
                 break;
             case ValType.F32:
-                wasmValue = new Value(value.IsUndefined ? 0f : (float)ObjectOps.ToNumber(isolate, value).Number);
+                wasmValue = new Value(value.IsUndefined ? 0f : WasmJsFast.ToF32(isolate, value));
                 break;
             case ValType.F64:
-                wasmValue = new Value(value.IsUndefined ? 0d : ObjectOps.ToNumber(isolate, value).Number);
+                wasmValue = new Value(value.IsUndefined ? 0d : WasmJsFast.ToF64(isolate, value));
                 break;
             case ValType.V128:
                 thrower.TypeError("A global of type 'v128' cannot be created in JavaScript");
@@ -388,10 +388,10 @@ public static partial class WasmJs
                 receiver.Global.Value = new Value(BigInt.AsInt64(BigInt.FromObject(isolate, value), out _));
                 break;
             case ValType.F32:
-                receiver.Global.Value = new Value((float)ObjectOps.ToNumber(isolate, value).Number);
+                receiver.Global.Value = new Value(WasmJsFast.ToF32(isolate, value));
                 break;
             case ValType.F64:
-                receiver.Global.Value = new Value(ObjectOps.ToNumber(isolate, value).Number);
+                receiver.Global.Value = new Value(WasmJsFast.ToF64(isolate, value));
                 break;
             case ValType.V128:
                 thrower.TypeError("Can't set the value of s128 WebAssembly.Global");
@@ -477,8 +477,8 @@ public static partial class WasmJs
     {
         ValType.I32 => new Value(value.IsUndefined ? 0 : (int)ObjectOps.ToInt32(isolate, value).Number),
         ValType.I64 => new Value(value.IsUndefined ? 0L : BigInt.AsInt64(BigInt.FromObject(isolate, value), out _)),
-        ValType.F32 => new Value(value.IsUndefined ? 0f : (float)ObjectOps.ToNumber(isolate, value).Number),
-        _ => new Value(value.IsUndefined ? 0d : ObjectOps.ToNumber(isolate, value).Number),
+        ValType.F32 => new Value(value.IsUndefined ? 0f : WasmJsFast.ToF32(isolate, value)),
+        _ => new Value(value.IsUndefined ? 0d : WasmJsFast.ToF64(isolate, value)),
     };
 
     /// <summary>new WebAssembly.Exception(tag, values, options).</summary>

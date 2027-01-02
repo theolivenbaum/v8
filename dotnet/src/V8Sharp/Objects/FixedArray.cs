@@ -133,7 +133,7 @@ public sealed class FixedArray : FixedArrayBase
 public sealed class FixedDoubleArray : FixedArrayBase
 {
     public static readonly double HoleNaN = BitConverter.Int64BitsToDouble(EngineGlobals.kHoleNanInt64);
-    static readonly double CanonicalNaN = double.NaN;
+    static readonly double CanonicalNaN = JSValue.QuietNaN;
 
     internal double[] _data;
 
