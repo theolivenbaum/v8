@@ -31,3 +31,15 @@ double length = context.Global.InvokeMethod("greet", who).AsNumber();
 
 Not there yet: ES modules (the shell's loader, `src/V8Sharp.D8/ModuleLoader.cs`, is not part of the API), BigInt conversion,
 unhandled promise rejections, and streaming or cached compilation.
+
+## Publishing ahead of time for macOS on x64
+
+Apple's linker can stop with `unaligned pointer(s) for architecture x86_64` when a program is published with `PublishAot` for
+`osx-x64`. The pointer is in a packed structure of .NET's `libSystem.Net.Security.Native.a`, not in the engine, and whether it
+is unaligned depends on the layout of the program. Adding this to the program's project avoids the format that needs the alignment:
+
+```xml
+<ItemGroup Condition="'$(RuntimeIdentifier)' == 'osx-x64'">
+  <LinkerArg Include="-Wl,-no_fixup_chains" />
+</ItemGroup>
+```
