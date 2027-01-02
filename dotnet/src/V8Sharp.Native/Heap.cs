@@ -265,7 +265,8 @@ public static unsafe partial class Ref
 
     static readonly List<object> s_new = [];                // made since the last collection
     static readonly List<object> s_newBoxes = [];
-    static readonly List<GCHandle> s_tracked = [];
+    static readonly List<GCHandle> s_tracked = [], s_boxes = [];
+    static int s_handlesAfterFullCollection = 1 << 16;
     static readonly List<GCHandle> s_weakHolders = [];
     static readonly List<(uint Array, Func<int> Used)> s_registerStacks = [];
 
@@ -309,7 +310,16 @@ public static unsafe partial class Ref
         return x;
     }
 
-    /// <summary>A box of a reference: its holder is traced, but while it is new it may have none yet.</summary>
+    /// <summary>
+    /// An array from .NET's pool, which nobody would track: where its elements can be references, a new one.
+    /// (The generic helpers of pooled buffers do not know that, hence the test at run time.)
+    /// </summary>
+    public static T[] Rent<T>(int length) => Holder<T>.Value ? Track(new T[length]) : System.Buffers.ArrayPool<T>.Shared.Rent(length);
+    public static void Return<T>(T[] array) { if (!Holder<T>.Value) System.Buffers.ArrayPool<T>.Shared.Return(array); }
+    public static void Resize<T>(ref T[]? array, int length) { Array.Resize(ref array, length); Track(array); }
+    static class Holder<T> { public static readonly bool Value = HoldsReference(typeof(T), 0); }
+
+    /// <summary>A box of a reference: a root for as long as it lives, whatever holds it (an object?[], a field of type object).</summary>
     public static object BoxValue(JSValue v) => NewBox(v);
     static object NewBox(object box)
     {
@@ -428,7 +438,7 @@ public static unsafe partial class Ref
         s_lastCollection = System.Diagnostics.Stopwatch.GetTimestamp();
         s_limit = Math.Max(s_room, Math.Min(2 * live, Math.Max(live, 512L << 20))); // (V8 lets its heap grow 1.3 to 4 times)
         CollectionMs += ms;
-        if (s_trace) Console.Error.WriteLine($"[gc {Collections}: {before >> 10} KB allocated, {live >> 10} KB live, {ms:F1} ms (mark {marked:F1}), tracked {s_tracked.Count}, slots {s_slotCount - s_freeSlotCount}]");
+        if (s_trace) Console.Error.WriteLine($"[gc {Collections}: {before >> 10} KB allocated, {live >> 10} KB live, {ms:F1} ms (mark {marked:F1}), tracked {s_tracked.Count}, boxes {s_boxes.Count}, slots {s_slotCount - s_freeSlotCount}]");
         if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
         if (s_traceRoots) Console.Error.WriteLine(string.Join("\n", s_tracked.Select(static h => h.Target?.GetType().ToString() ?? "").GroupBy(static x => x).OrderByDescending(static g => g.Count()).Take(15).Select(static g => $"  tracked {g.Count()} {g.Key}")));
     }
@@ -557,11 +567,16 @@ public static unsafe partial class Ref
         double statics = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
         for (int i = 0; i < t_localCount; i++) TraceObject(t_locals![i]);
         // Most of what is new was a helper on the stack: let .NET say which are gone.
-        bool many = s_new.Count > 1000;
+        bool many = s_new.Count + s_newBoxes.Count > 1000;
         if (s_traceRoots) Console.Error.WriteLine($"new {s_new.Count}, boxes {s_newBoxes.Count}\n" + string.Join("\n", s_new.GroupBy(static x => x.GetType()).OrderByDescending(static g => g.Count()).Take(12).Select(static g => $"  new {g.Count()} {g.Key}")));
         foreach (object x in s_new) { s_tracked.Add(GCHandle.Alloc(x, GCHandleType.Weak)); if (!many) TraceObject(x); }
         s_new.Clear();
-        if (many) GC.Collect(1, GCCollectionMode.Forced, blocking: true);
+        foreach (object x in s_newBoxes) s_boxes.Add(GCHandle.Alloc(x, GCHandleType.Weak));
+        s_newBoxes.Clear();
+        // (What a young collection kept and is dead by now only a full one finds. .NET has little reason to make one:
+        // JavaScript's objects are not in its heap.)
+        bool full = s_tracked.Count + s_boxes.Count > 2 * s_handlesAfterFullCollection;
+        if (many || full) GC.Collect(full ? 2 : 1, GCCollectionMode.Forced, blocking: true);
         int kept = 0;
         var times = new Dictionary<Type, long>();
         for (int i = 0; i < s_tracked.Count; i++)
@@ -575,8 +590,16 @@ public static unsafe partial class Ref
         }
         s_tracked.RemoveRange(kept, s_tracked.Count - kept);
         foreach (var (type, t) in times.OrderByDescending(static x => x.Value).Take(8)) Console.Error.WriteLine($"  time {t / 1e6:F2} ms {type}");
-        foreach (object x in s_newBoxes) TraceObject(x);
-        s_newBoxes.Clear();
+        kept = 0;
+        for (int i = 0; i < s_boxes.Count; i++)
+        {
+            GCHandle h = s_boxes[i];
+            if (h.Target is not { } x) { h.Free(); continue; }
+            s_boxes[kept++] = h;
+            if (x is IHeapRef r) MarkWord(r.Address); else if (x is JSValue v) MarkWord(v._v);
+        }
+        s_boxes.RemoveRange(kept, s_boxes.Count - kept);
+        if (full) s_handlesAfterFullCollection = Math.Max(1 << 16, s_tracked.Count + s_boxes.Count);
         Reached("boxes");
         double tracked = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
         Platform.IterateStack(&ScanStack);

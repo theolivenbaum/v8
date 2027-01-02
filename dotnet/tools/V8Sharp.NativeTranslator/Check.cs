@@ -21,7 +21,7 @@ static class Check
             Directory.CreateDirectory(output);
             File.WriteAllText(Path.Combine(output, "Skeleton.g.cs"), generated);
             File.WriteAllText(Path.Combine(output, "HelperStubs.g.cs"), stubs);
-            foreach (var d in done) { string f = Path.Combine(output, Path.GetRelativePath(e.Source, d.FilePath).Replace("../", "")); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, d.Tree.ToString()); }
+            foreach (var d in done) { string f = Path.Combine(output, Path.GetRelativePath(e.Source, d.FilePath).Replace('\\', '/').Replace("../", "")); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, d.Tree.ToString()); }
         }
         var c = CSharpCompilation.Create("V8Sharp", [.. done.Select(static d => d.Tree), CSharpSyntaxTree.ParseText(generated, options, "Skeleton.g.cs"), CSharpSyntaxTree.ParseText(stubs, options, "HelperStubs.g.cs"), .. Directory.EnumerateFiles(Path.Combine(e.Source, "../V8Sharp.Native"), "*.cs", SearchOption.AllDirectories).Where(static f => !f.Contains("/obj/") && !f.Contains("/bin/")).Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), options, f))], e.Compilation.References, e.Compilation.Options);
         var errors = c.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error).ToList();

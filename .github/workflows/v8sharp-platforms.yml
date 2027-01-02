@@ -51,8 +51,7 @@ jobs:
         if: always()
         run: |
           tools/V8Sharp.NativeTranslator/build-native.sh artifacts/native
-          dotnet build -c Release -v q tools/V8Sharp.TestRunner -o artifacts/native-runner
-          cp artifacts/native/V8Sharp*.dll artifacts/native-runner/
+          dotnet build -c Release -v q tools/V8Sharp.TestRunner.Native -o artifacts/native-runner
       - name: Scripts on the native heap
         if: always()
         run: tests/V8Sharp.Native.Scripts/check.sh dotnet artifacts/native/V8Sharp.dll

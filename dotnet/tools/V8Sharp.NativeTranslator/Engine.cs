@@ -12,15 +12,16 @@ sealed class Engine
 
     public Engine(string dotnet)
     {
-        Source = Path.Combine(dotnet, "src/V8Sharp");
+        dotnet = dotnet.Replace('\\', '/');               // (the filters below and the output's names expect one separator)
+        Source = $"{dotnet}/src/V8Sharp";
         var options = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.None, preprocessorSymbols: ["NET11_0", "NET11_0_OR_GREATER", "NET10_0_OR_GREATER", "RELEASE", "V8SHARP_NATIVE_HEAP"]);
-        string obj = Path.Combine(Source, "obj") + "/", bin = Path.Combine(Source, "bin") + "/";
+        string obj = Source + "/obj/", bin = Source + "/bin/";
         string shell = Path.Combine(dotnet, "src/V8Sharp.D8");
-        var files = Directory.EnumerateFiles(Source, "*.cs", SearchOption.AllDirectories).Where(f => !f.StartsWith(obj) && !f.StartsWith(bin))
+        var files = Directory.EnumerateFiles(Source, "*.cs", SearchOption.AllDirectories).Select(static f => f.Replace('\\', '/')).Where(f => !f.StartsWith(obj) && !f.StartsWith(bin))
             .Concat(Directory.EnumerateFiles(shell, "*.cs"))
             // The test runner's view of the engine uses heap types as well.
             .Concat([Path.Combine(dotnet, "tools/V8Sharp.TestRunner/Engines/V8SharpEngine.cs"), Path.Combine(dotnet, "tools/V8Sharp.TestRunner/Engines/IJsEngine.cs")])
-            .Concat(Directory.EnumerateFiles(Path.Combine(obj, "Release/net11.0"), "*.cs")).Order(StringComparer.Ordinal);
+            .Concat(Directory.EnumerateFiles(obj + "Release/net11.0", "*.cs")).Select(static f => f.Replace('\\', '/')).Order(StringComparer.Ordinal);
         var trees = files.AsParallel().AsOrdered().Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), options, f)).ToArray();
         string framework = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
         string output = Path.Combine(bin, "Release/net11.0");
@@ -164,5 +165,5 @@ sealed class Engine
     }
 
     public string Folder(ISymbol s) => Folder(s.Locations.FirstOrDefault(static l => l.IsInSource)?.SourceTree?.FilePath);
-    public string Folder(string? path) => path is null ? "?" : Path.GetRelativePath(Source, path).Split('/')[0];
+    public string Folder(string? path) => path is null ? "?" : Path.GetRelativePath(Source, path).Replace('\\', '/').Split('/')[0];
 }

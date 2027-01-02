@@ -191,6 +191,12 @@ sealed class Translator(Engine e, SemanticModel model) : CSharpSyntaxRewriter
         }
         if (m is { Name: "Rent", ContainingType.Name: "ArrayPool" } && e.IsHeapArray(m.ReturnType)) { Rule("array method"); return Parse($"new {Skeleton.Name(m.ReturnType)}({V(a[0].Expression)})", n); }
         if (m is { Name: "Return", ContainingType.Name: "ArrayPool" } && Is(a[0].Expression)) { Rule("array method"); return Parse($"{A}.Clear({V(a[0].Expression)})", n); }
+        if (m is { Name: "Rent" or "Return", ContainingType: { Name: "ArrayPool", TypeArguments: [var pooled] } } && (e.Holds(pooled) || pooled is ITypeParameterSymbol))
+        {
+            Rule("pooled array");
+            return Parse($"{R}{m.Name}<{Skeleton.Name(pooled)}>({V(a[0].Expression)})", n);
+        }
+        if (m is { Name: "Resize", ContainingType.Name: "Array", TypeArguments: [var resized] } && (e.Holds(resized) || resized is ITypeParameterSymbol)) { Rule("resized array"); return Parse($"{R}Resize{Visit(n.ArgumentList)}", n); }
         if (e.IsHeapArray(m.ReturnType) && !m.ReturnsByRef && !SymbolEqualityComparer.Default.Equals(m.ContainingAssembly, e.Compilation.Assembly) && m.MethodKind != MethodKind.DelegateInvoke)
         {
             Rule("array from .NET");
