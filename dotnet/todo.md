@@ -31,7 +31,9 @@ The plan and its status are in `docs/native-heap-plan.md`, the differences from 
       time, where the other one can't make IL. Micro-benchmarks: 50-85% of V8 for loops, memory, calls and float math
 - [ ] WebAssembly in machine code, what is missing (the functions stay interpreted): references, SIMD, exception handlers,
       tail calls, atomics, shared and 64-bit memories, a second memory
-- [ ] Calls from JavaScript to WebAssembly cost about 140 ns (V8: 3 ns); V8 compiles a wrapper for each signature
+- [ ] An error that leaves a recursion of 11,000 frames through built-ins takes 30 s on .NET's JIT (`regress-1236560`), on both
+      engines: .NET's unwinding. Compiled ahead of time: 1 s
+- [ ] Calls from JavaScript to WebAssembly cost about 120 ns (V8: 3 ns); V8 compiles a wrapper for each signature
 - [x] Typed array elements in machine code without a call of C# (Mandreel 6.6x as fast)
 - [x] Stage 5: handles for hosts (`V8Sharp.Hosting`, docs/hosting.md)
 - [ ] Stage 5: mjsunit and test262 on each platform (the `conformance` jobs of `.github/workflows/v8sharp-platforms.yml`)

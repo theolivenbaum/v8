@@ -539,6 +539,7 @@ public sealed class Assembler : X64.Assembler
     public override void Orq(Reg dst, int imm) => Op(Alu.Or, true, dst, imm, true);
     public override void Xorq(Reg dst, int imm) => Op(Alu.Xor, true, dst, imm, true);
     public override void Imulq(Reg dst, Reg src) => EmitWord(0x9B007C00u | (uint)R(src) << 16 | (uint)R(dst) << 5 | (uint)R(dst));
+    public override void Imulq(Reg dst, Reg src, int imm) { Constant(kConstant, imm, true); EmitWord(0x9B007C00u | (uint)kConstant << 16 | (uint)R(src) << 5 | (uint)R(dst)); }
     void Extend(uint op, Reg dst, Reg src) => EmitWord(op | (uint)R(src) << 5 | (uint)R(dst));
     public override void Movsxbl(Reg dst, Reg src) => Extend(0x13001C00, dst, src);
     public override void Movsxwl(Reg dst, Reg src) => Extend(0x13003C00, dst, src);

@@ -89,7 +89,9 @@ jobs:
           - { name: linux-arm64, rid: linux-arm64, os: ubuntu-24.04-arm }
           - { name: windows-x64, rid: win-x64, os: windows-2025 }
           - { name: windows-arm64, rid: win-arm64, os: windows-11-arm }
-          - { name: macos-x64, rid: osx-x64, os: macos-15-intel }
+          # (Two tests take longer than the usual limit there: regress-crbug-808192, which V8 marks as slow, and
+          # regress-1236560, where .NET takes long to unwind a deep stack.)
+          - { name: macos-x64, rid: osx-x64, os: macos-15-intel, options: --timeout 240 }
           - { name: macos-arm64, rid: osx-arm64, os: macos-latest }
     name: conformance ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -125,14 +127,16 @@ jobs:
           tools/V8Sharp.NativeTranslator/build-native.sh artifacts/native
           dotnet build -c Release -v q tools/V8Sharp.TestRunner.Native -o artifacts/native-runner
       - name: mjsunit, message and webkit
-        run: tests/V8Sharp.Native.Tests/conformance.sh mjsunit message webkit --jobs 4
+        run: tests/V8Sharp.Native.Tests/conformance.sh mjsunit message webkit --jobs 4 ${{ matrix.options }}
       - name: test262
         if: always()
         run: tests/V8Sharp.Native.Tests/conformance.sh test262 --jobs 4
       # The form that the engine ships in.
       - name: Compile ahead of time
         if: always()
-        run: dotnet publish -c Release -v q tools/V8Sharp.TestRunner.Native -r ${{ matrix.rid }} -p:PublishAot=true -o artifacts/native-runner-aot
+        run: |
+          dotnet publish -c Release -v n tools/V8Sharp.TestRunner.Native -r ${{ matrix.rid }} -p:PublishAot=true -o artifacts/native-runner-aot > publish.log 2>&1 ||
+            { grep -vE "warning|^ *$" publish.log | cut -c1-2000 | tail -60; exit 1; }
       - name: mjsunit, message and webkit, compiled ahead of time
         if: always()
-        run: RUNNER=artifacts/native-runner-aot/V8Sharp.TestRunner tests/V8Sharp.Native.Tests/conformance.sh mjsunit message webkit --jobs 4
+        run: RUNNER=artifacts/native-runner-aot/V8Sharp.TestRunner tests/V8Sharp.Native.Tests/conformance.sh mjsunit message webkit --jobs 4 ${{ matrix.options }}

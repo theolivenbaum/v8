@@ -116,6 +116,7 @@ public class AssemblerArm64Test
         (a => a.Movl(rdx, xmm1), "fmov w2, s1"),
         (a => a.Cvttsd2siq(rdx, xmm0), "fcmp d0, d0; fcvtzs x17, d0; mov x14, #-9223372036854775808; csel x17, x14, x17, vs; add x15, x17, #1; cmp x15, x14; csel x2, x14, x17, eq"),
         (a => a.Imulq(rax, rdx), "mul x0, x0, x2"),
+        (a => a.Imulq(rax, rdx, -24), "mov x14, #-24; mul x0, x2, x14"),
         (a => a.Movsxbl(rax, rdx), "sxtb w0, w2"),
         (a => a.Movsxwl(rax, rdx), "sxth w0, w2"),
         (a => a.Movsxbq(rax, rdx), "sxtb x0, w2"),
