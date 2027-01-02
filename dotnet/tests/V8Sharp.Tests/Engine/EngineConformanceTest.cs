@@ -122,4 +122,37 @@ public class EngineConformanceTest : TestWithContext
             r.join();
             """));
     }
+
+    // mjsunit/es6/proxies-prototype-handler-stackoverflow: recursion inside the runtime ends at a multiple of --stack-size,
+    // not at the end of a thread's stack, which can be far away and slow to unwind.
+    [Fact]
+    public void RecursionInTheRuntimeDoesNotUseTheWholeThread()
+    {
+        int kilobytes = 0;
+        bool threw = false;
+        var thread = new Thread(() =>
+        {
+            Isolate isolate = Isolate.New();
+            using (isolate.Enter())
+            {
+                try { Recurse(isolate); }
+                catch (Exception) { threw = true; }
+            }
+            isolate.Deinit();
+        }, 256 * 1024 * 1024);
+        thread.Start();
+        thread.Join();
+        Assert.True(threw);
+        Assert.InRange(kilobytes, 8 * 984, 64 * 984);
+
+        void Recurse(Isolate isolate)
+        {
+            Span<byte> frame = stackalloc byte[16 * 1024];
+            frame.Clear();
+            isolate.StackGuard.StackCheck(isolate);
+            kilobytes += 16;
+            if (kilobytes < 200 * 1024) Recurse(isolate);
+            frame[0] = 1;
+        }
+    }
 }
