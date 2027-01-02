@@ -318,7 +318,8 @@ sealed unsafe class MachineWasmModule : ICompiledModule
         b->Failed = 0;
         Exception e = _exception!;
         _exception = null;
-        ExceptionDispatchInfo.Throw(e);
+        // (Not ExceptionDispatchInfo: the stack trace would grow with each crossing of a deep recursion.)
+        throw e;
     }
 
     // (Not inlined: .NET prepares for the call at the start of the method, which has to come after CleanVectors.)
