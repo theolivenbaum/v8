@@ -41,8 +41,11 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
     readonly int _saved;
     int _registers, _position;
 
-    public RegExpAssembler(Mode mode, int registersToSave) : base(mode)
+    readonly bool _forExec;
+
+    public RegExpAssembler(Mode mode, int registersToSave, bool forExec = false) : base(mode)
     {
+        _forExec = forExec;
         _saved = _registers = registersToSave;
         _entry = _a.NewLabel(); _start = _a.NewLabel(); _success = _a.NewLabel(); _fail = _a.NewLabel();
         _backtrack = _a.NewLabel(); _overflow = _a.NewLabel(); _return = _a.NewLabel();
@@ -296,7 +299,7 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         int frame = (8 * (_registers + 1) + 15) & ~15;
         for (int left = frame; left > 0; left -= 4096) { _a.Subq(rsp, Math.Min(left, 4096)); if (left > 4096) _a.Movq(new Operand(rsp), 0); }
         _a.Movq(output, Reg.rcx); _a.Movq(stack, new Operand(Reg.r13, MachineIsolate.kRegExpStack)); _a.Leaq(limit, new Operand(stack, kStackSize - 4096));
-        _a.Movq(Backtracks, -kMaxBacktracks);
+        if (!_forExec) _a.Movq(Backtracks, -kMaxBacktracks);
         _a.Movq(rax, Reg.rdi); _a.Movq(tmp, Reg.rsi);                                // characters, length
         _a.Movq(start1, tmp); _a.Negq(start1);                                      // -length
         _a.Leaq(end, new Operand(rax, 0, tmp, CharSize == 1 ? ScaleFactor.times_1 : ScaleFactor.times_2));
@@ -319,12 +322,54 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         _a.Bind(_overflow); _a.Movl(rax, -1); _a.Jmp(_return);
         nint* table = (nint*)NativeMemory.Alloc((nuint)(8 * Math.Max(1, _backtracks.Count)));
         _a.Bind(_backtrack);
-        if (stackUsed) { _a.Addq(Backtracks, 1); _a.J(Condition.equal, _overflow); Pop(rax); _a.Movq(tmp, (long)table); _a.Movq(rax, new Operand(tmp, 0, rax, ScaleFactor.times_8)); _a.Jmp(rax); }
+        if (stackUsed) { if (!_forExec) { _a.Addq(Backtracks, 1); _a.J(Condition.equal, _overflow); } Pop(rax); _a.Movq(tmp, (long)table); _a.Movq(rax, new Operand(tmp, 0, rax, ScaleFactor.times_8)); _a.Jmp(rax); }
         else _a.Jmp(_fail);
 
         nint address = ExecutableMemory.Add(_a.Code);
         for (int i = 0; i < _backtracks.Count; i++) table[i] = address + _a.PositionOf(For(_backtracks[i]));
+        if (_forExec) return RegExpILCode.ForMachine(address + _a.PositionOf(_entry), _saved);
         return new Code { Address = address + _a.PositionOf(_entry) };
+    }
+
+    // ---- RegExpImpl::IrregexpExec --------------------------------------------------------------------------------
+
+    [ThreadStatic] static MachineIsolate* t_block;
+    static readonly delegate* unmanaged<char*, nint, nint, int*, MachineIsolate*, nint, int> s_enter = Enter();
+
+    /// <summary>Loads the registers that the code takes its arguments in.</summary>
+    static delegate* unmanaged<char*, nint, nint, int*, MachineIsolate*, nint, int> Enter()
+    {
+        var a = new Assembler();
+        bool windows = OperatingSystem.IsWindows();
+        a.Pushq(Reg.r13);
+        if (windows)
+        {
+            a.Pushq(Reg.rdi); a.Pushq(Reg.rsi);
+            a.Movq(Reg.rdi, Reg.rcx); a.Movq(Reg.rsi, Reg.rdx); a.Movq(Reg.rdx, Reg.r8); a.Movq(Reg.rcx, Reg.r9);
+            a.Movq(Reg.r13, new Operand(rsp, 64)); a.Movq(rax, new Operand(rsp, 72));
+            a.Call(rax);
+            a.Popq(Reg.rsi); a.Popq(Reg.rdi);
+        }
+        else { a.Movq(Reg.r13, Reg.r8); a.Call(Reg.r9); }
+        a.Popq(Reg.r13);
+        a.Ret();
+        return (delegate* unmanaged<char*, nint, nint, int*, MachineIsolate*, nint, int>)ExecutableMemory.Add(a.Code);
+    }
+
+    static int Execute(nint address, ReadOnlySpan<char> subject, int index, Span<int> output)
+    {
+        if (t_block == null)
+        {
+            t_block = (MachineIsolate*)NativeMemory.AllocZeroed((nuint)sizeof(MachineIsolate));
+            t_block->RegExpStack = (byte*)NativeMemory.Alloc(kStackSize);
+        }
+        fixed (char* p = subject) fixed (int* o = output) return s_enter(p, subject.Length, index, o, t_block, address);
+    }
+
+    public static void Install()
+    {
+        RegExpEngine.s_machineExecute = Execute;
+        RegExpEngine.s_machineAssembler = static (mode, registers) => new RegExpAssembler(mode, registers, forExec: true);
     }
 
     // ---- RegExp.prototype.test -----------------------------------------------------------------------------------

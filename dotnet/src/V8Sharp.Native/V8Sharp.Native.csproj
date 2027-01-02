@@ -14,6 +14,18 @@
     <Generated>$(MSBuildThisFileDirectory)../../artifacts/native-engine</Generated>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
   </PropertyGroup>
+  <!-- dotnet publish -p:PublishAot=true: nothing here makes IL, so the engine can be one native program.
+       The collector finds its roots by reflection over the engine's types, so all of them keep their metadata. -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <IlcTrimMetadata>false</IlcTrimMetadata>
+    <IlcOptimizationPreference>Speed</IlcOptimizationPreference>
+    <TrimMode>partial</TrimMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <SuppressAotAnalysisWarnings>true</SuppressAotAnalysisWarnings>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <TrimmerRootAssembly Include="V8Sharp;V8Sharp.Base;V8Sharp.Parsing;V8Sharp.RegExp;V8Sharp.Wasm;V8Sharp.Codegen;System.Collections" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="$(Generated)/**/*.cs" />
     <ProjectReference Include="../V8Sharp.Base/V8Sharp.Base.csproj" />

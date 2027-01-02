@@ -781,6 +781,7 @@ namespace V8Sharp.Machine
                 };
             MachineHooks.RegisterTop = static isolate => { foreach (MachineState s in s_states) if (s.Isolate == isolate) return s.Block->Segment is null ? 0 : s.Block->RegisterTop; return 0; };
             if (!Supported) return;
+            RegExpAssembler.Install();
             MaglevCompilationJob.NativeBackend = MachineCompiler.TryCompile;
             MachineHooks.CodeChanged = CodeChanged;
             MaglevCode.Invalidated = static code => { if (code.Machine is MachineCode c) *c.Invalid = 1; };

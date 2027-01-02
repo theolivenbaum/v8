@@ -105,6 +105,14 @@ public static class RegExpEngine
 {
     /// <summary>--regexp-interpret-all (default false).</summary>
     public static bool s_regexpInterpretAll;
+    /// <summary>
+    /// The engine over the native heap compiles to machine code, as V8 does, instead of to IL: what makes the code
+    /// (it throws NotSupportedException if it cannot) and what runs it for one match (1, 0, or -1 if the backtrack
+    /// stack is too small: the bytecode interpreter takes over).
+    /// </summary>
+    public static Func<RegExpMacroAssembler.Mode, int, RegExpMacroAssembler>? s_machineAssembler;
+    public delegate int MachineExecute(nint code, ReadOnlySpan<char> subject, int index, Span<int> output);
+    public static MachineExecute s_machineExecute = null!;
     /// <summary>--regexp-tier-up (default true).</summary>
     public static bool s_regexpTierUp = true;
     /// <summary>--regexp-tier-up-ticks (default 0).</summary>
@@ -317,7 +325,8 @@ public static class RegExpEngine
         {
             // Native regexp implementation.
             int outputRegisterCount = RegistersForCaptureCount(data.CaptureCount);
-            macroAssembler = new RegExpMacroAssemblerIL(assemblerMode, outputRegisterCount);
+            macroAssembler = s_machineAssembler is { } machine ? machine(assemblerMode, outputRegisterCount)
+                : new RegExpMacroAssemblerIL(assemblerMode, outputRegisterCount);
         }
         else
         {
@@ -673,14 +682,23 @@ public sealed class CompiledRegExp
         // producing native code for all regexp objects.
         compileData.CompilationTarget = ShouldProduceBytecode ? CompilationTarget.kBytecode
             : CompilationTarget.kNative;
-        if (!RegExpEngine.CompileIrregexp(compileData, Flags, sampleSubject, Source.Length, ref _backtrackLimit,
-                IsLinearExecutable, isOneByte))
+        bool native = compileData.CompilationTarget == CompilationTarget.kNative, succeeded;
+        // (The machine code reads two-byte characters whatever they are.)
+        bool machine = native && RegExpEngine.s_machineAssembler is not null;
+        bool unsupported = native && !machine && !System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported;
+        try
+        {
+            succeeded = unsupported || RegExpEngine.CompileIrregexp(compileData, Flags, sampleSubject, Source.Length, ref _backtrackLimit,
+                IsLinearExecutable, isOneByte && !machine);
+        }
+        catch (NotSupportedException) when (machine) { succeeded = unsupported = true; }
+        if (!succeeded)
         {
             Debug.Assert(compileData.Error != RegExpError.None);
             CompileError = compileData.Error;
             return false;
         }
-        if (compileData.CompilationTarget == CompilationTarget.kNative && compileData.NativeCode!.TooLargeForJit)
+        if (unsupported || native && (compileData.NativeCode!.TooLargeForJit || machine && _backtrackLimit != RegExpEngine.kNoBacktrackLimit))
         {
             // Deviation: too large for the JIT (RegExpMacroAssemblerIL.kMaxILSize);
             // compile to bytecode instead, and never tier up.
@@ -698,6 +716,7 @@ public sealed class CompiledRegExp
         if (compileData.CompilationTarget == CompilationTarget.kNative)
         {
             _nativeCode[width] = compileData.NativeCode;
+            if (machine) { _nativeCode[1 - width] = compileData.NativeCode; _bytecode[1 - width] = null; }
             // Reset bytecode to uninitialized. In case we use tier-up we know that
             // tier-up has happened this way.
             _bytecode[width] = null;
@@ -799,7 +818,14 @@ public sealed class CompiledRegExp
         int res;
         if (!ShouldProduceBytecode)
         {
-            res = _nativeCode[width]!.Execute(subject, previousIndex, output);
+            RegExpILCode code = _nativeCode[width]!;
+            res = code.MachineAddress == 0 ? code.Execute(subject, previousIndex, output) : ExecuteMachineCode(code.MachineAddress, subject, previousIndex, output);
+            if (res == RegExpResult.RE_EXCEPTION && code.MachineAddress != 0)
+            {
+                _nativeCodeTooLarge = true;
+                _nativeCode[0] = _nativeCode[1] = null;
+                return IrregexpExec(subject, previousIndex, registers, isOneByte);
+            }
         }
         else
         {
@@ -817,6 +843,28 @@ public sealed class CompiledRegExp
         if (res == RegExpResult.RE_EXCEPTION) return RegExpResult.RE_EXCEPTION;
         Debug.Assert(res == RegExpResult.RE_FAILURE);
         return 0;
+    }
+
+    /// <summary>The global loop of native code (RegExpMacroAssembler::GlobalMode) around code for one match.</summary>
+    int ExecuteMachineCode(nint address, ReadOnlySpan<char> subject, int index, Span<int> output)
+    {
+        int size = RegistersPerMatch;
+        if (!Flags.IsGlobal()) return RegExpEngine.s_machineExecute(address, subject, index, output);
+        int matches = 0;
+        for (; output.Length >= size; output = output.Slice(size))
+        {
+            int result = RegExpEngine.s_machineExecute(address, subject, index, output);
+            if (result < 0) return result;
+            if (result == 0) break;
+            matches++;
+            bool empty = output[0] == output[1];
+            index = output[1];
+            if (!empty) continue;
+            if (index >= subject.Length) break;
+            index++;
+            if (Flags.IsEitherUnicode() && index < subject.Length && char.IsSurrogatePair(subject[index - 1], subject[index])) index++;
+        }
+        return matches;
     }
 
     // ExperimentalRegExp::Exec.

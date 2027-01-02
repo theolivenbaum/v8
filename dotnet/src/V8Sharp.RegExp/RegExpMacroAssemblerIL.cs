@@ -77,6 +77,11 @@ public sealed class RegExpILCode
     internal ushort[][] RangeArrays = [];
     internal SearchValues<char>[] SearchSets = [];
 
+    /// <summary>The machine code instead (RegExpEngine.s_machineAssembler).</summary>
+    public nint MachineAddress;
+
+    public static RegExpILCode ForMachine(nint address, int registersToSave) => new(RegExpMacroAssembler.Mode.UC16, registersToSave) { MachineAddress = address };
+
     internal RegExpILCode(RegExpMacroAssembler.Mode mode, int registersToSave)
     {
         Mode = mode;
