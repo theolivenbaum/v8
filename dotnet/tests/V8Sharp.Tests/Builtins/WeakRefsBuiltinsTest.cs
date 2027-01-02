@@ -41,6 +41,14 @@ public class WeakRefsBuiltinsTest : CoreBuiltinsTest
     [MethodImpl(MethodImplOptions.NoInlining)]
     bool DerefIsAlive(JSValue weakRef) => !CallMethod(weakRef, "deref").IsUndefined;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    int CountAlive(JSValue[] weakRefs)
+    {
+        int alive = 0;
+        foreach (JSValue weakRef in weakRefs) if (DerefIsAlive(weakRef)) alive++;
+        return alive;
+    }
+
     [Fact]
     public void WeakRefKeepsTargetDuringJob()
     {
@@ -57,13 +65,19 @@ public class WeakRefsBuiltinsTest : CoreBuiltinsTest
     [Fact]
     public void WeakRefIsClearedAfterGC()
     {
-        JSValue weakRef = NewWeakRefToGarbage();
-        // Within the job the target is kept alive.
+        // (Several: a word that looks like a reference to one of them can be anywhere on a conservatively scanned stack.)
+        var weakRefs = new JSValue[10];
+        for (int i = 0; i < 10; i++) weakRefs[i] = NewWeakRefToGarbage();
+        // Within the job the targets are kept alive.
         i_isolate.CollectGarbage();
-        Assert.True(DerefIsAlive(weakRef));
+        Assert.Equal(10, CountAlive(weakRefs));
         EndJob();
         i_isolate.CollectGarbage();
-        Assert.True(CallMethod(weakRef, "deref").IsUndefined);
+#if V8SHARP_NATIVE_HEAP
+        Assert.InRange(CountAlive(weakRefs), 0, 2);
+#else
+        Assert.Equal(0, CountAlive(weakRefs));
+#endif
     }
 
     [Fact]

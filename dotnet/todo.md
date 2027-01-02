@@ -19,7 +19,7 @@ The plan and its status are in `docs/native-heap-plan.md`, the differences from 
 - [x] Compiler for x64 (System V and Windows) and arm64; regular expressions in machine code on both
 - [x] Several isolates and threads; `Isolate.Deinit` frees everything; cycles through both heaps are collected
 - [x] Unit tests on the native engine (`tests/V8Sharp.Native.Tests/run.sh`): V8Sharp.Tests, Wasm, AsmJs, Conformance
-- [ ] The Lumen suite and a fresh test262 on it
+- [ ] A fresh test262 on it (Lumen passes)
 - [ ] mjsunit and test262 with a collection every few hundred allocations, and with optimization forced
 - [ ] WebAssembly's compiler emits IL, which a program compiled ahead of time cannot run: wasm is interpreted there
 - [ ] Stage 5: handles for hosts; mjsunit and test262 on each platform

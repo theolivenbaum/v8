@@ -20,6 +20,9 @@ public static unsafe partial class Ref
     static int s_component;
     static readonly List<int> s_parents = [];
     static bool s_wantCycles;
+    /// <summary>V8SHARP_TRACE_GC=holders:n reports, at the n-th collection, what keeps garbage cycles, and ends.</summary>
+    static readonly int s_holdersAt = Environment.GetEnvironmentVariable("V8SHARP_TRACE_GC") is { } t && t.StartsWith("holders:") ? int.Parse(t[8..]) : 0;
+    static bool s_traceHolders => s_holdersAt > 0;
     static long s_liveAfterCycles;
 
     /// <summary>A full collection: also of garbage that only both heaps together can see.</summary>
@@ -45,8 +48,18 @@ public static unsafe partial class Ref
     {
         if (!s_componentOf!.TryGetValue(key, out int c)) return;
         s_component = c;
-        TraceObject(value);
+        if (value is not null && s_candidates.TryGetValue(value, out int other)) Unite(other, c); else TraceObject(value);
     }
+
+    /// <summary>An ephemeron table would keep its .NET values, which often refer to their keys: takes this one out of it.</summary>
+    internal static bool CutValue(IWeakHolder table, uint key, object value)
+    {
+        if (IsMarked(key) || !s_componentOf!.TryGetValue(key, out int c)) return false;
+        s_cutValues.Add((table, key, value, c));
+        return true;
+    }
+    static readonly List<(IWeakHolder Table, uint Key, object Value, int Component)> s_cutValues = [];
+    static Dictionary<object, int> s_candidates = [];
 
     /// <summary>A component: which slots it has, and a weak handle to the array of its .NET objects.</summary>
     sealed class Component
@@ -54,6 +67,7 @@ public static unsafe partial class Ref
         public GCHandle Members;
         public readonly List<DependentHandle> Ties = [];
         public readonly List<(int Slot, int Member)> Slots = [];
+        public readonly List<(GCHandle Table, uint Key, int Member)> Values = [];
     }
 
     /// <summary>Empties the slots of components that only they themselves refer to. Marking went as far as the other roots reach.</summary>
@@ -61,13 +75,48 @@ public static unsafe partial class Ref
     {
         List<Component> components = Separate();
         GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        if (s_traceHolders && Collections >= s_holdersAt) ReportHolders(components);
         foreach (Component c in components)
         {
-            if (c.Members.Target is object[] members) foreach (var (slot, member) in c.Slots) Slot(slot) = members[member];
+            var members = (object[]?)c.Members.Target;
+            if (members is not null) foreach (var (slot, member) in c.Slots) Slot(slot) = members[member];
+            foreach (var (table, key, member) in c.Values)
+            {
+                if (members is not null) ((IWeakHolder?)table.Target)?.RestoreValue(key, members[member]);
+                table.Free();
+            }
             c.Members.Free();
             foreach (DependentHandle h in c.Ties) h.Dispose();
         }
     }
+
+    /// <summary>For V8SHARP_TRACE_GC=roots: what in the components that stay is held from outside of them.</summary>
+    static void ReportHolders(List<Component> components)
+    {
+        var alive = new List<(int Component, GCHandle Object)>();
+        [MethodImpl(MethodImplOptions.NoInlining)] void Collect()
+        {
+            for (int i = 0; i < components.Count; i++)
+                if (components[i].Members.Target is object[] m)
+                {
+                    foreach (object x in m) alive.Add((i, GCHandle.Alloc(x, GCHandleType.Weak)));
+                    foreach (DependentHandle h in components[i].Ties) h.Dispose();
+                    // (The array goes on holding them for the real work, but must not count here.)
+                    s_held.Add((i, m.Select(static x => GCHandle.Alloc(x, GCHandleType.Normal)).ToArray()));
+                }
+        }
+        Collect();
+        // Release the strong handles, let .NET look, and see who is still there.
+        foreach (var (_, hs) in s_held) foreach (GCHandle h in hs) h.Free();
+        s_held.Clear();
+        Console.Error.WriteLine($"components {components.Count}, of them alive {alive.Select(static x => x.Component).Distinct().Count()}");
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        foreach (var g in alive.Where(static x => x.Object.Target is not null).GroupBy(static x => x.Component).OrderByDescending(static g => g.Count()).Take(3))
+            Console.Error.WriteLine($"  held {g.Count()} of {alive.Count(x => x.Component == g.Key)}: " + string.Join(", ", g.GroupBy(static x => x.Object.Target?.GetType().ToString() ?? "").OrderByDescending(static t => t.Count()).Take(25).Select(static t => $"{t.Count()} {t.Key}")));
+        foreach (var (_, h) in alive) h.Free();
+        Environment.FailFast("V8SHARP_TRACE_GC=holders ends here: the report has let go of the components");
+    }
+    static readonly List<(int, GCHandle[])> s_held = [];
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static List<Component> Separate()
@@ -76,7 +125,7 @@ public static unsafe partial class Ref
         var reached = new HashSet<object>(ReferenceEqualityComparer.Instance);
         for (int slot = s_slotCount; slot > 0; slot--)
             if (OwnerOf(slot) is not 0 and var owner && IsMarked(owner) && Slot(slot) is { } x) reached.Add(x);
-        var candidates = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+        Dictionary<object, int> candidates = s_candidates = new(ReferenceEqualityComparer.Instance);
         s_parents.Clear();
         foreach (List<GCHandle> handles in (List<GCHandle>[])[s_tracked, s_boxes])
             foreach (GCHandle h in handles)
@@ -96,6 +145,7 @@ public static unsafe partial class Ref
                 seen = s_componentOf.Count;
                 foreach (GCHandle h in s_weakHolders) if (h.Target is IWeakHolder w) { w.VisitEphemerons(); VisitAll(candidates, slots); }
             }
+            foreach (GCHandle h in s_weakHolders) if (h.Target is IWeakHolder w) w.CutValues();
         }
         finally { s_componentOf = null; }
 
@@ -110,6 +160,11 @@ public static unsafe partial class Ref
         foreach (var (x, c) in candidates) Add(c, x);
         foreach (var (slot, c) in slots)
             if (Slot(slot) is { } x) { int member = Add(c, x); components[Root(c)].C.Slots.Add((slot, member)); Slot(slot) = null; }
+        foreach (var (table, key, value, c) in s_cutValues)
+        {
+            int member = Add(c, value);
+            components[Root(c)].C.Values.Add((GCHandle.Alloc(table, GCHandleType.Weak), key, member));
+        }
         foreach (var (c, numbers) in components.Values)
         {
             // Each of them keeps the array, and so the others. (A string or a table that others share lives as long as
@@ -122,6 +177,8 @@ public static unsafe partial class Ref
             }
             c.Members = GCHandle.Alloc(members, GCHandleType.Weak);
         }
+        s_cutValues.Clear();
+        s_candidates = [];
         return [.. components.Values.Select(static c => c.C)];
     }
 

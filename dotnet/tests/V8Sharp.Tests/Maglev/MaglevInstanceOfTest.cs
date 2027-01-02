@@ -106,4 +106,25 @@ public class MaglevInstanceOfTest
             r.join();
             """));
     }
+
+    // The background compiler once read the constructor's map twice, and could check
+    // the old one and compile in the new one.
+    [Fact]
+    public void HasInstanceDefinedDuringACompile() =>
+        Assert.Equal("0", MaglevCompilerTest.Run("--maglev --sparkplug --no-baseline-batch-compilation --invocation-count-for-maglev=2 --invocation-count-for-feedback-allocation=1", """
+            var source = `(function() {
+              function A() {}
+              function isA(x) { return x instanceof A; }
+              var a = new A();
+              for (var k = 0; k < 40; k++) {
+                isA(a); isA({}); isA(k);
+                if (k == 20) A.prototype = {};
+                if (k == 30) Object.defineProperty(A, Symbol.hasInstance, { value: function(v) { return v === 5; } });
+              }
+              return isA(5);
+            })()`;
+            var wrong = 0;
+            for (var i = 0; i < 1500; i++) if (!(0, eval)(source + '//' + i)) wrong++;
+            String(wrong);
+            """));
 }

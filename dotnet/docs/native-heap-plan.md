@@ -179,7 +179,7 @@ change), `ArrayBuffer`, weak collections, `WeakRef` and `FinalizationRegistry` (
 - **Done when** every suite that passes today passes on the new engine.
 
 **Where it stands.** On the native engine pass: `V8Sharp.Tests` (without the tests listed, with reasons, in
-`tests/V8Sharp.Native.Tests/not-applicable.txt`), `V8Sharp.Wasm.Tests`, `V8Sharp.AsmJs.Tests`, `V8Sharp.Conformance.Tests`,
+`tests/V8Sharp.Native.Tests/not-applicable.txt`), `V8Sharp.Wasm.Tests`, `V8Sharp.AsmJs.Tests`, `V8Sharp.Conformance.Tests`, `V8Sharp.Lumen.Tests`,
 and the `message`, `webkit` and `mjsunit` suites, apart from five mjsunit tests that assert the baseline tier. Several
 isolates run at once, each on its thread, and give everything back on `Deinit`. Open: compiled WebAssembly is IL, which works
 under .NET's JIT but not in the program compiled ahead of time.

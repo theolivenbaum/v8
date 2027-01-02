@@ -1989,7 +1989,7 @@ How the engine over its own heap differs from V8, beyond the differences above, 
   word on it can keep an object alive for a while.
 - **Objects with .NET parts.** What a heap object holds in .NET is in a table of slots. .NET objects that hold heap references
   are roots for most collections; full ones (`gc()`, and when the heap has doubled) look for garbage cycles through both heaps,
-  as V8's unified heap does for Blink. An entry of a .NET-side ephemeron table whose value reaches its own key is not freed.
+  as V8's unified heap does for Blink.
 - **Stopping threads.** A collection waits 250 ms for the other threads of the process to reach a safepoint, then goes
   without a collection until they do. V8 waits as long as it takes. All isolates share one heap and one 4 GB cage.
 - **Disposal is explicit.** `Isolate.Deinit` frees an isolate's code, constants and tables, as V8's `Isolate::Dispose` does. Without

@@ -1925,10 +1925,10 @@ public sealed partial class MaglevGraphBuilder
         }
         if (obj.Opcode == Opcode.Constant)
         {
-            if (obj.Value0.HeapObjectOrNull is JSReceiver r && Array.IndexOf(maps, r.Map) >= 0 && r.Map.IsStable)
+            // (Its map is read once: the main thread can change it.)
+            if (obj.Value0.HeapObjectOrNull is JSReceiver r && r.Map is var constantMap && Array.IndexOf(maps, constantMap) >= 0 && constantMap.IsStable)
             {
-                // A constant with a stable map keeps it (dependency below).
-                RecordKnownMaps(obj, [r.Map]);
+                RecordStableMap(obj, constantMap);
                 return;
             }
         }
@@ -1937,6 +1937,13 @@ public sealed partial class MaglevGraphBuilder
         // CheckMapsWithMigration when a map is a migration target).
         AddCheck(Opcode.CheckMaps, obj, DeoptimizeReason.kWrongMap, maps, int1: _hasDeprecatedMapWithoutMigrationTarget ? 1 : 0);
         RecordKnownMaps(obj, maps);
+    }
+
+    /// <summary>A constant with a stable map keeps it. The dependency is there even if the map stops being stable meanwhile: then the code is not installed.</summary>
+    void RecordStableMap(ValueNode obj, Map map)
+    {
+        _info.AddDependency(map, Objects.DependentCode.DependencyGroups.PrototypeCheck);
+        RecordKnownMaps(obj, [map]);
     }
 
     void RecordKnownMaps(ValueNode obj, Map[] maps)

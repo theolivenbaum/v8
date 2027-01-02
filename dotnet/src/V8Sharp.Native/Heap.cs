@@ -28,6 +28,8 @@ interface IWeakHolder
     bool MarkEphemerons() => false;
     /// <summary>The same for the search for cycles (Cycles.cs).</summary>
     void VisitEphemerons() { }
+    void CutValues() { }
+    void RestoreValue(uint key, object value) { }
     void ClearDead();
 }
 
@@ -598,6 +600,7 @@ public static unsafe partial class Ref
         if (s_trace) Console.Error.WriteLine($"[gc {Collections}: {before >> 10} KB allocated, {live >> 10} KB live, {ms:F1} ms (mark {marked:F1}), tracked {s_tracked.Count}, boxes {s_boxes.Count}, slots {s_slotCount - s_freeSlotCount}]");
         if (s_trace && live > 20 << 20) Console.Error.WriteLine(Histogram());
         if (s_traceRoots) Console.Error.WriteLine(string.Join("\n", s_tracked.Select(static h => h.Target?.GetType().ToString() ?? "").GroupBy(static x => x).OrderByDescending(static g => g.Count()).Take(15).Select(static g => $"  tracked {g.Count()} {g.Key}")));
+        if (s_traceRoots) Console.Error.WriteLine(string.Join("\n", s_boxes.Select(static h => h.Target is IHeapRef { Address: not 0 } r ? "of " + Name(r.Address) : h.Target?.GetType().ToString() ?? "").GroupBy(static x => x).OrderByDescending(static g => g.Count()).Take(10).Select(static g => $"  box {g.Count()} {g.Key}")));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1153,6 +1156,12 @@ public sealed class EphemeronTable<K, V> : IWeakHolder, IEnumerable<KeyValuePair
         return any;
     }
     void IWeakHolder.VisitEphemerons() { foreach (var (k, v) in _entries) if (KeyOf(k) is not 0 and var key) Ref.VisitValue(key, v); }
+    void IWeakHolder.CutValues()
+    {
+        if (typeof(V).IsValueType) return;
+        foreach (var (k, v) in _entries) if (v is not null && KeyOf(k) is not 0 and var key && Ref.CutValue(this, key, v)) _entries[k] = default!; // (allowed while enumerating)
+    }
+    void IWeakHolder.RestoreValue(uint key, object value) => _entries[Unsafe.As<uint, K>(ref key)] = (V)value;
     void IWeakHolder.ClearDead() { foreach (K k in _entries.Keys) if (!Ref.IsMarked(KeyOf(k))) _entries.Remove(k); }
 
     public bool TryGetValue(K k, out V v) { lock (_entries) return _entries.TryGetValue(k, out v!); }

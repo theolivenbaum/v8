@@ -434,16 +434,23 @@ public sealed partial class MaglevGraphBuilder
                 {
                     ValueNode obj = LoadRegister(0);
                     BuildCheckValue(GetAccumulator(), constructor, DeoptimizeReason.kWrongValue);
+                    // The main thread can redefine the constructor's @@hasInstance or prototype meanwhile: the code checks
+                    // the map and the slot that the prototype was found with (V8's broker reads them once).
+                    Map functionMap = constructor.Map;
+                    HeapObject? protoOrMap = constructor.PrototypeOrInitialMap;
+                    JSReceiver? found = ObjectOps.OrdinaryHasInstancePrototype(constructor);
+                    Interlocked.MemoryBarrier();
+                    if (!ReferenceEquals(constructor.Map, functionMap) || !ReferenceEquals(constructor.PrototypeOrInitialMap, protoOrMap)) found = null;
                     // A primitive is no instance, unless the constructor has its own
                     // @@hasInstance: the map check keeps it to Function.prototype's.
                     if ((obj.Representation != ValueRepresentation.kTagged || !NodeTypes.CanBe(GetType(obj), NodeType.kJSReceiver)) &&
-                        ObjectOps.OrdinaryHasInstancePrototype(constructor) is not null)
+                        found is not null)
                     {
-                        BuildCheckMaps(GetConstant(constructor), [constructor.Map]);
+                        BuildCheckMaps(GetConstant(constructor), [functionMap]);
                         SetAccumulator(GetBooleanConstant(false));
                         break;
                     }
-                    if (ObjectOps.OrdinaryHasInstancePrototype(constructor) is { } fastPrototype && constructor.PrototypeOrInitialMap is { } protoOrMap)
+                    if (found is { } fastPrototype && protoOrMap is not null)
                     {
                         // TryBuildFastOrdinaryHasInstance: HasInPrototypeChain with
                         // the prototype as a constant. V8 depends on the function's
@@ -460,7 +467,7 @@ public sealed partial class MaglevGraphBuilder
                             SetAccumulator(AddNewNode(new ValueNode(Opcode.HasInPrototypeChain, ValueRepresentation.kTagged)
                             {
                                 Inputs = [obj],
-                                Obj0 = new HasInstanceInfo(constructor, constructor.Map, protoOrMap, fastPrototype),
+                                Obj0 = new HasInstanceInfo(constructor, functionMap, protoOrMap, fastPrototype),
                                 Type = NodeType.kBoolean,
                                 Properties = OpProperties.kEagerDeopt | OpProperties.kCanRead,
                             }, DeoptimizeReason.kWrongValue));
@@ -471,13 +478,13 @@ public sealed partial class MaglevGraphBuilder
                         }
                         break;
                     }
-                    if (ObjectOps.OrdinaryHasInstancePrototype(constructor) is { } prototype)
+                    if (found is { } prototype)
                     {
                         // The prototype as a constant, checked against the
                         // constructor's map and prototype slot at run time.
                         SetAccumulator(CallMaglev("OrdinaryHasInstance", [obj],
-                            [BuiltinArg.Isolate, BuiltinArg.In(0), BuiltinArg.C(constructor), BuiltinArg.C(constructor.Map),
-                             BuiltinArg.C(constructor.PrototypeOrInitialMap), BuiltinArg.C(prototype)],
+                            [BuiltinArg.Isolate, BuiltinArg.In(0), BuiltinArg.C(constructor), BuiltinArg.C(functionMap),
+                             BuiltinArg.C(protoOrMap), BuiltinArg.C(prototype)],
                             OpProperties.kGenericCall, type: NodeType.kBoolean)!);
                         break;
                     }
@@ -1175,7 +1182,7 @@ public sealed partial class MaglevGraphBuilder
                 if (type == PropertyCellType.ConstantType)
                 {
                     if (value.IsSmi) load.Type = NodeType.kSmi;
-                    else if (value.HeapObjectOrNull is JSReceiver r && r.Map.IsStable) RecordKnownMaps(load, [r.Map]);
+                    else if (value.HeapObjectOrNull is JSReceiver r && r.Map is var map && map.IsStable) RecordStableMap(load, map);
                 }
                 SetAccumulator(load);
                 return;
