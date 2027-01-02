@@ -206,10 +206,16 @@ sealed unsafe partial class MachineCompiler
     /// <summary>After a call that may have thrown: to the catch block, or out of the function.</summary>
     void CheckThrow(Node n)
     {
+        Label target = ThrowTarget(n);
         _.CompareMemory(Masm.Roots, MachineIsolate.kPending, 0);
-        if (CatchBlock(n) is not { } b) { _.Jump(Cond.NotEqual, _epilogue); return; }
+        _.Jump(Cond.NotEqual, target);
+    }
+
+    /// <summary>Where a pending exception of the node goes: to code that enters its catch block, or out of the function.</summary>
+    Label ThrowTarget(Node n)
+    {
+        if (CatchBlock(n) is not { } b) return _epilogue;
         Label handler = _.NewLabel();
-        _.Jump(Cond.NotEqual, handler);
         // The catch block finds its values in their slots.
         var moves = new List<(Loc, Loc, bool)>();
         var untagged = new List<(int, int, Rep)>();
@@ -255,6 +261,7 @@ sealed unsafe partial class MachineCompiler
             if (exception.Kind == Loc.Kinds.Slot) _.Store(Masm.FramePointer, Loc.OffsetOf(exception.Index), Masm.Result);
             _.Jump(_info[b].Label);
         });
+        return handler;
     }
 
     /// <summary>The result of a call becomes the value of its node.</summary>
@@ -1613,8 +1620,8 @@ sealed unsafe partial class MachineCompiler
         _.Jump(Cond.NotEqual, slow);
         _.Bind(done);
         HelperStub handle = Helper(nameof(MaglevBuiltins.HandleInterruptsSlow));
-        if (CatchBlock(n) is not null) { Call(n, handle, []); return; }
-        Defer(slow, () => { SavedCall(used, handle, -1, [], n); _.CompareMemory(Masm.Roots, MachineIsolate.kPending, 0); _.Jump(Cond.NotEqual, _epilogue); _.Jump(done); });
+        Label thrown = ThrowTarget(n);
+        Defer(slow, () => { SavedCall(used, handle, -1, [], n); _.CompareMemory(Masm.Roots, MachineIsolate.kPending, 0); _.Jump(Cond.NotEqual, thrown); _.Jump(done); });
     }
 
     // ---- Calls -------------------------------------------------------------------------------------------------

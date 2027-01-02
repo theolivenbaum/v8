@@ -82,7 +82,7 @@ public class Assembler
     /// <summary>pc_offset().</summary>
     public int PcOffset => _pc;
     public int PendingFixups => _fixups;
-    public ReadOnlySpan<byte> Code => new(_buffer, 0, _pc);
+    public ReadOnlySpan<byte> Code => _fixups == 0 ? new(_buffer, 0, _pc) : throw new InvalidOperationException("a jump to an unbound label");
 
     /// <summary>The 32-bit instruction of a fixed-length encoding.</summary>
     private protected void EmitWord(uint v)
