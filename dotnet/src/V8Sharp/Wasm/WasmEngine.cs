@@ -170,7 +170,9 @@ namespace V8Sharp.Wasm
 
         internal void LeaveActivation(Activation activation)
         {
-            int index = _activations.LastIndexOf(activation);
+            // (Nearly always the last one; searching the list showed in every call.)
+            int index = _activations.Count - 1;
+            while (index >= 0 && !ReferenceEquals(_activations[index], activation)) index--;
             if (index >= 0) _activations.RemoveAt(index);
         }
 
