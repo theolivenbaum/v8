@@ -1,0 +1,8 @@
+contexts.js 4224572032
+keyed-stores.js 491576748
+loads.js 1341177475
+reductions.js 2639028553
+regexps-latin1.js 3612665169
+regexps.js 503742640
+small-operations.js 162132800
+stores.js 1576498743

@@ -1,5 +1,5 @@
-# V8Sharp on the platforms it targets: the native heap experiment and the
-# engine's unit tests. See dotnet/docs/native-heap-plan.md, "Platforms".
+# V8Sharp on the platforms it targets: the native heap experiment, the engine
+# over the native heap and the engine's unit tests. See dotnet/docs/native-heap-plan.md, "Platforms".
 name: V8Sharp platforms
 
 on:
@@ -28,7 +28,7 @@ jobs:
           - { name: macos-arm64, os: macos-15 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -39,6 +39,7 @@ jobs:
           sparse-checkout: |
             dotnet
             test/unittests/interpreter
+            test/mjsunit
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: dotnet/global.json
@@ -46,6 +47,20 @@ jobs:
         run: dotnet build -c Release -o artifacts/native-heap experiments/V8Sharp.NativeHeap
       - name: Native heap
         run: experiments/V8Sharp.NativeHeap/check.sh "$PWD/artifacts/native-heap"
+      - name: Build the engine over the native heap
+        if: always()
+        run: |
+          tools/V8Sharp.NativeTranslator/build-native.sh artifacts/native
+          dotnet build -c Release -v q tools/V8Sharp.TestRunner -o artifacts/native-runner
+          cp artifacts/native/V8Sharp*.dll artifacts/native-runner/
+      - name: Scripts on the native heap
+        if: always()
+        run: tests/V8Sharp.Native.Scripts/check.sh dotnet artifacts/native/V8Sharp.dll
+      - name: mjsunit on the native heap
+        if: always()
+        env:
+          V8SHARP_TESTS_PER_WORKER: 25
+        run: dotnet artifacts/native-runner/V8Sharp.TestRunner.dll mjsunit/compiler mjsunit/maglev mjsunit/regexp --v8-root "$PWD/.." --engine v8sharp --jobs 4
       - name: Engine unit tests
         if: always()
         # On Windows the reference V8 (ClearScript) exports no function to set
