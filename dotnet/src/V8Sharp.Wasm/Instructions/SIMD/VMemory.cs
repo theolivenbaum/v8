@@ -637,7 +637,7 @@ namespace Wacs.Core.Instructions.SIMD
                 throw new TrapException($"Instruction {Op.GetMnemonic()} failed. Memory pointer out of bounds.");
             
             //12,13,14,15
-            Span<byte> bs = mem.AsSpan((int)ea, 16);
+            Span<byte> bs = mem.AsSpan((int)ea, WidthN.ByteSize());
             switch (WidthN)
             {
                 case BitWidth.S8:

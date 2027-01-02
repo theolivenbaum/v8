@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 out=${1:-artifacts/native}
 dotnet build -c Release -v q src/V8Sharp | grep -E " error " && exit 1
 dotnet build -c Release -v q tools/V8Sharp.NativeTranslator | grep -E " error " && exit 1
-rm -rf artifacts/native-engine
+rm -rf artifacts/native-engine; mkdir -p artifacts
 dotnet tools/V8Sharp.NativeTranslator/bin/Release/net11.0/V8Sharp.NativeTranslator.dll check . artifacts/native-engine > artifacts/native-engine.txt
 grep -q "^0 errors" artifacts/native-engine.txt || { grep -A12 " errors:" artifacts/native-engine.txt; exit 1; }
 # The build makes its own assembly attributes and global usings.

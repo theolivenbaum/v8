@@ -2,8 +2,9 @@
 
 Status: approved, all stages. Stages 0 and 1 are done (by translation instead of by hand). Stages 2 and 3 meet their
 speed conditions: the interpreter runs Octane 1.13x as fast as today's, and the Web Tooling programs run 2.4x as fast as on
-today's engine once warm. Still open in both: the suites under constant collection and with optimization forced. Stage 4
-is under way: the unit test projects run on the new engine. The checklist is in `todo.md`.
+today's engine once warm. mjsunit and test262 have no new failures under constant collection (every 5,000 and 20,000
+allocations), and mjsunit none with optimization forced. Stage 4 is done, apart from compiling WebAssembly in the program
+that is compiled ahead of time. Stage 5 is under way. The checklist is in `todo.md`.
 
 `experiments/V8Sharp.NativeHeap` showed that a JavaScript heap of our own, with x64 code generated
 directly against it, runs acorn at the speed of V8's full JIT (3.4x V8Sharp today) and esprima about
@@ -181,8 +182,9 @@ change), `ArrayBuffer`, weak collections, `WeakRef` and `FinalizationRegistry` (
 **Where it stands.** On the native engine pass: `V8Sharp.Tests` (without the tests listed, with reasons, in
 `tests/V8Sharp.Native.Tests/not-applicable.txt`), `V8Sharp.Wasm.Tests`, `V8Sharp.AsmJs.Tests`, `V8Sharp.Conformance.Tests`, `V8Sharp.Lumen.Tests`,
 and the `message`, `webkit` and `mjsunit` suites, apart from five mjsunit tests that assert the baseline tier. Several
-isolates run at once, each on its thread, and give everything back on `Deinit`. Open: compiled WebAssembly is IL, which works
-under .NET's JIT but not in the program compiled ahead of time.
+isolates run at once, each on its thread, and give everything back on `Deinit`. The program compiled
+ahead of time passes `mjsunit`, `message` and `webkit` too. Open: compiled WebAssembly is IL, which that program can't make. There the
+WebAssembly interpreter runs everything, and asm.js runs as JavaScript in the optimizing compiler.
 
 ### Stage 5: hosts and platforms
 

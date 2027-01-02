@@ -148,6 +148,7 @@ public sealed class Executor(string engine, string v8Root, int jobs, TimeSpan ti
         static (string File, string[] Prefix) SelfCommand()
         {
             string dll = typeof(Worker).Assembly.Location;
+            if (dll.Length == 0) return (Environment.ProcessPath!, []);     // (compiled ahead of time)
             string dir = Path.GetDirectoryName(dll)!;
             string apphost = Path.Combine(dir, OperatingSystem.IsWindows() ? "V8Sharp.TestRunner.exe" : "V8Sharp.TestRunner");
             if (File.Exists(apphost)) return (apphost, []);

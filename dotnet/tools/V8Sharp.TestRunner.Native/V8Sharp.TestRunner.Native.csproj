@@ -8,6 +8,18 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <Native>$(MSBuildThisFileDirectory)../../artifacts/native</Native>
   </PropertyGroup>
+  <!-- dotnet publish -p:PublishAot=true: the suites on the form that the engine ships in (as src/V8Sharp.Native). -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <IlcTrimMetadata>false</IlcTrimMetadata>
+    <IlcOptimizationPreference>Speed</IlcOptimizationPreference>
+    <TrimMode>partial</TrimMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <SuppressAotAnalysisWarnings>true</SuppressAotAnalysisWarnings>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <MibcFile Include="$(MSBuildThisFileDirectory)../../src/V8Sharp.Native/engine.mibc" />
+    <TrimmerRootAssembly Include="V8Sharp;V8Sharp.Base;V8Sharp.Parsing;V8Sharp.RegExp;V8Sharp.Wasm;V8Sharp.Codegen;V8Sharp.TestRunner;System.Collections" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="../V8Sharp.TestRunner/**/*.cs" Exclude="../V8Sharp.TestRunner/obj/**;../V8Sharp.TestRunner/bin/**;../V8Sharp.TestRunner/Engines/V8SharpEngine.cs;../V8Sharp.TestRunner/Engines/IJsEngine.cs" />
     <Reference Include="$(Native)/V8Sharp.dll" />

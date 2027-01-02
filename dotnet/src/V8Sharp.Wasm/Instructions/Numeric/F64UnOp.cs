@@ -62,7 +62,7 @@ namespace Wacs.Core.Instructions.Numeric
         private static double ExecuteF64Ceil(double a)
         {
             double result = a switch {
-                _ when double.IsNaN(a) => double.NaN,
+                _ when double.IsNaN(a) => a + a,        // (quiet, with its payload, as V8 and the machine do)
                 _ when double.IsInfinity(a) => a,
                 _ when Math.Abs(a) == 0.0 => a,
                 _ => Math.Ceiling(a)
@@ -75,7 +75,7 @@ namespace Wacs.Core.Instructions.Numeric
         private static double ExecuteF64Floor(double a)
         {
             double result = a switch {
-                _ when double.IsNaN(a) => double.NaN,
+                _ when double.IsNaN(a) => a + a,        // (quiet, with its payload, as V8 and the machine do)
                 _ when double.IsInfinity(a) => a,
                 _ when Math.Abs(a) == 0.0 => a,
                 _ => Math.Floor(a)
@@ -90,7 +90,7 @@ namespace Wacs.Core.Instructions.Numeric
         private static double ExecuteF64Nearest(double a)
         {
             double result = a switch {
-                _ when double.IsNaN(a) => double.NaN,
+                _ when double.IsNaN(a) => a + a,        // (quiet, with its payload, as V8 and the machine do)
                 _ when double.IsInfinity(a) => a,
                 _ when Math.Abs(a) == 0.0 => a,
                 _ => Math.Round(a, MidpointRounding.ToEven)

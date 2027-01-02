@@ -20,8 +20,9 @@ public class MaglevCompilerTest
         var flagList = new FlagList();
         flagList.SetFlagsFromString("--allow-natives-syntax " + flags);
         Isolate isolate = Isolate.New(flagList);
-        using (isolate.Enter())
+        try
         {
+            using Isolate.IsolateScope scope = isolate.Enter();
             string result;
             try
             {
@@ -34,6 +35,10 @@ public class MaglevCompilerTest
                 result = "threw " + ObjectOps.ToString(isolate, e.Value);
             }
             return result;
+        }
+        finally
+        {
+            isolate.Deinit();
         }
     }
 

@@ -66,7 +66,7 @@ namespace Wacs.Core.Instructions.Numeric
         private static float ExecuteF32Ceil(float a)
         {
             float result = a switch {
-                _ when float.IsNaN(a) => float.NaN,
+                _ when float.IsNaN(a) => a + a,        // (quiet, with its payload, as V8 and the machine do)
                 _ when float.IsInfinity(a) => a,
                 _ when Math.Abs(a) == 0.0f => a,
                 _ => (float)Math.Ceiling(a)
@@ -79,7 +79,7 @@ namespace Wacs.Core.Instructions.Numeric
         private static float ExecuteF32Floor(float a)
         {
             float result = a switch {
-                _ when float.IsNaN(a) => float.NaN,
+                _ when float.IsNaN(a) => a + a,        // (quiet, with its payload, as V8 and the machine do)
                 _ when float.IsInfinity(a) => a,
                 _ when Math.Abs(a) == 0.0f => a,
                 _ => (float)Math.Floor(a)
@@ -94,7 +94,7 @@ namespace Wacs.Core.Instructions.Numeric
         private static float ExecuteF32Nearest(float a)
         {
             float result = a switch {
-                _ when float.IsNaN(a) => float.NaN,
+                _ when float.IsNaN(a) => a + a,        // (quiet, with its payload, as V8 and the machine do)
                 _ when float.IsInfinity(a) => a,
                 _ when Math.Abs(a) == 0.0f => a,
                 _ => (float)Math.Round(a, MidpointRounding.ToEven)

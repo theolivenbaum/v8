@@ -9,6 +9,7 @@
 // wasm; deviations.md). --liftoff, --no-liftoff and --wasm-tier-up all select
 // it; --wasm-jitless (implied by --jitless) keeps every function in the
 // interpreter, V8's DrumBrake analogue.
+using System.Runtime.CompilerServices;
 using V8Sharp.Wasm.Baseline;
 using Wacs.Core.Runtime.Types;
 
@@ -58,9 +59,12 @@ internal sealed class WasmModuleCompiler
 
     WasmModuleCompiler(WasmEngine engine) => _engine = engine;
 
-    /// <summary>Whether the isolate compiles wasm (V8: not --wasm-jitless).</summary>
+    /// <summary>
+    /// Whether the isolate compiles wasm (V8: not --wasm-jitless). Compiled wasm is IL, which a program compiled
+    /// ahead of time can't make: there the interpreter runs all of it.
+    /// </summary>
     public static bool IsEnabled(Isolate isolate) =>
-        !s_disabled && !isolate.Flags.wasm_jitless && !isolate.Flags.jitless;
+        !s_disabled && RuntimeFeature.IsDynamicCodeSupported && !isolate.Flags.wasm_jitless && !isolate.Flags.jitless;
 
     /// <summary>
     /// Sets up compiled code for a new instance (V8: the NativeModule's code
