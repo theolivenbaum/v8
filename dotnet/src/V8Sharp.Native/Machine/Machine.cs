@@ -504,7 +504,7 @@ namespace V8Sharp.Machine
         [UnmanagedCallersOnly]
         static uint CreateInlinedArguments(MachineIsolate* m, ulong* sp, int argc, uint closure, int mapped)
         {
-            try { return NewArguments(Enter(m), sp + Masm.ShadowSpace / 8, argc, Unsafe.BitCast<uint, JSFunction>(closure), mapped != 0 ? 0 : 1, m->Context); }
+            try { return NewArguments(Enter(m), sp + Masm.InlinedArgumentsOffset / 8, argc, Unsafe.BitCast<uint, JSFunction>(closure), mapped != 0 ? 0 : 1, m->Context); }
             catch (Exception e) { Catch(m, e); return 0; }
         }
         public static HelperStub CreateInlinedArgumentsStub => new((nint)(delegate* unmanaged<MachineIsolate*, ulong*, int, uint, int, uint>)&CreateInlinedArguments, "tIpitb");
@@ -622,6 +622,7 @@ namespace V8Sharp.Machine
         static void SetStackLimit(MachineIsolate* m)
         {
             Platform.GetStackBounds(out byte* low, out _);
+            Platform.CommitStack(low);
             // (room for the C# that machine code calls, which checks the stack itself from there on)
             m->StackLimit = t_stack = (ulong)low + (256 << 10);
         }

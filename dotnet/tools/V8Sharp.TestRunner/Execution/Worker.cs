@@ -155,7 +155,13 @@ sealed class NativeStdout
     {
         capture = null;
         // The open(2) flag values below are Linux's.
-        if (!OperatingSystem.IsLinux()) return Console.OpenStandardOutput();
+        if (!OperatingSystem.IsLinux())
+        {
+            // The engine's traces (Console) must not get between the answers.
+            Stream protocol = Console.OpenStandardOutput();
+            Console.SetOut(TextWriter.Null);
+            return protocol;
+        }
         int saved = Libc.dup(1);
         if (saved < 0) return Console.OpenStandardOutput();
         string path = PathFor(Environment.ProcessId);

@@ -158,6 +158,20 @@ public static unsafe class Platform
         low = (byte*)address; high = low + size;
     }
 
+    /// <summary>
+    /// Windows gives a thread its stack page by page, and only to code that touches the pages in order
+    /// (MacroAssembler::AllocateStackSpace probes each page). Generated code does not: it gets the pages before it runs.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    public static void CommitStack(byte* low)
+    {
+        if (!s_windows) return;
+        byte here = 0;
+        byte* top = &here, end = top - low > kMostStack ? top - kMostStack : low + (64 << 10);
+        for (byte* p = top; p > end; p -= 4096) Volatile.Read(ref *p);
+    }
+    const long kMostStack = 16 << 20;
+
     static readonly delegate* unmanaged<nint, void> s_pushRegisters = CreatePushRegisters();
 
     /// <summary>

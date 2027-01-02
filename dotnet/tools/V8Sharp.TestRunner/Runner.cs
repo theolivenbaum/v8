@@ -239,6 +239,11 @@ public sealed class Runner(RunnerOptions options)
                 {
                     if (tty) options.Out.Write("\r\x1b[K");
                     options.Out.WriteLine($"=== {t.FullId}: {outcome} (expected {string.Join('/', t.ExpectedOutcomes)})");
+                    if (Environment.GetEnvironmentVariable("V8SHARP_SHOW_OUTPUT") == "1")
+                    {
+                        string text = (output.Stdout + output.Stderr).Trim();
+                        options.Out.WriteLine(text.Length > 1500 ? text[..1500] + "..." : text);
+                    }
                 }
                 var now = clock.Elapsed;
                 if (tty || now - lastProgress > TimeSpan.FromSeconds(15) || done == total)

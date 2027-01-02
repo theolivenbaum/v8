@@ -30,6 +30,8 @@ sealed class Masm
     public static readonly int[] FloatArguments = Windows ? [16, 17, 18, 19] : [16, 17, 18, 19, 20, 21, 22, 23];
     /// <summary>The stack space a caller leaves for its callee (Windows).</summary>
     public static readonly int ShadowSpace = Windows ? 32 : 0;
+    /// <summary>Where the arguments for CreateInlinedArguments are on the stack: above its own fifth argument (Windows).</summary>
+    public static readonly int InlinedArgumentsOffset = Windows ? ShadowSpace + 8 : 0;
     /// <summary>The registers of a call between machine functions.</summary>
     public const int CallFunction = 7, CallArgc = 6;
 

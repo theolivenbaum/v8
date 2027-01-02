@@ -55,11 +55,15 @@ jobs:
           dotnet build -c Release -v q tools/V8Sharp.TestRunner.Native -o artifacts/native-runner
       - name: Scripts on the native heap
         if: always()
-        run: tests/V8Sharp.Native.Scripts/check.sh dotnet artifacts/native/V8Sharp.dll
+        run: |
+          # (Three rounds: some bugs of the compiler thread and of memory order show only now and then.)
+          for round in 1 2 3; do tests/V8Sharp.Native.Scripts/check.sh dotnet artifacts/native/V8Sharp.dll || failed=1; done
+          exit ${failed:-0}
       - name: mjsunit on the native heap
         if: always()
         env:
           V8SHARP_TESTS_PER_WORKER: 25
+          V8SHARP_SHOW_OUTPUT: 1
         run: dotnet artifacts/native-runner/V8Sharp.TestRunner.dll mjsunit/compiler mjsunit/maglev mjsunit/regexp --v8-root "$PWD/.." --engine v8sharp --jobs 4
       - name: Engine unit tests
         if: always()

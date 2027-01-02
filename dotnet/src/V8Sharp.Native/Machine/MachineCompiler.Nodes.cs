@@ -1716,7 +1716,7 @@ sealed unsafe partial class MachineCompiler
         MaglevCompilationUnit unit = n.Unit!;
         // (The entry's inputs: the receiver, the arguments, the context, the closure, maybe new.target.)
         ValueNode[] inputs = unit.EntryNode!.Inputs;
-        int argc = unit.Argc, parameters = unit.ParameterCount - 1, at = Masm.ShadowSpace;
+        int argc = unit.Argc, parameters = unit.ParameterCount - 1, at = Masm.InlinedArgumentsOffset;
         // (The parameters' current values: a parameter may have been assigned.)
         for (int i = 0; i < argc; i++)
         {
