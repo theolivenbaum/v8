@@ -73,6 +73,7 @@ dotnet/
   deviations.md                  every intentional difference from V8, and why
   UPSTREAM.md                    the V8 revision being ported
   docs/architecture.md           the design: values, objects, frames, tiers
+  docs/hosting.md                the API for host programs (src/V8Sharp/Hosting)
   V8Sharp.slnx
   Directory.Build.props          shared settings; Directory.Packages.props: versions
   src/

@@ -193,6 +193,11 @@ under .NET's JIT but not in the program compiled ahead of time.
   this stage (see "Platforms").
 - **Done when** each supported platform passes the suites.
 
+**Where it stands.** The host API is `src/V8Sharp/Hosting` (`docs/hosting.md`): handles, no engine types, the same code on both
+engines. There was none before; the test runner and the shell reach into the engine and are compiled with it. The unit tests
+pass on Linux and Windows, on x64 and arm64. Open: full test runs on each platform, and macOS on arm64, for which GitHub has
+not given a machine yet.
+
 ### Stage 6: switch
 
 The new engine becomes the default. The old object layer, the IL tiers and the build switch are removed

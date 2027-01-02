@@ -1976,6 +1976,12 @@ vendored code carry a `V8Sharp:` comment at the site.
   shared function when it is created, since shared code calls its callees'
   shared code directly.
 
+## Host API
+
+- `V8Sharp.Hosting` replaces include/v8*.h: .NET objects as handles instead of `Local` and `Global`, exceptions instead of
+  `MaybeLocal` and `TryCatch`, and a lock instead of `v8::Locker`. A terminated engine can run scripts again without
+  `CancelTerminateExecution`.
+
 ## The native heap (`V8SHARP_NATIVE_HEAP`, `src/V8Sharp.Native`)
 
 How the engine over its own heap differs from V8, beyond the differences above, which it shares.
