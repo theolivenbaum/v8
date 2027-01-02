@@ -186,6 +186,9 @@ public sealed partial class D8Shell : IJsHost
         return new RealmState(realm, helpers!);
     }
 
+    /// <summary>Runs something that waits: the engine may have to know that the thread does not use its heap.</summary>
+    static void Block(Action wait) => V8Sharp.StackGuard.RunBlocking(wait);
+
     static string JoinArguments(object?[] args)
     {
         var sb = new StringBuilder();
@@ -417,7 +420,7 @@ public sealed partial class D8Shell : IJsHost
             if (RunOneTask()) continue;
             // CompleteMessageLoop: wait for work while workers we listen to run.
             if (!HasRunningSubscribedWorkers()) break;
-            _taskSignal.Wait(10);
+            Block(() => _taskSignal.Wait(10));
         }
         if (_taskFailed) success = false;
         if (Stopped) return success;
@@ -815,7 +818,7 @@ public sealed partial class D8Shell : IJsHost
             _modules.Add(resolved);
             return new ModuleSource(resolved, resolved[DataUrlPrefix.Length..], IsJson: type == "json");
         }
-        if (!resolved.StartsWith('/'))
+        if (!V8Sharp.D8.D8ModuleSourceProvider.IsAbsolutePath(resolved))
         {
             throw new JsHostError("Error", $"d8: Reading module from {resolved} is not supported.{importedBy}");
         }
@@ -834,17 +837,5 @@ public sealed partial class D8Shell : IJsHost
 
     readonly HashSet<string> _modules = new(StringComparer.Ordinal);
 
-    static string NormalizePath(string path, string dir)
-    {
-        string p = path.Replace('\\', '/');
-        string abs = p.StartsWith('/') ? p : dir.TrimEnd('/') + "/" + p;
-        var parts = new List<string>();
-        foreach (var seg in abs.Split('/'))
-        {
-            if (seg.Length == 0 || seg == ".") continue;
-            if (seg == ".." && parts.Count > 0) { parts.RemoveAt(parts.Count - 1); continue; }
-            parts.Add(seg);
-        }
-        return "/" + string.Join('/', parts);
-    }
+    static string NormalizePath(string path, string dir) => V8Sharp.D8.D8ModuleSourceProvider.NormalizePath(path, dir.Replace('\\', '/').TrimEnd('/'));
 }

@@ -6,6 +6,19 @@ namespace V8Sharp.NativeTranslator;
 
 static class Check
 {
+    /// <summary>Writes a test project as it has to be for the engine over the native heap.</summary>
+    public static int Tests(Engine e, string output, string project)
+    {
+        string source = Path.GetFullPath(Path.Combine(e.Source, "../../tests", project)).Replace('\\', '/') + "/";
+        foreach (SyntaxTree tree in e.Compilation.SyntaxTrees.Where(t => t.FilePath.StartsWith(source)))
+        {
+            string f = Path.Combine(output, tree.FilePath[source.Length..]);
+            Directory.CreateDirectory(Path.GetDirectoryName(f)!);
+            File.WriteAllText(f, new Translator(e, e.Compilation.GetSemanticModel(tree)).Visit(tree.GetRoot())!.ToFullString());
+        }
+        return 0;
+    }
+
     public static void Run(Engine e, string? output)
     {
         var options = (CSharpParseOptions)e.Compilation.SyntaxTrees.First().Options;

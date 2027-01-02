@@ -66,6 +66,9 @@ public class LumenRegressionTest : TestWithContext
         WeakReference isolate = RunAndDispose();
         for (int i = 0; i < 10 && isolate.IsAlive; i++)
         {
+#if V8SHARP_NATIVE_HEAP
+            Ref.CollectAll();
+#endif
             GC.Collect();
             GC.WaitForPendingFinalizers();
         }

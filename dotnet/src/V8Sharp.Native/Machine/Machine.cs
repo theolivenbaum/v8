@@ -151,6 +151,11 @@ namespace V8Sharp.Machine
         public Isolate Isolate = null!;
         public Exception? Pending;
         public MachineIsolate* Block;
+        // What the isolate's code refers to, by address or by number.
+        public readonly HashSet<uint> Constants = [];
+        public readonly Dictionary<object, int> ObjectIndex = new(ReferenceEqualityComparer.Instance);
+        public readonly List<int> Exits = [], Sites = [];
+        public readonly List<(nint Address, int Size)> Code = [];
     }
 
     public readonly record struct HelperStub(nint Address, string Signature);
@@ -190,11 +195,11 @@ namespace V8Sharp.Machine
         /// <summary>Whether this process can run machine code for its heap.</summary>
         public static bool Supported { get; } = Platform.Supported;
 
-        static readonly List<MachineState> s_states = [];
+        static readonly List<MachineState?> s_states = [];      // (null: the isolate is gone)
         static readonly List<object?> s_objects = [null];
-        static readonly Dictionary<object, int> s_objectIndex = new(ReferenceEqualityComparer.Instance);
         static readonly List<MachineExit> s_exits = [];
         static readonly List<SiteFrame[]> s_sites = [[]];
+        static readonly Stack<int> s_freeObjects = new(), s_freeExits = new(), s_freeSites = new();
         static readonly Lock s_lock = new();
         static nint s_entry;
         public static nint DeoptStub;
@@ -210,9 +215,9 @@ namespace V8Sharp.Machine
                 block->Stores = (StoreEntry*)NativeMemory.AllocZeroed((nuint)(LoadEntry.kCount * sizeof(StoreEntry)));
                 block->RegExpCaptures = (int*)NativeMemory.Alloc(4 * 64);
                 block->RegExpStack = (byte*)NativeMemory.Alloc(RegExpAssembler.kStackSize);
-                block->Index = s_states.Count;
                 var state = new MachineState { Isolate = isolate, Block = block };
-                s_states.Add(state);
+                block->Index = s_states.IndexOf(null);
+                if (block->Index < 0) { block->Index = s_states.Count; s_states.Add(state); } else s_states[block->Index] = state;
                 isolate.MachineState = state;
                 return block;
             }
@@ -257,26 +262,51 @@ namespace V8Sharp.Machine
         static void ClearLoads() { if (Isolate.Current.MachineState is MachineState s) ClearLoads(s.Block); }
 
         /// <summary>A collection: objects may be gone, and others be at their addresses.</summary>
-        static void ClearAllLoads() { lock (s_lock) foreach (MachineState s in s_states) ClearLoads(s.Block); }
+        static void ClearAllLoads() { lock (s_lock) foreach (MachineState? s in s_states) if (s is not null) ClearLoads(s.Block); }
 
-        static MachineState StateOf(MachineIsolate* m) => s_states[m->Index];
+        static MachineState StateOf(MachineIsolate* m) => s_states[m->Index]!;
 
         /// <summary>A number for a .NET object that code passes to helpers.</summary>
-        public static int IndexOf(object? o)
+        internal static int IndexOf(object? o, MachineState s)
         {
             if (o is null) return 0;
             lock (s_lock)
             {
-                if (s_objectIndex.TryGetValue(o, out int i)) return i;
-                s_objects.Add(Ref.Track(o));
-                return s_objectIndex[o] = s_objects.Count - 1;
+                if (s.ObjectIndex.TryGetValue(o, out int i)) return i;
+                return s.ObjectIndex[o] = Put(s_objects, s_freeObjects, Ref.Track(o));
             }
+        }
+
+        static int Put<T>(List<T> list, Stack<int> free, T x)
+        {
+            if (free.TryPop(out int i)) { list[i] = x; return i; }
+            list.Add(x);
+            return list.Count - 1;
+        }
+
+        static void Remove<T>(List<T> list, Stack<int> free, IEnumerable<int> indices, T nothing) { foreach (int i in indices) { list[i] = nothing; free.Push(i); } }
+
+        static void Deinit(Isolate isolate)
+        {
+            if (isolate.MachineState is not MachineState s) return;
+            lock (s_lock)
+            {
+                s_states[s.Block->Index] = null;
+                Remove(s_objects, s_freeObjects, s.ObjectIndex.Values, null);
+                Remove(s_exits, s_freeExits, s.Exits, null!);
+                Remove(s_sites, s_freeSites, s.Sites, []);
+            }
+            V8Sharp.Codegen.ExecutableMemory.Free(s.Code);
+            NativeMemory.Free(s.Block->Loads); NativeMemory.Free(s.Block->Stores); NativeMemory.Free(s.Block->RegExpCaptures); NativeMemory.Free(s.Block->RegExpStack);
+            NativeMemory.Free(s.Block);
         }
 
         public static object? Object(int index) => s_objects[index];
 
-        public static int Add(MachineExit exit) { lock (s_lock) { s_exits.Add(exit); return s_exits.Count - 1; } }
-        public static int Add(SiteFrame[] site) { lock (s_lock) { s_sites.Add(site); return s_sites.Count - 1; } }
+        internal static int Add(MachineExit exit, MachineState s) { lock (s_lock) { int i = Put(s_exits, s_freeExits, exit); s.Exits.Add(i); return i; } }
+        internal static int Add(SiteFrame[] site, MachineState s) { lock (s_lock) { int i = Put(s_sites, s_freeSites, site); s.Sites.Add(i); return i; } }
+        /// <summary>What a function's code holds as long as its isolate lives.</summary>
+        internal static void Keep(MachineState s, nint address, int size, HashSet<uint> constants) { lock (s_lock) { s.Code.Add((address, size)); s.Constants.UnionWith(constants); } }
 
         // ---- C# from machine code ------------------------------------------------------------------------------
 
@@ -810,15 +840,16 @@ namespace V8Sharp.Machine
             MachineHooks.CacheStore = CacheStore;
             MachineHooks.RegExpTested = static (isolate, regexp) => RegExpAssembler.Tested(isolate, BlockOf(isolate), regexp);
             MachineHooks.LoadsChanged = ClearLoads;
-            Ref.s_moreRoots = static () => { ClearAllLoads(); foreach (MachineState s in s_states) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); } };
+            Ref.s_moreRoots = static () => { ClearAllLoads(); foreach (MachineState? s in s_states) if (s is not null) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); foreach (uint c in s.Constants) Ref.MarkRoot(c); } };
+            MachineHooks.IsolateDeinit = Deinit;
             // (Diagnosis: where JavaScript exceptions come from.)
             if (Environment.GetEnvironmentVariable("V8SHARP_TRACE_THROW") is not null)
                 AppDomain.CurrentDomain.FirstChanceException += static (_, e) =>
                 {
-                    foreach (MachineState q in s_states) Console.Error.WriteLine($"[throw: {e.Exception.GetType().Name}, registers {q.Isolate.RegisterStackTop} of {q.Isolate.RegisterStackLimit}, {q.Isolate.InterpreterFrameDepth} frames, machine code at {q.Block->RegisterTop}]");
+                    foreach (MachineState? q in s_states) if (q is not null) Console.Error.WriteLine($"[throw: {e.Exception.GetType().Name}, registers {q.Isolate.RegisterStackTop} of {q.Isolate.RegisterStackLimit}, {q.Isolate.InterpreterFrameDepth} frames, machine code at {q.Block->RegisterTop}]");
                     Console.Error.WriteLine(Environment.StackTrace);
                 };
-            MachineHooks.RegisterTop = static isolate => { foreach (MachineState s in s_states) if (s.Isolate == isolate) return s.Block->Segment is null ? 0 : s.Block->RegisterTop; return 0; };
+            MachineHooks.RegisterTop = static isolate => isolate.MachineState is not MachineState s || s.Block->Segment is null ? 0 : s.Block->RegisterTop;
             if (!Supported) return;
             RegExpAssembler.Install();
             MaglevCompilationJob.NativeBackend = MachineCompiler.TryCompile;

@@ -482,7 +482,7 @@ public static partial class RuntimeTest
     {
         GC.Collect();
 #if V8SHARP_NATIVE_HEAP
-        Ref.Collect();
+        Ref.CollectAll();
 #endif
         return JSValue.Undefined;
     }

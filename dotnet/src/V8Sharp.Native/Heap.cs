@@ -26,6 +26,8 @@ interface IWeakHolder
 {
     /// <summary>Marks the values of entries whose keys are marked; true if that marked anything.</summary>
     bool MarkEphemerons() => false;
+    /// <summary>The same for the search for cycles (Cycles.cs).</summary>
+    void VisitEphemerons() { }
     void ClearDead();
 }
 
@@ -62,6 +64,8 @@ public static unsafe partial class Ref
     /// <summary>How many collections have run.</summary>
     public static int Collections { get; private set; }
     public static double CollectionMs { get; private set; }
+    /// <summary>What the last collection found in use.</summary>
+    public static long LiveBytes { get; private set; }
     /// <summary>Diagnosis: collect at every n-th allocation.</summary>
     static readonly int s_stress = int.TryParse(Environment.GetEnvironmentVariable("V8SHARP_GC_STRESS"), out int n) ? n : 0;
     static int s_stressCount;
@@ -262,6 +266,34 @@ public static unsafe partial class Ref
         {
             while (s_stopping) Monitor.Wait(s_threads);
             s_threads.Add(t_thread);
+            if (s_idleAreas.TryPop(out var idle)) (Area.Current, t_open) = idle;
+        }
+    }
+
+    /// <summary>Areas of threads that left: the next thread goes on in one.</summary>
+    static readonly Stack<(Area, uint Open)> s_idleAreas = [];
+
+    /// <summary>The thread enters an isolate, and was in none.</summary>
+    public static void EnterIsolate() { if (!t_known) EnterThread(); if (t_thread is not null) t_thread.InIsolate = true; }
+
+    /// <summary>
+    /// The thread left its last isolate. As in V8 it holds no values then, so collections need not wait for
+    /// it: threads of a pool do other things between two calls of the engine.
+    /// </summary>
+    public static void LeaveIsolate()
+    {
+        if (t_thread is null || t_thread.Top != 0) return;
+        if (s_threadStatics is not null) foreach (FieldInfo f in s_threadStatics) f.SetValue(null, null);
+        t_locals.AsSpan(0, t_localCount).Clear();
+        t_localCount = 0;
+        lock (s_threads)
+        {
+            if (t_open != 0) s_idleAreas.Push((Area.Current, t_open));
+            (Area.Current, t_open) = (default, 0);
+            s_threads.Remove(t_thread);
+            t_thread = null;
+            t_known = false;
+            Monitor.PulseAll(s_threads);
         }
     }
 
@@ -336,10 +368,12 @@ public static unsafe partial class Ref
     /// <summary>An isolate's register stack; only its first <paramref name="used"/> slots are looked at.</summary>
     public static void AddRegisterStack<T>(HeapArray<T> a, Func<int> used) where T : unmanaged { lock (s_new) s_registerStacks.Add((a.Ptr, used)); }
 
+    public static void RemoveRegisterStack<T>(HeapArray<T> a) where T : unmanaged { lock (s_new) s_registerStacks.RemoveAll(x => x.Array == a.Ptr); }
+
     /// <summary>Holds collections off: code that keeps references in objects nobody tracks (the parser's tree).</summary>
     [ThreadStatic] static int t_noCollection;
     static int s_enabled;                                   // (by the first isolate: static initializers depend on each other)
-    public static void Enable() { if (!t_known) EnterThread(); if (Interlocked.Exchange(ref s_enabled, 1) == 0) FindStatics(); }
+    public static void Enable() { EnterIsolate(); if (Interlocked.Exchange(ref s_enabled, 1) == 0) FindStatics(); }
     public readonly struct NoCollectionScope : IDisposable
     {
         public NoCollectionScope() => t_noCollection++;
@@ -357,7 +391,12 @@ public static unsafe partial class Ref
     public static bool Collect()
     {
         if (t_compiling) return false;
-        if (!t_known) EnterThread();
+        if (!t_known)
+        {
+            // (Called outside every isolate: the thread is not to be waited for afterwards.)
+            EnterThread();
+            try { return Collect(); } finally { LeaveIsolate(); }
+        }
         if (s_statics is null || t_noCollection != 0) return false;
         if (!StopThreads()) return false;
         lock (s_compilers)
@@ -384,6 +423,9 @@ public static unsafe partial class Ref
         public nint Top;
         /// <summary>It did not stop in time; nobody waits for it until it reaches a safepoint again.</summary>
         public bool Busy;
+        /// <summary>Else it only used the heap in passing (a static initializer), and holds nothing.</summary>
+        public volatile bool InIsolate;
+        public bool IsStill => Top != 0 || this == t_thread || Busy && !InIsolate;
         public object?[]? Locals;
         public int LocalCount;
         /// <summary>The values of its [ThreadStatic] fields, which other threads cannot read.</summary>
@@ -406,15 +448,16 @@ public static unsafe partial class Ref
             if (s_stopping) goto other;
             s_threads.RemoveAll(static t => !t.Thread.TryGetTarget(out Thread? x) || !x.IsAlive);
             if (s_threads.Count == 1) { s_stopping = true; return true; }
-            if (s_threads.Exists(static t => t.Busy)) { GiveUp(); return false; }
+            if (s_threads.Exists(static t => t.Busy && !t.IsStill)) { GiveUp(); return false; }
             s_stopping = true;
             foreach (WeakReference<StackGuard> w in s_guards) if (w.TryGetTarget(out StackGuard? g)) g.RequestInterrupt(StackGuard.InterruptFlag.GLOBAL_SAFEPOINT);
             long deadline = Environment.TickCount64 + kPatience;
-            while (s_threads.Exists(static t => t.Top == 0 && t != t_thread))
+            while (s_threads.Exists(static t => !t.IsStill))
             {
                 long left = deadline - Environment.TickCount64;
                 if (left > 0) { Monitor.Wait(s_threads, (int)left); continue; }
                 foreach (HeapThread t in s_threads) t.Busy = t.Top == 0 && t != t_thread;
+                if (!s_threads.Exists(static t => !t.IsStill)) break;
                 if (s_trace) Console.Error.WriteLine($"[gc: {s_threads.Count(static t => t.Busy)} of {s_threads.Count} threads do not stop]");
                 s_stopping = false;
                 Monitor.PulseAll(s_threads);
@@ -526,6 +569,7 @@ public static unsafe partial class Ref
     {
         long start = System.Diagnostics.Stopwatch.GetTimestamp(), before = s_allocated;
         Collections++;
+        if (s_stress > 0 && Collections % 8 == 0) s_wantCycles = true;
         if (s_starts == null)
         {
             s_starts = (ulong*)Platform.Reserve((ulong)kPages * kPageSize / 64, 1 << 16);
@@ -538,7 +582,9 @@ public static unsafe partial class Ref
         double marked = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         foreach (GCHandle h in s_weakHolders) if (h.Target is IWeakHolder w) w.ClearDead();
         s_weakHolders.RemoveAll(static h => { if (h.Target is not null) return false; h.Free(); return true; });
-        long live = Sweep();
+        long live = LiveBytes = Sweep();
+        if (s_wantCycles) { s_wantCycles = false; s_liveAfterCycles = live; }
+        else if (live > 2 * s_liveAfterCycles + (128 << 20)) s_wantCycles = true; // the next one
         s_allocated = 0;
         double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         // A program that allocates so fast that collections take a good part of its time gets more room, as V8's new
@@ -562,6 +608,7 @@ public static unsafe partial class Ref
         ulong bit = 1UL << (int)(p >> 3 & 63);
         if ((marks & bit) != 0) return;
         if (s_checking) CheckObject(p);
+        if (s_componentOf is not null) { Visit(p); return; }
         marks |= bit;
         s_pageMarked[p >> kPageBits] = Collections;
         s_work.Push(p);
@@ -679,7 +726,7 @@ public static unsafe partial class Ref
         for (int i = 0; i < t_localCount; i++) TraceObject(t_locals![i]);
         foreach (HeapThread t in s_threads)
         {
-            if (t == t_thread) continue;
+            if (t == t_thread || t.Top == 0) continue;
             for (int i = 0; i < t.LocalCount; i++) TraceObject(t.Locals![i]);
             foreach (object? x in t.Statics) TraceObject(x);
             ScanStack(t.Top, t.StackBase);
@@ -687,14 +734,21 @@ public static unsafe partial class Ref
         // Most of what is new was a helper on the stack: let .NET say which are gone.
         bool many = s_new.Count + s_newBoxes.Count > 1000;
         if (s_traceRoots) Console.Error.WriteLine($"new {s_new.Count}, boxes {s_newBoxes.Count}\n" + string.Join("\n", s_new.GroupBy(static x => x.GetType()).OrderByDescending(static g => g.Count()).Take(12).Select(static g => $"  new {g.Count()} {g.Key}")));
-        foreach (object x in s_new) { s_tracked.Add(GCHandle.Alloc(x, GCHandleType.Weak)); if (!many) TraceObject(x); }
+        foreach (object x in s_new) { s_tracked.Add(GCHandle.Alloc(x, GCHandleType.Weak)); if (!many && !s_wantCycles) TraceObject(x); }
         s_new.Clear();
         foreach (object x in s_newBoxes) s_boxes.Add(GCHandle.Alloc(x, GCHandleType.Weak));
         s_newBoxes.Clear();
         // (What a young collection kept and is dead by now only a full one finds. .NET has little reason to make one:
         // JavaScript's objects are not in its heap.)
+        if (s_wantCycles)
+        {
+            Platform.IterateStack(&ScanStack);
+            do Trace(); while (MarkEphemerons());
+            CutCycles();
+            many = false;
+        }
         bool full = s_tracked.Count + s_boxes.Count > 2 * s_handlesAfterFullCollection;
-        if (many || full) GC.Collect(full ? 2 : 1, GCCollectionMode.Forced, blocking: true);
+        if (many || full && !s_wantCycles) GC.Collect(full ? 2 : 1, GCCollectionMode.Forced, blocking: true);
         int kept = 0;
         var times = new Dictionary<Type, long>();
         for (int i = 0; i < s_tracked.Count; i++)
@@ -801,6 +855,7 @@ public static unsafe partial class Ref
         }
         Type type = x.GetType();
         s_holderType = type;
+        s_holder = 0;
         ref byte data = ref Unsafe.As<Raw>(x).Data;
         // The method table: component size in the first word, then the size of an object without components.
         uint* table = (uint*)Unsafe.As<byte, nint>(ref Unsafe.Subtract(ref data, sizeof(nint)));
@@ -924,6 +979,13 @@ public static unsafe partial class Ref
         s_statics = [.. found];
     }
     static readonly List<Assembly> s_rootAssemblies = [];
+
+    /// <summary>The static fields of this assembly can hold references too. The caller has not used the heap yet.</summary>
+    public static void AddRoots(Assembly assembly)
+    {
+        s_rootAssemblies.Add(assembly);
+        if (s_statics is not null) FindStatics();
+    }
 
     static bool HoldsReference(Type t, int depth)
     {
@@ -1090,6 +1152,7 @@ public sealed class EphemeronTable<K, V> : IWeakHolder, IEnumerable<KeyValuePair
         foreach (var (k, v) in _entries) if (Ref.IsMarked(KeyOf(k))) any |= Ref.TraceValue(v);
         return any;
     }
+    void IWeakHolder.VisitEphemerons() { foreach (var (k, v) in _entries) if (KeyOf(k) is not 0 and var key) Ref.VisitValue(key, v); }
     void IWeakHolder.ClearDead() { foreach (K k in _entries.Keys) if (!Ref.IsMarked(KeyOf(k))) _entries.Remove(k); }
 
     public bool TryGetValue(K k, out V v) { lock (_entries) return _entries.TryGetValue(k, out v!); }

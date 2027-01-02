@@ -415,8 +415,7 @@ namespace V8Sharp
         {
             ClearStaleFrameRecords();
 #if V8SHARP_NATIVE_HEAP
-            GC.Collect(); // objects of .NET that hold references are roots until they are gone
-            Ref.Collect();
+            Ref.CollectAll();
 #else
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -651,6 +650,15 @@ namespace V8Sharp
                 _delayedTasks.Clear();
             }
             ReleaseMaglevConstantFields();
+#if V8SHARP_NATIVE_HEAP
+            // Heap objects and .NET objects of an isolate refer to each other, which neither collector sees through:
+            // what ties them together has to be taken apart.
+            _maglevConcurrentDispatcher?.AwaitCompileJobs();
+            Maglev.MachineHooks.IsolateDeinit?.Invoke(this);
+            Ref.RemoveRegisterStack(RegisterStack);
+            foreach (System.Reflection.FieldInfo f in typeof(Isolate).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                if (f.Name is not (nameof(Flags) or nameof(StackGuard) or nameof(_foregroundTasks) or nameof(_delayedTasks)) && !f.Name.Contains("StackGuard")) f.SetValue(this, null);
+#endif
         }
     }
 }

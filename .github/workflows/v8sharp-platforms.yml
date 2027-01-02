@@ -65,6 +65,10 @@ jobs:
           V8SHARP_TESTS_PER_WORKER: 25
           V8SHARP_SHOW_OUTPUT: 1
         run: dotnet artifacts/native-runner/V8Sharp.TestRunner.dll mjsunit/compiler mjsunit/maglev mjsunit/regexp --v8-root "$PWD/.." --engine v8sharp --jobs 4
+      - name: Engine unit tests on the native heap
+        if: always()
+        # (One at a time: some of them want to see what a garbage collection frees.)
+        run: tests/V8Sharp.Native.Tests/run.sh V8Sharp.Tests -parallel none ${{ runner.os == 'Windows' && '-class- "*Oracle*"' || '' }}
       - name: Engine unit tests
         if: always()
         # On Windows the reference V8 (ClearScript) exports no function to set

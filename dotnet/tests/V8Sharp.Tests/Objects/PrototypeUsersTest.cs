@@ -82,6 +82,9 @@ public class PrototypeUsersTest : TestWithContext
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
+#if V8SHARP_NATIVE_HEAP
+        Ref.CollectAll();
+#endif
         Assert.Null(array.Get(2));
         Assert.Equal(2, array.Add(NewMap()));
         Assert.Equal(capacity, array.Capacity);

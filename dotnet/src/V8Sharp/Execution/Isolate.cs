@@ -194,13 +194,22 @@ public sealed partial class Isolate
     {
         Isolate? previous = t_current;
         t_current = this;
+#if V8SHARP_NATIVE_HEAP
+        if (previous is null) Ref.EnterIsolate();
+#endif
         return new IsolateScope(previous);
     }
 
     /// <summary>Restores the previously entered isolate.</summary>
     public readonly struct IsolateScope(Isolate? previous) : IDisposable
     {
-        public void Dispose() => t_current = previous;
+        public void Dispose()
+        {
+            t_current = previous;
+#if V8SHARP_NATIVE_HEAP
+            if (previous is null) Ref.LeaveIsolate();
+#endif
+        }
     }
 
     /// <summary>Switches the current context for the duration of a scope (V8's SaveContext / Context::Scope).</summary>

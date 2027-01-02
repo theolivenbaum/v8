@@ -329,6 +329,8 @@ public static class MachineHooks
     /// </summary>
     public const int kConstant = -1, kUnlessInDictionary = -2, kGetter = -3, kAccessorPair = -4;
     public static Action? LoadsChanged;
+    /// <summary>The isolate will not run again: its code and what that holds can go.</summary>
+    public static Action<Isolate>? IsolateDeinit;
     /// <summary>RegExp.prototype.test of an unmodified regexp ran here; machine code may do it the next time.</summary>
     public static Action<Isolate, JSRegExp>? RegExpTested;
 }

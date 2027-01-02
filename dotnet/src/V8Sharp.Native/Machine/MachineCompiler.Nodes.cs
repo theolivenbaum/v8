@@ -1695,7 +1695,7 @@ sealed unsafe partial class MachineCompiler
                 case BuiltinArgKind.Int: args.Add(a.Index); break;
                 case BuiltinArgKind.Bool: args.Add(a.Index != 0 ? 1 : 0); break;
                 case BuiltinArgKind.Constant:
-                    if (type.IsValueType) args.Add((int)Address(a.Object)); else args.Add(Machine.IndexOf(a.Object));
+                    if (type.IsValueType) args.Add((int)Address(a.Object)); else args.Add(Machine.IndexOf(a.Object, State));
                     break;
                 case BuiltinArgKind.RegisterIndex: args.Add(new Arg(ArgKind.RegisterIndex, a.Index, At: n)); break;
                 case BuiltinArgKind.RegisterRef: args.Add(new Arg(ArgKind.RegisterRef, a.Index, At: n)); break;

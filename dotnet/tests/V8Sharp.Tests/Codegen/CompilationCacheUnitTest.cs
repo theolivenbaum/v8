@@ -103,9 +103,7 @@ public class CompilationCacheUnitTest : TestWithContext
         // (V8: the first GC flushes the bytecode, the second clears the entry).
         ScriptCache.AgeForTesting();
         ScriptCache.AgeForTesting();
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
+        i_isolate.CollectGarbage();
 
         // Ensure code aging cleared the entry from the cache, unless the Script
         // is kept alive by foo (V8: the Script is still found; here its toplevel

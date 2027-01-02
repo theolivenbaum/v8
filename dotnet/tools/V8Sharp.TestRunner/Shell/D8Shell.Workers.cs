@@ -229,7 +229,7 @@ public sealed partial class D8Shell
         worker.Thread = thread;
         thread.Start();
         // Wait until the worker is ready to receive messages.
-        while (!worker.Started.Wait(50))
+        while (!StartedWithin(worker, 50))
         {
             if (Stopped) throw new JsTermination();
         }
@@ -265,7 +265,7 @@ public sealed partial class D8Shell
                 worker.OutQueue.TryDequeue(out result);
                 break;
             }
-            worker.OutSignal.Wait(50);
+            Block(() => worker.OutSignal.Wait(50));
             if (Stopped) throw new JsTermination();
         }
         return result;
@@ -293,6 +293,12 @@ public sealed partial class D8Shell
         }
     }
 
+    static bool StartedWithin(WorkerState worker, int milliseconds)
+    {
+        Block(() => worker.Started.Wait(milliseconds));
+        return worker.Started.IsSet;
+    }
+
     /// <summary>Worker::TerminateAndWaitForThread.</summary>
     static void TerminateAndWaitForThread(WorkerState worker, TimeSpan timeout)
     {
@@ -303,7 +309,7 @@ public sealed partial class D8Shell
             if (worker.IsJoined) return;
             worker.IsJoined = true;
         }
-        if (worker.Thread is { } thread && thread != Thread.CurrentThread) thread.Join(timeout);
+        if (worker.Thread is { } thread && thread != Thread.CurrentThread) Block(() => thread.Join(timeout));
     }
 
     /// <summary>CheckMessageFromWorkerTask: hands queued messages to the onmessage subscription.</summary>
@@ -411,7 +417,7 @@ public sealed partial class D8Shell
         {
             if (_isolate!.PumpMessageLoop()) continue;
             if (RunOneTask()) continue;
-            _taskSignal.Wait(10);
+            Block(() => _taskSignal.Wait(10));
         }
     }
 

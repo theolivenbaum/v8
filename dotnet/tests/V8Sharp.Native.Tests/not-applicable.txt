@@ -1,0 +1,15 @@
+V8Sharp.Tests.Baseline.BaselineCompilerTest.GeneratorSuspendsAndResumesInBaseline  # no baseline tier
+V8Sharp.Tests.Baseline.BaselineCompilerTest.CompileBaselineNative  # no baseline tier
+V8Sharp.Tests.Baseline.BaselineCompilerTest.AlwaysSparkplugCompilesOnFirstCall  # no baseline tier
+V8Sharp.Tests.Baseline.BaselineCompilerTest.TieringUpAfterTheInterruptBudget  # no baseline tier
+V8Sharp.Tests.Baseline.BaselineCompilerTest.OsrFromIgnitionIntoBaseline  # no baseline tier
+V8Sharp.Tests.Baseline.BaselineCompilerTest.OsrInAnInlineFrameReturnsToTheInterpretedCaller  # no baseline tier
+V8Sharp.Tests.Baseline.BaselineCompilerTest.SparkplugFilter  # no baseline tier
+V8Sharp.Tests.Maglev.MaglevNativeTest.*  # the number-only backend, which MachineCompiler replaces (V8Sharp.Native.Scripts tests that)
+V8Sharp.Tests.Maglev.MaglevRegionsTest.LoopPhisWithTheirOwnLocalsKeepTheirInputsLive  # splitting of large IL methods
+V8Sharp.Tests.Maglev.MaglevLazyFramesTest.CalleesThatCallOutGetLazyFrames  # which frames IL code needs
+V8Sharp.Tests.Maglev.MaglevFrameEntryTest.FrameEntryIsCompiledWhenCallsNeedIt  # which frames IL code needs
+V8Sharp.Tests.Objects.CloneShallowTest.*  # compares the fields of .NET classes by reflection
+V8Sharp.Tests.Interpreter.PrecompiledHandlersTest.*  # the handlers ReadyToRun would leave out; this engine ships as a native program
+V8Sharp.Tests.Codegen.CompilationCacheUnitTest.CompilationCacheCachingBehaviorDiscardScript  # a word left on the stack can keep one object (V8's test turns stack scanning off)
+V8Sharp.Tests.Engine.LumenRegressionTest.DisposedIsolateWithMaglevCodeIsCollected  # the same; IsolateMemoryTest checks many isolates

@@ -333,6 +333,7 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         else _a.Jmp(_fail);
 
         nint address = ExecutableMemory.Add(_a.Code);
+        if (address != 0 && Isolate.Current is { } isolate) { Machine.BlockOf(isolate); Machine.Keep((MachineState)isolate.MachineState!, address, _a.Code.Length, []); }
         for (int i = 0; i < _backtracks.Count; i++) table[i] = address + _a.PositionOf(For(_backtracks[i]));
         if (_forExec) return RegExpILCode.ForMachine(address + _a.PositionOf(_entry), _saved);
         return new Code { Address = address + _a.PositionOf(_entry) };

@@ -9,6 +9,8 @@ using System.Runtime.InteropServices;
 using V8Sharp.Codegen;
 
 [assembly: InternalsVisibleTo("V8Sharp.TestRunner")]
+[assembly: InternalsVisibleTo("V8Sharp.Tests")]
+[assembly: InternalsVisibleTo("V8Sharp.Wasm.Tests")]
 
 namespace V8Sharp.Objects;
 

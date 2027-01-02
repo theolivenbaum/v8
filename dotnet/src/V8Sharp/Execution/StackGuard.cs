@@ -117,6 +117,16 @@ public sealed class StackGuard(Isolate isolate)
 #endif
     }
 
+    /// <summary>Runs what may block and uses no JavaScript value, likewise. For hosts with several isolates.</summary>
+    public static void RunBlocking(Action action)
+    {
+#if V8SHARP_NATIVE_HEAP
+        Ref.Wait(action);
+#else
+        action();
+#endif
+    }
+
     /// <summary>Thread.Join, likewise.</summary>
     public static void WaitFor(Thread thread)
     {

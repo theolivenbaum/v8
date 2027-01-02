@@ -150,4 +150,18 @@ public static class HeapArray
     public static bool TrueForAll<T>(HeapArray<T> a, Predicate<T> p) where T : unmanaged => FindIndex(a, x => !p(x)) < 0;
     public static void Sort<T>(HeapArray<T> a, Comparison<T> c) where T : unmanaged => a.AsSpan().Sort(c);
     public static void Reverse<T>(HeapArray<T> a) where T : unmanaged => a.AsSpan().Reverse();
+    public static void Sort<T>(HeapArray<T> a) where T : unmanaged => a.AsSpan().Sort();
+    public static HeapArray<R> ConvertAll<T, R>(T[] a, Converter<T, R> f) where R : unmanaged
+    {
+        var b = new HeapArray<R>(a.Length);
+        for (int i = 0; i < a.Length; i++) b[i] = f(a[i]);
+        return b;
+    }
+    public static HeapArray<T> FindAll<T>(HeapArray<T> a, Predicate<T> p) where T : unmanaged
+    {
+        var found = new HeapArray<T>(a.Length);
+        int n = 0;
+        for (int i = 0; i < a.Length; i++) if (p(a[i])) found[n++] = a[i];
+        return Create<T>(found.AsSpan(0, n));
+    }
 }

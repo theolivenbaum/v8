@@ -10,7 +10,7 @@ sealed class Engine
     public readonly CSharpCompilation Compilation;
     public readonly INamedTypeSymbol HeapObject, Value;
 
-    public Engine(string dotnet)
+    public Engine(string dotnet, string? tests = null)
     {
         dotnet = dotnet.Replace('\\', '/');               // (the filters below and the output's names expect one separator)
         Source = $"{dotnet}/src/V8Sharp";
@@ -22,11 +22,23 @@ sealed class Engine
             // The test runner's view of the engine uses heap types as well.
             .Concat([Path.Combine(dotnet, "tools/V8Sharp.TestRunner/Engines/V8SharpEngine.cs"), Path.Combine(dotnet, "tools/V8Sharp.TestRunner/Engines/IJsEngine.cs")])
             .Concat(Directory.EnumerateFiles(obj + "Release/net11.0", "*.cs")).Select(static f => f.Replace('\\', '/')).Order(StringComparer.Ordinal);
+        // A test project is translated as a part of the engine, whose internals it sees.
+        if (tests is not null)
+        {
+            string project = $"{dotnet}/tests/{tests}";
+            files = files.Concat(Directory.EnumerateFiles(project, "*.cs", SearchOption.AllDirectories).Select(static f => f.Replace('\\', '/')).Where(f => !f.StartsWith(project + "/obj/") && !f.StartsWith(project + "/bin/"))).Order(StringComparer.Ordinal);
+        }
         var trees = files.AsParallel().AsOrdered().Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), options, f)).ToArray();
         string framework = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
         string output = Path.Combine(bin, "Release/net11.0");
         var references = Directory.EnumerateFiles(framework, "*.dll").Where(static f => Path.GetFileName(f) is var n && (n.StartsWith("System.") || n is "mscorlib.dll" or "netstandard.dll" || n.StartsWith("Microsoft.Win32.")) && !n.Contains(".Native"))
             .Concat(Directory.EnumerateFiles(output, "V8Sharp.*.dll")).Select(static f => MetadataReference.CreateFromFile(f));
+        if (tests is not null)
+        {
+            trees = [.. trees, CSharpSyntaxTree.ParseText("global using Xunit;", options, "Xunit.g.cs")];
+            references = references.Concat(Directory.EnumerateFiles($"{dotnet}/tests/{tests}/bin/Release/net11.0", "*.dll").Where(f => Path.GetFileName(f) is var n &&
+                n is not "V8Sharp.dll" && n != tests + ".dll" && !File.Exists(Path.Combine(output, n)) && !File.Exists(Path.Combine(framework, n)) && !n.StartsWith("ClearScriptV8")).Select(static f => MetadataReference.CreateFromFile(f)));
+        }
         Compilation = CSharpCompilation.Create("V8Sharp", trees, references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             nullableContextOptions: NullableContextOptions.Enable, allowUnsafe: true, concurrentBuild: true));
         HeapObject = Compilation.GetTypeByMetadataName("V8Sharp.Objects.HeapObject")!;

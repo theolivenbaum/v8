@@ -26,6 +26,7 @@ public abstract class TestWithContext : IDisposable
     public virtual void Dispose()
     {
         _scope.Dispose();
+        i_isolate.Deinit();
         GC.SuppressFinalize(this);
     }
 

@@ -55,6 +55,7 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
 
     readonly Graph _graph = info.Graph;
     readonly Isolate _isolate = info.Isolate;
+    MachineState State { get { Machine.BlockOf(_isolate); return (MachineState)_isolate.MachineState!; } }
     readonly List<BasicBlock> _blocks = [];
     readonly Dictionary<BasicBlock, BlockInfo> _info = new(ReferenceEqualityComparer.Instance);
     readonly Dictionary<ValueNode, Val> _vals = new(ReferenceEqualityComparer.Instance);
@@ -121,14 +122,14 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
                 foreach (CapturedObjectData o in captured) { _constants.Add(o.AllocatedMap.Ptr); _constants.Add(o.Map.Ptr); _constants.Add(o.FieldConstants.Ptr); }
         }
         _constants.Remove(0);
-        foreach (uint c in _constants) Ref.Permanent(c);
-        foreach ((int patch, SiteFrame[] site) in _sites) _.A.PatchNumber(patch, Machine.Add(site));
+        foreach ((int patch, SiteFrame[] site) in _sites) _.A.PatchNumber(patch, Machine.Add(site, State));
         _machine.Size = _.A.PcOffset;
         code.DeoptPoints = _points.ToArray();
         code.SpeculationFeedback = _speculation.ToArray();
         code.MaxScratchSize = _maxScratch;
         nint address = _.Finish();
         if (address == 0) throw Unsupported("no executable memory left");
+        Machine.Keep(State, address, _machine.Size, _constants);
         _machine.Address = address;
         if (s_dump is not null) Dump(address);
         if (info.IsOsr) { code.Machine = _machine; Machine.InstallOsr(_machine, info.Toplevel.Bytecode.RegisterCount); }
@@ -586,7 +587,7 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
         foreach ((Label label, MachineExit exit) in _exits)
         {
             _.Bind(label);
-            _.ImmediateKeepFlags(Masm.Scratch, _again ? 0 : Machine.Add(exit));
+            _.ImmediateKeepFlags(Masm.Scratch, _again ? 0 : Machine.Add(exit, State));
             _.Call(Machine.DeoptStub);
             _.Jump(_epilogue);
         }

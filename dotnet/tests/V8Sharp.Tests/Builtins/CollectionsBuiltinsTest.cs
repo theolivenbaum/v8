@@ -27,7 +27,7 @@ public abstract class IterationBuiltinsTest : CoreBuiltinsTest
         JSObject iterable = Iterable(values);
         JSValue iterator = Execution.Call(i_isolate, Get(iterable, ReadOnlyRoots.iterator_symbol), iterable, []);
         // Inherit from %Iterator.prototype% so that the helpers are reachable.
-        JSObject.SetPrototype(i_isolate, iterator.As<JSReceiver>(), NC.InitialIteratorPrototype, false, ShouldThrow.ThrowOnError);
+        JSObject.SetPrototype(i_isolate, iterator.As<JSObject>(), NC.InitialIteratorPrototype, false, ShouldThrow.ThrowOnError);
         return iterator;
     }
 
