@@ -1,6 +1,8 @@
 # Plan: moving V8Sharp to its own heap
 
-Status: approved, all stages. In progress: stage 0 (the whole translated engine runs its interpreter on native memory; no collector, and not at today's speed yet).
+Status: approved, all stages. Stages 0 and 1 are done (by translation instead of by hand). Stage 3 has passed its speed
+condition on x64: the Web Tooling programs run 2.4x as fast as on today's engine once warm. Still open in stages 2 and 3: the suites
+under constant collection and with optimization forced, and the arm64 compiler.
 
 `experiments/V8Sharp.NativeHeap` showed that a JavaScript heap of our own, with x64 code generated
 directly against it, runs acorn at the speed of V8's full JIT (3.4x V8Sharp today) and esprima about
@@ -150,6 +152,21 @@ reused where they do not assume IL.
 - **Done when** the suites also pass with optimization forced, and the 18 Web Tooling programs and Octane run.
 - **Expected** 60 to 80% of V8's full JIT, warm, on programs like acorn. Less where built-ins dominate.
 - **Stop if** Web Tooling as a whole is below 2x today's engine.
+
+**Where it stands.** `src/V8Sharp.Native/Machine` generates x64 code from today's Maglev graphs, on a background thread,
+with V8's stub cache, the small built-ins and the regular expressions in machine code too. There is no baseline
+tier. The engine is meant to ship compiled ahead of time (`PublishAot`), with a recorded profile (`engine.mibc`).
+All 18 Web Tooling programs, one round on Linux x64, geometric means:
+
+| | against today's engine | against V8's full JIT |
+|---|---|---|
+| loading | 1.75x | 37% |
+| first pass | 2.35x | 40% |
+| first ten passes | 2.37x | 39% |
+| warm, median pass | 2.43x | 41% |
+
+Weakest against V8: chai (17%), lebab (20%), coffeescript (24%), babel-minify and source-map (30%).
+Best: acorn and espree (75%), typescript (62%).
 
 ### Stage 4: the rest of the engine
 

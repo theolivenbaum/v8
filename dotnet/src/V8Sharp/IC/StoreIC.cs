@@ -1119,11 +1119,12 @@ public sealed class KeyedStoreIC : IC
     /// </summary>
     static bool TryAddDictionaryProperty(Isolate isolate, JSObject receiver, Map map, NameDictionary properties, Name name, JSValue value)
     {
-        if (!map.IsExtensible || name.AsSymbol() is { IsPrivate: true }) return false;
+        // (A typed array, also as a prototype, has every name that is a number, such as "-1": the runtime's.)
+        if (!map.IsExtensible || name.AsSymbol() is { IsPrivate: true } || receiver.AsJSTypedArray() is not null) return false;
         for (HeapObject? holder = map.Prototype; holder.AsJSReceiver() is { } prototype; holder = prototype.Map.Prototype)
         {
             Map holderMap = prototype.Map;
-            if (Map.IsSpecialReceiverMap(holderMap) || Map.IsCustomElementsReceiverMap(holderMap)) return false;
+            if (Map.IsSpecialReceiverMap(holderMap) || Map.IsCustomElementsReceiverMap(holderMap) || prototype.AsJSTypedArray() is not null) return false;
             PropertyDetails details;
             if (holderMap.IsDictionaryMap)
             {
