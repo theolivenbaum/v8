@@ -409,7 +409,7 @@ namespace V8Sharp.Codegen
             if (!isolate.Flags.validate_asm) return false;
 
             // Without compiled wasm (WasmModuleCompiler.IsEnabled) the optimizing compiler runs asm.js much faster as JavaScript.
-            if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported) return false;
+            if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported && !Wasm.WasmModuleCompiler.ToMachineCode) return false;
 
             // Modules that have validated successfully, but were subsequently broken by
             // invalid module instantiation attempts are off limit forever.

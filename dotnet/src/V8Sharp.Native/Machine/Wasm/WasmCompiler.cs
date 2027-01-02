@@ -18,6 +18,7 @@ using Wacs.Core.Runtime.Types;
 using Wacs.Core.Types;
 using Wacs.Core.Types.Defs;
 using Reg = V8Sharp.Codegen.X64.Register;
+using AsmJsCode = Wacs.Core.OpCodes.AsmJsCode;
 using ShiftKind = V8Sharp.Codegen.X64.Assembler.ShiftKind;
 using ArmAssembler = V8Sharp.Codegen.Arm64.Assembler;
 using Label = V8Sharp.Codegen.X64.Label;
@@ -555,6 +556,7 @@ sealed unsafe class WasmCompiler
             case 0x43: PushConstant(Fl, BitConverter.ToUInt32(_bytes, _pos)); return;
             case 0x44: PushConstant(D, BitConverter.ToInt64(_bytes, _pos)); return;
             case 0xfc: Prefixed(ReadU32()); return;
+            case 0xfa: AsmJs((AsmJsCode)ReadU32()); return;
         }
         throw Unsupported($"instruction 0x{op:x2}");
     }
@@ -947,6 +949,116 @@ sealed unsafe class WasmCompiler
         throw Unsupported($"instruction 0xfc {op}");
     }
 
+    // ---- asm.js --------------------------------------------------------------------------------------------------------
+
+    static readonly long s_nan32 = BitConverter.SingleToInt32Bits((float)JSValue.QuietNaN), s_nan64 = BitConverter.DoubleToInt64Bits(JSValue.QuietNaN);
+
+    /// <summary>V8's instructions for asm.js: what JavaScript does instead of a trap.</summary>
+    void AsmJs(AsmJsCode op)
+    {
+        switch (op)
+        {
+            case <= AsmJsCode.F64Mod:
+            {
+                int operands = op >= AsmJsCode.F64Atan2 ? 2 : 1;
+                PassArguments(operands);
+                Helper(WasmHelper.Math, (long)op);
+                PushBuffered([D]);
+                return;
+            }
+            case <= AsmJsCode.I32AsmjsRemU:
+            {
+                Pop2(out Item a, out Item b, out int ai, out int bi);
+                Divide(a, b, ai, bi, op is AsmJsCode.I32AsmjsDivS or AsmJsCode.I32AsmjsRemS, op >= AsmJsCode.I32AsmjsRemS, false, asmJs: true);
+                return;
+            }
+            case <= AsmJsCode.F64AsmjsLoadMem: AsmJsLoad(op); return;
+            case <= AsmJsCode.F64AsmjsStoreMem: AsmJsStore(op); return;
+            case <= AsmJsCode.I32AsmjsUConvertF64: ToInt32(op <= AsmJsCode.I32AsmjsUConvertF32); return;
+        }
+        throw Unsupported($"instruction 0xfa {(int)op}");
+    }
+
+    /// <summary>
+    /// Compares an index with the memory's size. (An index is a multiple of the element's size, and so is the size: an index
+    /// below it has the whole element inside.)
+    /// </summary>
+    Operand AsmJsAddress(in Item address, int index, Label outside)
+    {
+        int r = Use(address, index);
+        _.CompareMemory64(r, Masm.Roots, WasmBlock.kMemorySize);
+        _.Jump(Cond.AboveEqual, outside);
+        return new Operand(Reg.r14, 0, Masm.R(r));
+    }
+
+    void AsmJsLoad(AsmJsCode op)
+    {
+        WasmKind kind = op switch { AsmJsCode.F32AsmjsLoadMem => Fl, AsmJsCode.F64AsmjsLoadMem => D, _ => I };
+        Label outside = _.NewLabel(), done = _.NewLabel();
+        Item address = Pop();
+        Operand at = AsmJsAddress(address, _height, outside);
+        int d = address.At == At.Register && kind == I ? (int)address.V : Allocate(kind);
+        switch (op)
+        {
+            case AsmJsCode.I32AsmjsLoadMem8S: A.Movsxbl(Masm.R(d), at); break;
+            case AsmJsCode.I32AsmjsLoadMem8U: A.Movzxbl(Masm.R(d), at); break;
+            case AsmJsCode.I32AsmjsLoadMem16S: A.Movsxwl(Masm.R(d), at); break;
+            case AsmJsCode.I32AsmjsLoadMem16U: A.Movzxwl(Masm.R(d), at); break;
+            default: LoadMemory(kind, d, at); break;
+        }
+        _.Bind(done);
+        // undefined, as the kind of number
+        _cold.Add(() =>
+        {
+            _.Bind(outside);
+            if (kind == I) _.Immediate(d, 0);
+            else { A.Movq(Reg.r11, kind == Fl ? s_nan32 : s_nan64); A.Movq(Masm.X(d), Reg.r11); }
+            _.Jump(done);
+        });
+        Push(kind, d);
+    }
+
+    void AsmJsStore(AsmJsCode op)
+    {
+        Label outside = _.NewLabel();
+        Pop2(out Item to, out Item value, out int ti, out int vi);
+        int s = Use(value, vi);
+        Operand at = AsmJsAddress(to, ti, outside);
+        switch (op)
+        {
+            case AsmJsCode.I32AsmjsStoreMem8: A.Movb(at, Masm.R(s)); break;
+            case AsmJsCode.I32AsmjsStoreMem16: A.Movw(at, Masm.R(s)); break;
+            default: StoreMemory(value.Kind, at, s); break;
+        }
+        _.Bind(outside);
+        // (The value is the result, mostly to be dropped.)
+        if (value.At is At.Local or At.Constant) Push(value); else Push(value.Kind, s);
+    }
+
+    void ToInt32(bool single)
+    {
+        Item a = Pop();
+        int s = Use(a), from = s, d = Allocate(false);
+        if (single) { A.Cvtss2sd(Masm.X(F), Masm.X(s)); from = F; }
+        A.Cvttsd2siq(Masm.R(d), Masm.X(from));
+        Label slow = _.NewLabel(), done = _.NewLabel();
+        A.Movq(Reg.r11, long.MinValue);
+        A.Cmpq(Masm.R(d), Reg.r11);
+        _.Jump(Cond.Equal, slow);
+        A.Movl(Masm.R(d), Masm.R(d));
+        _.Bind(done);
+        _maxOut = Math.Max(_maxOut, 1);
+        _cold.Add(() =>
+        {
+            _.Bind(slow);
+            _.Store64(Masm.StackPointer, 0, s);
+            Helper(WasmHelper.ToInt32, single ? 1 : 0);
+            LoadBuffered(I, d, 0);
+            _.Jump(done);
+        });
+        Push(I, d);
+    }
+
     // ---- Numbers -----------------------------------------------------------------------------------------------------
 
     void Numeric(byte op)
@@ -1131,7 +1243,7 @@ sealed unsafe class WasmCompiler
         }
     }
 
-    void Divide(in Item a, in Item b, int ai, int bi, bool signed, bool remainder, bool wide)
+    void Divide(in Item a, in Item b, int ai, int bi, bool signed, bool remainder, bool wide, bool asmJs = false)
     {
         ulong constant = b.At == At.Constant ? (ulong)b.V : 0;
         if (!signed && System.Numerics.BitOperations.IsPow2(constant))
@@ -1145,11 +1257,12 @@ sealed unsafe class WasmCompiler
         }
         Load(a, S, ai);
         Load(b, S2, bi);
+        Label zero = asmJs ? _.NewLabel() : default;
         bool minusOne = b.At != At.Constant || (wide ? b.V == -1 : (int)b.V == -1);
         if (constant == 0)
         {
             if (wide) A.Testq(Reg.r11, Reg.r11); else A.Testl(Reg.r11, Reg.r11);
-            _.Jump(Cond.Equal, TrapLabel(remainder ? MessageTemplate.WasmTrapRemByZero : MessageTemplate.WasmTrapDivByZero));
+            _.Jump(Cond.Equal, asmJs ? zero : TrapLabel(remainder ? MessageTemplate.WasmTrapRemByZero : MessageTemplate.WasmTrapDivByZero));
         }
         _busy = 0;
         Evict(0);
@@ -1159,7 +1272,7 @@ sealed unsafe class WasmCompiler
         {
             if (wide) A.Cmpq(Reg.r11, -1); else A.Cmpl(Reg.r11, -1);
             _.Jump(Cond.Equal, special);
-            Label trap = remainder ? default : TrapLabel(MessageTemplate.WasmTrapDivUnrepresentable);
+            Label trap = remainder || asmJs ? default : TrapLabel(MessageTemplate.WasmTrapDivUnrepresentable);
             _cold.Add(() =>
             {
                 // x / -1 = -x, but for the smallest; x % -1 = 0.
@@ -1169,7 +1282,7 @@ sealed unsafe class WasmCompiler
                 {
                     _.Immediate(0, 0);
                     if (wide) A.Subq(Reg.rax, Reg.r10); else A.Subl(Reg.rax, Reg.r10);
-                    _.Jump(Cond.Overflow, trap);
+                    if (!asmJs) _.Jump(Cond.Overflow, trap);
                 }
                 _.Jump(done);
             });
@@ -1182,7 +1295,8 @@ sealed unsafe class WasmCompiler
             A.DivideAccumulator(Reg.r11, signed, wide);
         }
         int result = remainder && A is not ArmAssembler ? 2 : 0;
-        if (signed && minusOne && result == 2) { _.Move(0, 2); result = 0; }
+        if ((signed && minusOne || asmJs && constant == 0) && result == 2) { _.Move(0, 2); result = 0; }
+        if (asmJs && constant == 0) _cold.Add(() => { _.Bind(zero); _.Immediate(0, 0); _.Jump(done); });
         _.Bind(done);
         _busy = 0;
         Push(a.Kind, result);

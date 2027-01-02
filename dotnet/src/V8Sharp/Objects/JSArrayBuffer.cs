@@ -49,6 +49,23 @@ public sealed class BackingStore
         get => _buffer;
     }
 
+#if V8SHARP_NATIVE_HEAP
+    sealed class PinnedBuffer(byte[] buffer)
+    {
+        readonly System.Runtime.InteropServices.GCHandle _handle = System.Runtime.InteropServices.GCHandle.Alloc(buffer, System.Runtime.InteropServices.GCHandleType.Pinned);
+        public long Address => _handle.AddrOfPinnedObject();
+        ~PinnedBuffer() => _handle.Free();
+    }
+    PinnedBuffer? _pin;
+
+    /// <summary>The address of the memory, which stays there as long as the store lives. Not for resizable stores.</summary>
+    internal long Pin()
+    {
+        if (_pin is null) Interlocked.CompareExchange(ref _pin, new PinnedBuffer(_buffer), null);
+        return _pin.Address;
+    }
+#endif
+
     public ulong MaxByteLength { get; }
     public bool IsShared { get; }
     public bool IsResizableByJs { get; }

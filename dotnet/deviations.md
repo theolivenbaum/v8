@@ -1739,6 +1739,16 @@ vendored code carry a `V8Sharp:` comment at the site.
   TurboFan compile), the other `--trace-wasm*` and compilation-hints outputs
   are never printed. The WACS IL transpiler is
   not used.
+- **Execution in the native engine, compiled ahead of time.** Such a program
+  can't make IL. There `src/V8Sharp.Native/Machine/Wasm` compiles functions to
+  x64 or arm64 code on their first call (`V8SHARP_WASM_MACHINE=1` chooses it
+  elsewhere too). It makes one pass like Liftoff, but the locals that are used
+  most keep a register throughout the function, where Liftoff merges register
+  states at each branch. There is no tier above it, no inlining and no shared
+  code between instances. Functions that use references, v128, exception
+  handlers, tail calls, atomics, shared or 64-bit memories, or a second memory
+  stay interpreted, and so do all on x64 processors without BMI2, LZCNT and
+  POPCNT.
 - **Compiled code: calls and values.** A compiled function is
   `R f(WasmCode code, P0 p0, ...)` with i32/i64/f32/f64 as int/long/float/
   double, v128 as `Vector128<byte>` and references as the interpreter's

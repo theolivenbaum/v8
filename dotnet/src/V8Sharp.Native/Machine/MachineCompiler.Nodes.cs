@@ -4,6 +4,8 @@ using V8Sharp.Interpreter;
 using V8Sharp.Maglev;
 using V8Sharp.Objects;
 using Label = V8Sharp.Codegen.X64.Label;
+using Operand = V8Sharp.Codegen.X64.Operand;
+using ScaleFactor = V8Sharp.Codegen.X64.ScaleFactor;
 using Rep = V8Sharp.Maglev.ValueRepresentation;
 
 namespace V8Sharp.Machine;
@@ -997,9 +999,10 @@ sealed unsafe partial class MachineCompiler
                     5 => nameof(MaglevBuiltins.IsStringOrStringWrapper), _ => nameof(MaglevBuiltins.IsWritableElements),
                 }, true, Arg.T(n.Inputs[0]));
                 return;
+            case Opcode.LoadTypedArrayLength when n.Int0 != 1: { int a = Tagged(n.Inputs[0]), d = Define(v); TypedArrayLength(d, a); return; }
             case Opcode.LoadTypedArrayLength: Value(n, n.Int0 == 1 ? nameof(MaglevBuiltins.TypedArrayLengthAsFloat64) : nameof(MaglevBuiltins.TypedArrayLength), Arg.T(n.Inputs[0])); return;
             case Opcode.CheckTypedArrayValid: Check(n, nameof(MaglevBuiltins.IsTypedArrayValid), true, Arg.T(n.Inputs[0]), n.Int0 == 1 ? 1 : 0); return;
-            case Opcode.LoadTypedArrayElement: Value(n, TypedLoad((ElementsKind)n.Int0), Arg.T(n.Inputs[0]), Arg.I(n.Inputs[1])); return;
+            case Opcode.LoadTypedArrayElement: LoadTyped(n, v); return;
             case Opcode.StoreTypedArrayElement: StoreTyped(n); return;
             case Opcode.TransitionElementsKind when n.EagerDeoptInfo is null && n.Obj1 is object sources: TransitionKind(n, sources); return;
             case Opcode.TransitionElementsKind: Check(n, nameof(MaglevBuiltins.TransitionElementsKind), true, Arg.T(n.Inputs[0]), Word(Object<Map>(n.Obj0))); return;
@@ -1578,7 +1581,50 @@ sealed unsafe partial class MachineCompiler
         Defer(transition, () => { SavedCall(save, stub, -1, [Arg.R(a), target], n); _.Jump(done); });
     }
 
-    static string TypedLoad(ElementsKind kind) => MaglevCodeGenerator.TypedLoadHelper(kind);
+    /// <summary>The length of a typed array; the slow path makes it ready for the fast one (JSTypedArray.CountCodeAccess).</summary>
+    void TypedArrayLength(int d, int a)
+    {
+        Label slow = _.NewLabel(), done = _.NewLabel();
+        uint save = InUse(d);
+        _.LoadHeap(Masm.Scratch, a, Layout.JSTypedArray_CodeLength);
+        _.Op(Alu.Sub, Masm.Scratch, Masm.Scratch, 1, true);
+        _.Jump(Cond.Less, slow);
+        _.Move(d, Masm.Scratch);
+        _.Bind(done);
+        HelperStub stub = Helper(nameof(MaglevBuiltins.TypedArrayLengthForCode));
+        Defer(slow, () => { SavedCall(save, stub, d, [Arg.R(a)]); _.Jump(done); });
+    }
+
+    /// <summary>The place of an element whose index is in bounds. (Without an address, as of a resizable buffer: to the slow path.)</summary>
+    Operand TypedElement(int a, int i, int size, Label slow)
+    {
+        _.LoadHeap64(Masm.Scratch, a, Layout.JSTypedArray_DataAddress);
+        _.Test64(Masm.Scratch);
+        _.Jump(Cond.Equal, slow);
+        return new Operand(Masm.R(Masm.Scratch), 0, Masm.R(i), (ScaleFactor)System.Numerics.BitOperations.Log2((uint)size));
+    }
+
+    void LoadTyped(Node n, ValueNode v)
+    {
+        var kind = (ElementsKind)n.Int0;
+        HelperStub stub = Helper(MaglevCodeGenerator.TypedLoadHelper(kind));
+        int a = Tagged(n.Inputs[0]), i = Int(n.Inputs[1]), d = Define(v);
+        Label slow = _.NewLabel(), done = _.NewLabel();
+        uint save = InUse(d);
+        Operand at = TypedElement(a, i, ElementsKinds.ElementsKindToByteSize(kind), slow);
+        switch (kind)
+        {
+            case ElementsKind.INT8_ELEMENTS: _.A.Movsxbl(Masm.R(d), at); break;
+            case ElementsKind.UINT8_ELEMENTS or ElementsKind.UINT8_CLAMPED_ELEMENTS: _.A.Movzxbl(Masm.R(d), at); break;
+            case ElementsKind.INT16_ELEMENTS: _.A.Movsxwl(Masm.R(d), at); break;
+            case ElementsKind.UINT16_ELEMENTS: _.A.Movzxwl(Masm.R(d), at); break;
+            case ElementsKind.FLOAT32_ELEMENTS: _.A.Movss(Masm.X(d), at); _.A.Cvtss2sd(Masm.X(d), Masm.X(d)); break;
+            case ElementsKind.FLOAT64_ELEMENTS: _.A.Movsd(Masm.X(d), at); break;
+            default: _.A.Movl(Masm.R(d), at); break;
+        }
+        _.Bind(done);
+        Defer(slow, () => { SavedCall(save, stub, d, [Arg.R(a), Arg.R(i)]); _.Jump(done); });
+    }
 
     void StoreTyped(Node n)
     {
@@ -1586,21 +1632,51 @@ sealed unsafe partial class MachineCompiler
         ValueNode stored = n.Inputs[2];
         bool isFloat = stored.Representation is Rep.kFloat64 or Rep.kHoleyFloat64 || stored.IsConstant && !stored.TryGetInt32Constant(out int _);
         bool asFloat = kind is ElementsKind.FLOAT32_ELEMENTS or ElementsKind.FLOAT64_ELEMENTS || kind == ElementsKind.UINT8_CLAMPED_ELEMENTS && isFloat;
-        Label skip = default;
-        Val?[]? before = null;
+        HelperStub stub = Helper(MaglevCodeGenerator.TypedStoreHelper(kind, isFloat));
+        int a = Tagged(n.Inputs[0]), i = Int(n.Inputs[1]), s = asFloat ? Float(stored) : Int(stored);
+        // (All registers now: what taking one spills has to be on every path.)
+        int clamped = kind == ElementsKind.UINT8_CLAMPED_ELEMENTS && !asFloat ? Temp() : -1;
+        Label slow = _.NewLabel(), done = _.NewLabel();
         if (n.Int1 != 0)
         {
             // An index outside is ignored.
-            skip = _.NewLabel();
-            Call(n, nameof(MaglevBuiltins.TypedArrayIndexInBounds), Arg.T(n.Inputs[0]), Arg.I(n.Inputs[1]));
-            _.CompareImmediate(Masm.Result, 0);
-            _.Jump(Cond.Equal, skip);
-            before = (Val?[])_regs.Clone();
+            int length = Temp();
+            TypedArrayLength(length, a);
+            _.Compare(i, length);
+            _.Jump(Cond.AboveEqual, done);
         }
-        Call(n, MaglevCodeGenerator.TypedStoreHelper(kind, isFloat), Arg.T(n.Inputs[0]), Arg.I(n.Inputs[1]), asFloat ? Arg.F(stored) : Arg.I(stored));
-        if (before is null) return;
-        _.Bind(skip);
-        for (int r = 0; r < 32; r++) if (_regs[r] is { } v && !ReferenceEquals(v, before[r])) { Need(v); Drop(r); }
+        if (kind == ElementsKind.UINT8_CLAMPED_ELEMENTS)
+        {
+            if (asFloat) { uint all = InUse(-1); SavedCall(all, stub, -1, [Arg.R(a), Arg.R(i), Arg.R(s)]); _.Bind(done); return; }
+            Label outside = _.NewLabel(), inside = _.NewLabel();
+            _.Move(clamped, s);
+            _.CompareImmediate(clamped, 255);
+            _.Jump(Cond.Above, outside);
+            _.Bind(inside);
+            Defer(outside, () =>
+            {
+                Label negative = _.NewLabel();
+                _.CompareImmediate(clamped, 0);
+                _.ImmediateKeepFlags(clamped, 0);
+                _.Jump(Cond.Less, negative);
+                _.Immediate(clamped, 255);
+                _.Bind(negative);
+                _.Jump(inside);
+            });
+            s = clamped;
+        }
+        uint save = InUse(-1);
+        Operand at = TypedElement(a, i, ElementsKinds.ElementsKindToByteSize(kind), slow);
+        switch (kind)
+        {
+            case ElementsKind.INT8_ELEMENTS or ElementsKind.UINT8_ELEMENTS or ElementsKind.UINT8_CLAMPED_ELEMENTS: _.A.Movb(at, Masm.R(s)); break;
+            case ElementsKind.INT16_ELEMENTS or ElementsKind.UINT16_ELEMENTS: _.A.Movw(at, Masm.R(s)); break;
+            case ElementsKind.FLOAT32_ELEMENTS: _.A.Cvtsd2ss(Masm.X(Masm.FloatScratch), Masm.X(s)); _.A.Movss(at, Masm.X(Masm.FloatScratch)); break;
+            case ElementsKind.FLOAT64_ELEMENTS: _.A.Movsd(at, Masm.X(s)); break;
+            default: _.A.Movl(at, Masm.R(s)); break;
+        }
+        _.Bind(done);
+        Defer(slow, () => { SavedCall(save, stub, -1, [Arg.R(a), Arg.R(i), Arg.R(s)]); _.Jump(done); });
     }
 
     void Interrupt(Node n)

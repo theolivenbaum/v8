@@ -493,6 +493,15 @@ public static class MaglevBuiltins
     [MethodImpl(Inline)]
     public static bool TypedArrayIndexInBounds(JSValue obj, int index) => (uint)index < (uint)TypedArrayLength(obj);
 
+#if V8SHARP_NATIVE_HEAP
+    /// <summary>TypedArrayLength on the slow path of machine code, which gets the array's data ready for the fast one.</summary>
+    public static int TypedArrayLengthForCode(JSValue obj)
+    {
+        Unsafe.As<JSTypedArray>(obj._obj!).CountCodeAccess();
+        return TypedArrayLength(obj);
+    }
+#endif
+
     [MethodImpl(Inline)]
     static ref byte TypedElement(JSValue obj, int index, int size)
     {

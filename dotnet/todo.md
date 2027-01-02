@@ -22,9 +22,14 @@ The plan and its status are in `docs/native-heap-plan.md`, the differences from 
 - [x] test262 on it: 94,881 of 95,123 as expected, none newly failing; the same with a collection every 20,000 allocations
 - [x] mjsunit with a collection every 5,000 allocations and with optimization forced: what newly fails needs the
       baseline tier, fails on the managed engine with the same flags, or runs out of time under stress (`max-wasm-functions`)
-- [ ] test262 with optimization forced
+- [x] test262 with optimization forced: 94,881 as expected, none newly failing. The program compiled ahead of time: the same
 - [x] The program compiled ahead of time passes mjsunit, message and webkit
-- [ ] A machine-code compiler for WebAssembly: the one there is makes IL, so a program compiled ahead of time interprets wasm
+- [x] A machine-code compiler for WebAssembly and asm.js (`src/V8Sharp.Native/Machine/Wasm`), for programs compiled ahead of
+      time, where the other one can't make IL. Micro-benchmarks: 50-85% of V8 for loops, memory, calls and float math
+- [ ] WebAssembly in machine code, what is missing (the functions stay interpreted): references, SIMD, exception handlers,
+      tail calls, atomics, shared and 64-bit memories, a second memory
+- [ ] Calls from JavaScript to WebAssembly cost about 140 ns (V8: 3 ns); V8 compiles a wrapper for each signature
+- [x] Typed array elements in machine code without a call of C# (Mandreel 6.6x as fast)
 - [x] Stage 5: handles for hosts (`V8Sharp.Hosting`, docs/hosting.md)
 - [ ] Stage 5: mjsunit and test262 on each platform (the `conformance` jobs of `.github/workflows/v8sharp-platforms.yml`)
 - [x] Stage 6: the default of the build, the solution and the tools; `-p:V8SharpEngine=managed` selects the old one

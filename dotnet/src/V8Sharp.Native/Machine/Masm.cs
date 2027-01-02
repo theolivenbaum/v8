@@ -88,6 +88,7 @@ sealed class Masm
 
     static Operand Heap(int o, int disp) => new(R(Cage), disp, R(o));
     public void LoadHeap(int d, int o, int disp) => A.Movl(R(d), Heap(o, disp));
+    public void LoadHeap64(int d, int o, int disp) => A.Movq(R(d), Heap(o, disp));
     public void LoadHeap16(int d, int o, int disp) => A.Movzxwl(R(d), Heap(o, disp));
     public void LoadHeap8(int d, int o, int disp) => A.Movzxbl(R(d), Heap(o, disp));
     public void LoadHeapFloat(int d, int o, int disp) => A.Movsd(X(d), Heap(o, disp));
@@ -177,6 +178,7 @@ sealed class Masm
     public void CompareImmediate(int a, int value) { if (value == 0) A.Testl(R(a), R(a)); else A.Cmpl(R(a), value); }
     public void CompareMemory(int b, int disp, int value) => A.Cmpl(new Operand(R(b), disp), value);
     public void CompareMemory64(int a, int b, int disp) => A.Cmpq(R(a), new Operand(R(b), disp));
+    public void Test64(int a) => A.Testq(R(a), R(a));
     public void Test(int a, int mask) => A.Testl(R(a), mask);
     /// <summary>d = the last comparison's condition (0 or 1).</summary>
     public void Set(Cond c, int d) { A.Setcc(C(c), R(d)); A.Movzxbl(R(d), R(d)); }

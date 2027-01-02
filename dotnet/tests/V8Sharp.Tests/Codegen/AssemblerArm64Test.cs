@@ -98,6 +98,39 @@ public class AssemblerArm64Test
         (a => a.Cvttsd2si(rdx, xmm0), "fcmp d0, d0; fcvtzs x17, d0; sxtw x14, w17; ccmp x17, x14, #0, vc; mov w14, #-2147483648; csel w2, w17, w14, eq"),
         (a => a.Cvtss2sd(xmm0, xmm1), "fcvt d0, s1"),
         (a => a.Cvtsd2ss(xmm0, xmm1), "fcvt s0, d1"),
+        (a => a.Addss(xmm0, xmm1), "fadd s0, s0, s1"),
+        (a => a.Subss(xmm0, xmm1), "fsub s0, s0, s1"),
+        (a => a.Mulss(xmm0, xmm1), "fmul s0, s0, s1"),
+        (a => a.Divss(xmm0, xmm1), "fdiv s0, s0, s1"),
+        (a => a.Sqrtss(xmm0, xmm1), "fsqrt s0, s1"),
+        (a => a.FloatMinMax(xmm0, xmm1, xmm2, false, true), "fmin s0, s1, s2"),
+        (a => a.FloatMinMax(xmm0, xmm1, xmm2, true, false), "fmax d0, d1, d2"),
+        (a => a.Ucomiss(xmm0, xmm1), "fcmp s0, s1"),
+        (a => a.Orpd(xmm0, xmm1), "orr v0.16b, v0.16b, v1.16b"),
+        (a => a.Roundsd(xmm0, xmm1, Assembler.RoundingMode.kRoundToNearest), "frintn d0, d1"),
+        (a => a.Roundsd(xmm0, xmm1, Assembler.RoundingMode.kRoundUp), "frintp d0, d1"),
+        (a => a.Roundss(xmm0, xmm1, Assembler.RoundingMode.kRoundDown), "frintm s0, s1"),
+        (a => a.Roundss(xmm0, xmm1, Assembler.RoundingMode.kRoundToZero), "frintz s0, s1"),
+        (a => a.Cvtqsi2ss(xmm0, rdx), "scvtf s0, x2"),
+        (a => a.Movl(xmm1, rdx), "fmov s1, w2"),
+        (a => a.Movl(rdx, xmm1), "fmov w2, s1"),
+        (a => a.Cvttsd2siq(rdx, xmm0), "fcmp d0, d0; fcvtzs x17, d0; mov x14, #-9223372036854775808; csel x17, x14, x17, vs; add x15, x17, #1; cmp x15, x14; csel x2, x14, x17, eq"),
+        (a => a.Imulq(rax, rdx), "mul x0, x0, x2"),
+        (a => a.Movsxbl(rax, rdx), "sxtb w0, w2"),
+        (a => a.Movsxwl(rax, rdx), "sxth w0, w2"),
+        (a => a.Movsxbq(rax, rdx), "sxtb x0, w2"),
+        (a => a.Movsxwq(rax, rdx), "sxth x0, w2"),
+        (a => a.Movsxbq(rdx, new Operand(r10, 3)), "ldrsb x2, [x10, #3]"),
+        (a => a.Movsxwq(rdx, new Operand(r10, 4)), "ldrsh x2, [x10, #4]"),
+        (a => a.Movsxlq(rdx, new Operand(r10, 4)), "ldrsw x2, [x10, #4]"),
+        (a => a.Rotate(rax, 8, false), "ror w0, w0, #24"),
+        (a => a.Rotate(rax, 8, true), "ror x0, x0, #56"),
+        (a => a.ShiftBy(Assembler.ShiftKind.RotateLeft, rax, rcx, rdx, true), "neg x17, x2; ror x0, x3, x17"),
+        (a => a.ShiftBy(Assembler.ShiftKind.RightLogical, rax, rcx, rdx, true), "lsr x0, x3, x2"),
+        (a => a.Lzcnt(rax, rdx, false), "clz w0, w2"),
+        (a => a.Tzcnt(rax, rdx, true), "rbit x0, x2; clz x0, x0"),
+        (a => a.Divide(rax, rcx, rdx, false, false, true), "udiv x0, x3, x2"),
+        (a => a.Divide(rax, rcx, rdx, true, true, true), "sdiv x17, x3, x2; msub x0, x17, x2, x3"),
         (a => a.EnterFromCSharp(), "stp x29, x30, [sp, #-96]!; mov x29, sp; stp x19, x20, [sp, #16]; stp x21, x22, [sp, #32]; stp x23, x24, [sp, #48]; stp x27, x28, [sp, #64]; mov x28, sp"),
         (a => a.LeaveToCSharp(), "mov sp, x29; ldp x19, x20, [sp, #16]; ldp x21, x22, [sp, #32]; ldp x23, x24, [sp, #48]; ldp x27, x28, [sp, #64]; ldp x29, x30, [sp], #96; ret"),
         (a => { Label l = a.NewLabel(); a.Cmpl(rax, rdx); a.J(equal, l); a.Jmp(l); a.Bind(l); }, "cmp w0, w2; b.eq #8; b #4"),
@@ -133,7 +166,6 @@ public class AssemblerArm64Test
         Assert.Throws<NotSupportedException>(() => a.J(equal, l));
         a.Xorl(rax, rdx); a.Movl(rcx, rax);
         Assert.Throws<NotSupportedException>(() => a.J(equal, l));
-        Assert.Throws<NotSupportedException>(() => a.Roundsd(xmm0, xmm0, Assembler.RoundingMode.kRoundDown));
     }
 
     static string? Disassemble(byte[] code)

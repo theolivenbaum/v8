@@ -10,3 +10,6 @@ holders.js 3636466548
 interrupts.js 2886537225
 closures.js 175757651
 element-stores.js 2405865347
+wasm.js 2013000130
+asmjs.js 2189744589
+typed-arrays.js 12418243

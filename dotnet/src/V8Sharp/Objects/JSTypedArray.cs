@@ -95,6 +95,27 @@ public sealed partial class JSTypedArray(Map map) : JSArrayBufferView(map)
         FastData = data;
     }
 
+#if V8SHARP_NATIVE_HEAP
+    // The same for machine code, as numbers: the address of the first element in the pinned array, and the length + 1.
+    // A length not above 0 sends the code to its slow path, which counts down there.
+    internal long DataAddress;
+    internal int CodeLength;
+
+    /// <summary>
+    /// On the slow path of machine code: fills the fields above when the view qualifies. A small array is pinned only once
+    /// it is used more often, because programs make many that they use a few times.
+    /// </summary>
+    internal void CountCodeAccess()
+    {
+        if (CodeLength > -8 && RawLength * (ulong)ElementSize < 1024) { CodeLength--; return; }
+        if (CodeLength > 0 || Buffer.WasDetached) return;
+        if (FastData is null) InitializeFastData();
+        if (FastData is null || Buffer.GetBackingStore() is null) return;
+        DataAddress = Buffer.GetBackingStore()!.Pin() + FastByteOffset;
+        CodeLength = FastLength + 1;
+    }
+#endif
+
     /// <summary>The bytes of elements [start, start + count) (V8's DataPtr() + start * element_size).</summary>
     public Span<byte> DataSpan(ulong start, ulong count)
     {

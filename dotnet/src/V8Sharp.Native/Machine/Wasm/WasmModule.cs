@@ -11,6 +11,8 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using V8Sharp.Base;
+using V8Sharp.Base.Numbers;
 using V8Sharp.Codegen;
 using V8Sharp.Codegen.X64;
 using V8Sharp.Objects;
@@ -22,6 +24,7 @@ using Wacs.Core.Runtime.Types;
 using Wacs.Core.Types;
 using Wacs.Core.Types.Defs;
 using Reg = V8Sharp.Codegen.X64.Register;
+using AsmJsCode = Wacs.Core.OpCodes.AsmJsCode;
 using Label = V8Sharp.Codegen.X64.Label;
 
 namespace V8Sharp.Machine.Wasm;
@@ -59,7 +62,7 @@ public struct WasmCell
 /// <summary>An instruction that the interpreter's own code runs: <paramref name="Results"/> and operands are numbers.</summary>
 sealed record WasmInstructionSite(InstructionBase Instruction, WasmKind[] Operands, WasmKind[] Results);
 
-enum WasmHelper : byte { Trap, StackOverflow, Interrupt, Compile, Call, CallIndirect, MemoryGrow, Execute, Truncate }
+enum WasmHelper : byte { Trap, StackOverflow, Interrupt, Compile, Call, CallIndirect, MemoryGrow, Execute, Truncate, Math, ToInt32 }
 
 /// <summary>A compiled function.</summary>
 sealed unsafe class MachineWasmFunction(MachineWasmModule module, FunctionInstance function, int index) : IWasmMachineFunction
@@ -380,6 +383,12 @@ sealed unsafe class MachineWasmModule : ICompiledModule
                 try { results[0] = (uint)Memory!.GrowReturningOldSize((uint)args[0]); }
                 catch (OutOfMemoryException) { results[0] = uint.MaxValue; }
                 return;
+            case WasmHelper.Math:
+                results[0] = BitConverter.DoubleToUInt64Bits(AsmJsMath((AsmJsCode)what, BitConverter.UInt64BitsToDouble(args[0]), args));
+                return;
+            case WasmHelper.ToInt32:
+                results[0] = (uint)Conversions.DoubleToInt32(what != 0 ? BitConverter.UInt32BitsToSingle((uint)args[0]) : BitConverter.UInt64BitsToDouble(args[0]));
+                return;
             case WasmHelper.StackOverflow:
                 // V8 reports the overflow at the entry of the function that could not be entered.
                 PushFrames((ulong*)*frame);
@@ -396,6 +405,21 @@ sealed unsafe class MachineWasmModule : ICompiledModule
             case WasmHelper.Truncate: results[0] = Truncate((int)what, args[0]); return;
         }
     }
+
+    static double AsmJsMath(AsmJsCode op, double x, ulong* args) => op switch
+    {
+        AsmJsCode.F64Acos => Ieee754.acos(x),
+        AsmJsCode.F64Asin => Ieee754.asin(x),
+        AsmJsCode.F64Atan => Ieee754.atan(x),
+        AsmJsCode.F64Cos => Ieee754.cos(x),
+        AsmJsCode.F64Sin => Ieee754.sin(x),
+        AsmJsCode.F64Tan => Ieee754.tan(x),
+        AsmJsCode.F64Exp => Ieee754.exp(x),
+        AsmJsCode.F64Log => Ieee754.log(x),
+        AsmJsCode.F64Atan2 => Ieee754.atan2(x, BitConverter.UInt64BitsToDouble(args[1])),
+        AsmJsCode.F64Pow => InternalMath.pow(x, BitConverter.UInt64BitsToDouble(args[1])),
+        _ => x % BitConverter.UInt64BitsToDouble(args[1]),
+    };
 
     /// <summary>Calls a function that is not code of this instance: a JavaScript function, one of another instance, or one that is interpreted.</summary>
     void CallOut(FuncAddr address, IFunctionInstance function, ulong* args)
