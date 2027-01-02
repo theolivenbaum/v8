@@ -34,12 +34,18 @@ public static unsafe class Platform
     [DllImport("kernel32", SetLastError = true)] static extern nint VirtualAlloc(nint addr, nuint size, uint type, uint protect);
     [DllImport("kernel32", SetLastError = true)] static extern int VirtualFree(nint addr, nuint size, uint type);
 
+    /// <summary>
+    /// While collections are stressed, a use of memory that is not committed faults everywhere, as it always does on
+    /// Windows. POSIX systems would read zeros and hide the bug.
+    /// </summary>
+    static readonly bool s_guard = !s_windows && Environment.GetEnvironmentVariable("V8SHARP_GC_STRESS") is { Length: > 0 } and not "0";
+
     /// <summary>Reserves address space aligned to <paramref name="alignment"/>; ranges need <see cref="Commit"/> before use.</summary>
     public static byte* Reserve(ulong size, ulong alignment)
     {
         nuint length = (nuint)(size + alignment);
         nint p = s_windows ? VirtualAlloc(0, length, MEM_RESERVE, PAGE_READWRITE)
-            : mmap(0, length, PROT_READ | PROT_WRITE, MAP_PRIVATE | MapAnonymous | MapNoReserve, -1, 0);
+            : mmap(0, length, s_guard ? 0 : PROT_READ | PROT_WRITE, MAP_PRIVATE | MapAnonymous | MapNoReserve, -1, 0);
         if (p is 0 or -1) throw new OutOfMemoryException("cannot reserve address space");
         return (byte*)(((ulong)p + alignment - 1) & ~(alignment - 1));
     }
@@ -48,6 +54,9 @@ public static unsafe class Platform
     public static void Commit(byte* p, ulong size)
     {
         if (s_windows && VirtualAlloc((nint)p, (nuint)size, MEM_COMMIT, PAGE_READWRITE) == 0) throw new OutOfMemoryException("cannot commit memory");
+        if (!s_guard) return;
+        nint mask = Environment.SystemPageSize - 1, start = (nint)p & ~mask;
+        if (mprotect(start, (nuint)(((nint)p + (nint)size + mask & ~mask) - start), PROT_READ | PROT_WRITE) != 0) throw new OutOfMemoryException("cannot commit memory");
     }
 
     /// <summary>Gives a range's memory back. It needs <see cref="Commit"/> again; its contents are then unspecified.</summary>

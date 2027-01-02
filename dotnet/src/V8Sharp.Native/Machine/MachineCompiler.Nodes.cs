@@ -627,7 +627,7 @@ sealed unsafe partial class MachineCompiler
         if (y.IsConstant)
         {
             JSValue c = y.ConstantValue();
-            if (!NativeValue.IsHeapNumber(c._v) || (c._v & 1) != 0)
+            if ((c._v & 1) != 0 || !NativeValue.IsHeapNumber(c._v))
             {
                 word = (int)Constant(c);
                 return (equal, _) => { this._.CompareImmediate(a, word); this._.Jump(Cond.Equal, equal); };
