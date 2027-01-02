@@ -314,7 +314,11 @@ sealed unsafe partial class MachineCompiler
         Emit(moves);
         if (site is not null) { Site(site); _.Store64(Masm.Roots, MachineIsolate.kTop, Masm.FramePointer); }
         _.Move(Masm.Arguments[0], Masm.Roots);
+        // (Windows: the callee may write to the 32 bytes above its return address, where arguments of a call
+        // may already be: converting a number for a later argument ends up here.)
+        if (Masm.Windows) _.MoveStack(-Masm.ShadowSpace);
         _.Call(stub.Address);
+        if (Masm.Windows) _.MoveStack(Masm.ShadowSpace);
         bool floatResult = stub.Signature[0] == 'd';
         int scratch = floatResult ? Masm.FloatScratch : Masm.Scratch;
         if (output >= 0) _.Move(scratch, floatResult ? Masm.FloatResult : Masm.Result);

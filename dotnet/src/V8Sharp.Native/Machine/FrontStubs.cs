@@ -358,6 +358,7 @@ sealed unsafe class FrontStubs
         a.Movzxwl(r10, Heap(map, Layout.Map__instanceType)); a.Shll(r10, 16); a.Orl(r10, Layout.JSFunction__Type);
         a.Movl(Heap(rax, 0), r10);
         a.Movl(Heap(rax, Layout.JSFunction_Map), map);
+        a.Movl(Heap(rax, Layout.JSFunction__fields), (int)JSReceiver.EmptyFields.Ptr);
         a.Movl(Heap(rax, Layout.JSFunction_Elements), (int)FixedArray.Empty.Ptr);
         a.Movl(Heap(rax, Layout.JSFunction_Shared), shared);
         a.Movl(Heap(rax, Layout.JSFunction_Context), context);

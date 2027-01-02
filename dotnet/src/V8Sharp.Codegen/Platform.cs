@@ -50,6 +50,12 @@ public static unsafe class Platform
         return (byte*)(((ulong)p + alignment - 1) & ~(alignment - 1));
     }
 
+    /// <summary>Makes every use of a reserved range that was never committed fault.</summary>
+    public static void Protect(byte* p, ulong size)
+    {
+        if (!s_windows && mprotect((nint)p, (nuint)size, 0) != 0) throw new OutOfMemoryException("cannot protect memory");
+    }
+
     /// <summary>Makes a reserved range usable. POSIX systems do it on first touch.</summary>
     public static void Commit(byte* p, ulong size)
     {

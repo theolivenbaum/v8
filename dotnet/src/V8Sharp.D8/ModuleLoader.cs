@@ -58,13 +58,15 @@ public sealed class D8ModuleSourceProvider(string workingDirectory) : IModuleSou
     /// <summary>bundle_module_files while a --bundle file runs (looked up before the file system).</summary>
     public Dictionary<string, string>? BundleModuleFiles { get; set; }
 
-    public static bool IsAbsolutePath(string path) => path.Length > 0 && path[0] == '/';
+    public static bool IsAbsolutePath(string path) => OperatingSystem.IsWindows()
+        ? path.Length > 2 && path[1] == ':' && path[2] is '/' or '\\'
+        : path.Length > 0 && path[0] == '/';
 
     /// <summary>DirName: the directory part of path, without the trailing '/'.</summary>
     public string DirName(string path)
     {
         if (!IsAbsolutePath(path)) return workingDirectory;
-        int lastSlash = path.LastIndexOf('/');
+        int lastSlash = OperatingSystem.IsWindows() ? path.AsSpan().LastIndexOfAny('/', '\\') : path.LastIndexOf('/');
         return path[..lastSlash];
     }
 
@@ -82,13 +84,15 @@ public sealed class D8ModuleSourceProvider(string workingDirectory) : IModuleSou
         {
             if (segment == "..")
             {
-                if (segments.Count > 0) segments.RemoveAt(segments.Count - 1);
+                if (segments.Count > (OperatingSystem.IsWindows() ? 1 : 0)) segments.RemoveAt(segments.Count - 1);
             }
             else if (segment != "" && segment != ".")
             {
                 segments.Add(segment);
             }
         }
+        // (On Windows the drive is the first segment.)
+        if (OperatingSystem.IsWindows()) return segments.Count == 1 ? segments[0] + "/" : string.Join('/', segments);
         return "/" + string.Join('/', segments);
     }
 

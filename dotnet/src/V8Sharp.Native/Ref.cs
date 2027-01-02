@@ -36,6 +36,7 @@ public static unsafe partial class Ref
     static byte* ReserveCage()
     {
         byte* cage = Platform.Reserve(kCage, 1UL << 32);
+        Platform.Protect(cage, kFirstPage);
         Platform.Commit(cage + kFirstPage, kFirstPage);
         NativeValue.Initialize(cage + kFirstPage);
         return cage;
