@@ -418,9 +418,15 @@ public sealed class Assembler : X64.Assembler
     public override void J(Condition cc, Label l)
     {
         int c = Cond(cc);
-        if (c == kEqualOrUnordered) { Jump(0x54000000u | VS, l); c = EQ; }
-        else if (c == kNotEqualAndOrdered) { EmitWord(0x54000000u | 2 << 5 | VS); c = NE; }      // b.vs over the next
-        Jump(0x54000000u | (uint)c, l);
+        if (c == kEqualOrUnordered) { JumpIf(VS, l); c = EQ; }
+        else if (c == kNotEqualAndOrdered) { EmitWord(0x54000000u | (LongJumps ? 3u : 2) << 5 | VS); c = NE; }      // b.vs over the jump
+        JumpIf(c, l);
+    }
+    void JumpIf(int c, Label l)
+    {
+        if (!LongJumps) { Jump(0x54000000u | (uint)c, l); return; }
+        EmitWord(0x54000000u | 2 << 5 | (uint)c ^ 1);                                            // the opposite, over a b
+        Jump(0x14000000, l);
     }
 
     private protected override void PatchBranch(int at, int target)
@@ -429,7 +435,7 @@ public sealed class Assembler : X64.Assembler
         int distance = (target - at) / 4;
         if (word >> 24 == 0x54)
         {
-            if (distance is < -(1 << 18) or >= 1 << 18) throw new NotSupportedException("a jump over more than a megabyte");
+            if (distance is < -(1 << 18) or >= 1 << 18) throw new JumpTooFarException();
             word = word & 0xFF00001Fu | ((uint)distance & 0x7FFFF) << 5;
         }
         else word = 0x14000000u | (uint)distance & 0x3FFFFFF;

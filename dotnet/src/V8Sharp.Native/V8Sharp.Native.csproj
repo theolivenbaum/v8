@@ -36,6 +36,9 @@
     <ProjectReference Include="../V8Sharp.Codegen/V8Sharp.Codegen.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../V8Sharp/Temporal/tzdata.bin" LogicalName="tzdata.bin" />
+  </ItemGroup>
+  <ItemGroup>
     <EngineSource Include="../V8Sharp/**/*.cs" Exclude="../V8Sharp/obj/**;../V8Sharp/bin/**" />
     <EngineSource Include="../V8Sharp.D8/*.cs;../../tools/V8Sharp.TestRunner/Engines/V8SharpEngine.cs;../../tools/V8Sharp.TestRunner/Engines/IJsEngine.cs" />
     <EngineSource Include="../../tools/V8Sharp.NativeTranslator/*.cs;../V8Sharp/V8Sharp.csproj;$(MSBuildProjectFullPath)" />

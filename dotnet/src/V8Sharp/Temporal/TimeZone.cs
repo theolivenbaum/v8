@@ -4,13 +4,10 @@
 // GetEpochNanosecondsFor, GetStartOfDay, GetNamedTimeZoneNextTransition /
 // PreviousTransition and TimeZoneEquals.
 //
-// Deviation (deviations.md "Temporal"): named time zones come from .NET's
-// TimeZoneInfo (the IANA database of the host on Linux). V8 reads ICU's
-// zoneinfo64 through temporal_rs's provider (js-temporal-zoneinfo64.cc).
-// TimeZoneInfo covers years 1-9999; later instants reuse the rules of the
-// equivalent year in the 400-year Gregorian cycle, earlier ones the offset at
-// year 1. Link names are not resolved to their primary identifier except for
-// the aliases of UTC.
+// Named time zones come from TimeZoneData, where V8 reads ICU's zoneinfo64
+// through temporal_rs's provider (js-temporal-zoneinfo64.cc). Deviation
+// (deviations.md "Temporal"): link names are not resolved to their primary
+// identifier except for the aliases of UTC.
 using System.Collections.Concurrent;
 
 namespace V8Sharp.Temporal;
@@ -23,12 +20,12 @@ public sealed class TimeZone
     /// <summary>For offset time zones, the offset in minutes.</summary>
     public int? OffsetMinutes { get; }
 
-    readonly TimeZoneInfo? _info;
+    readonly TimeZoneData? _info;
 
     /// <summary>The primary identifier (TimeZoneEquals compares these).</summary>
     public string PrimaryIdentifier { get; }
 
-    TimeZone(string identifier, int? offsetMinutes, TimeZoneInfo? info, string primary)
+    TimeZone(string identifier, int? offsetMinutes, TimeZoneData? info, string primary)
     {
         Identifier = identifier;
         OffsetMinutes = offsetMinutes;
@@ -53,76 +50,19 @@ public sealed class TimeZone
         "Etc/Greenwich", "Greenwich", "GMT0", "GMT+0", "GMT-0", "Etc/GMT0", "Etc/GMT+0", "Etc/GMT-0",
     ];
 
-    static Dictionary<string, string>? s_available;
     static readonly ConcurrentDictionary<string, TimeZone> s_named = new(StringComparer.Ordinal);
-
-    /// <summary>The available named time zone identifiers, keyed by their ASCII-lowercase form.</summary>
-    static Dictionary<string, string> Available
-    {
-        get
-        {
-            if (s_available is { } a) return a;
-            var map = new Dictionary<string, string>(StringComparer.Ordinal);
-            try
-            {
-                foreach (TimeZoneInfo tz in TimeZoneInfo.GetSystemTimeZones())
-                {
-                    map.TryAdd(tz.Id.ToLowerInvariant(), tz.Id);
-                }
-                // The zoneinfo directory also holds links and backward-compatible names.
-                string root = "/usr/share/zoneinfo";
-                if (Directory.Exists(root))
-                {
-                    foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-                    {
-                        string rel = file[(root.Length + 1)..];
-                        if (rel.StartsWith("posix/", StringComparison.Ordinal) ||
-                            rel.StartsWith("right/", StringComparison.Ordinal) || rel.Contains('.') ||
-                            rel is "posixrules" or "localtime" or "Factory" or "leapseconds" or "tzdata.zi" or "SECURITY")
-                            continue;
-                        if (rel.Length == 0 || !char.IsAsciiLetterUpper(rel[0])) continue;
-                        map.TryAdd(rel.ToLowerInvariant(), rel);
-                    }
-                }
-            }
-            catch (Exception)
-            {
-                // No time zone data: only UTC and offsets are available.
-            }
-            foreach (string alias in s_utcAliases) map.TryAdd(alias.ToLowerInvariant(), alias);
-            map["utc"] = "UTC";
-            s_available = map;
-            return map;
-        }
-    }
 
     /// <summary>
     /// GetAvailableNamedTimeZoneIdentifier: the case-normalized identifier, or null.
     /// </summary>
     public static TimeZone? GetAvailableNamed(ReadOnlySpan<char> name)
     {
-        string lower = name.ToString().ToLowerInvariant();
-        if (!Available.TryGetValue(lower, out string? identifier)) return null;
-        if (s_named.TryGetValue(identifier, out TimeZone? cached)) return cached;
-        TimeZone tz;
-        if (identifier == "UTC" || Array.IndexOf(s_utcAliases, identifier) >= 0)
-        {
-            tz = identifier == "UTC" ? Utc : new TimeZone(identifier, null, null, "UTC");
-        }
-        else
-        {
-            TimeZoneInfo? info = null;
-            try
-            {
-                info = TimeZoneInfo.FindSystemTimeZoneById(identifier);
-            }
-            catch (Exception)
-            {
-                return null;
-            }
-            tz = new TimeZone(identifier, null, info, identifier);
-        }
-        return s_named.GetOrAdd(identifier, tz);
+        string given = name.ToString();
+        if (given.Equals("UTC", StringComparison.OrdinalIgnoreCase)) return Utc;
+        foreach (string alias in s_utcAliases)
+            if (given.Equals(alias, StringComparison.OrdinalIgnoreCase)) return s_named.GetOrAdd(alias, static a => new TimeZone(a, null, null, "UTC"));
+        if (TimeZoneData.Find(given) is not { } found) return null;
+        return s_named.GetOrAdd(found.Identifier, new TimeZone(found.Identifier, null, found.Data, found.Identifier));
     }
 
     /// <summary>ParseTimeZoneIdentifier followed by the availability check (TimeZone::try_from_identifier_str).</summary>
@@ -181,27 +121,9 @@ public sealed class TimeZone
 
     const long kTicksPerSecond = 10_000_000;
     static readonly long s_unixEpochTicks = DateTime.UnixEpoch.Ticks;
-    const long kSecondsPer400Years = 146097L * 86400;
 
     /// <summary>The UTC offset in seconds of a named zone at an epoch second.</summary>
-    long OffsetSecondsAt(long epochSeconds)
-    {
-        TimeZoneInfo info = _info!;
-        // Map into DateTime's range using the 400-year cycle of the Gregorian calendar.
-        long minSeconds = (DateTime.MinValue.Ticks - s_unixEpochTicks) / kTicksPerSecond + 2 * 86400;
-        long maxSeconds = (DateTime.MaxValue.Ticks - s_unixEpochTicks) / kTicksPerSecond - 2 * 86400;
-        if (epochSeconds > maxSeconds)
-        {
-            long cycles = (epochSeconds - maxSeconds) / kSecondsPer400Years + 1;
-            epochSeconds -= cycles * kSecondsPer400Years;
-        }
-        else if (epochSeconds < minSeconds)
-        {
-            epochSeconds = minSeconds;
-        }
-        var utc = new DateTime(s_unixEpochTicks + epochSeconds * kTicksPerSecond, DateTimeKind.Utc);
-        return (long)Math.Round(info.GetUtcOffset(utc).TotalSeconds);
-    }
+    long OffsetSecondsAt(long epochSeconds) => _info!.OffsetAt(epochSeconds);
 
     /// <summary>GetOffsetNanosecondsFor.</summary>
     public long GetOffsetNanosecondsFor(Int128 epochNs)

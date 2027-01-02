@@ -1684,20 +1684,14 @@ Date
   intl402, which does not run without i18n.
 - **Time zone data.** V8 reads the IANA database from ICU's zoneinfo64.res
   (compiled into the binary for no-ICU builds, js-temporal-zoneinfo64.cc)
-  through temporal_rs's provider. V8Sharp uses .NET's `TimeZoneInfo` (the
-  host's /usr/share/zoneinfo on Linux); the available identifiers are
-  TimeZoneInfo's plus the zoneinfo directory's names. Consequences: the
-  data version is the host's; offsets are TimeZoneInfo's (local mean time
-  offsets such as New York's -4:56:02 come out rounded to whole minutes, and
-  so do the transitions out of them); instants after
-  9999 reuse the rules of the same point in the 400-year Gregorian cycle and
-  instants before year 1 the offset of year 1; transitions
+  through temporal_rs's provider. V8Sharp compiles the IANA database in too,
+  in a format of its own (`Temporal/tzdata.bin`, made by `make-tzdata.py`:
+  version 2026f), so every platform gives the same answers. Transitions
   (getTimeZoneTransition, GetStartOfDay in a gap) are found by scanning the
   offsets day by day from 1800 to 450 years ahead and bisecting, so
   transitions less than a day apart can be merged; link names are not
   resolved to their primary identifier for TimeZoneEquals, except the
-  aliases of UTC. UTC and offset time zones do not use the provider and are
-  exact.
+  aliases of UTC. (`Date` still asks .NET for the host's own time zone.)
 - **System time zone and clock.** As in V8 without `V8_INTL_SUPPORT`,
   `Temporal.Now.timeZoneId()` is "UTC". The embedder's
   `temporal_get_epoch_nanoseconds_callback` (v8::Isolate API) is not ported;

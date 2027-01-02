@@ -62,6 +62,9 @@ public readonly struct Label
     public bool IsValid => Id != 0;
 }
 
+/// <summary>The code needs <see cref="Assembler.LongJumps"/>.</summary>
+public sealed class JumpTooFarException() : NotSupportedException("a jump over more than a megabyte");
+
 /// <summary>
 /// Assembler (x64): an encoder into a growable byte buffer with rel32 labels. Its methods are virtual because
 /// <see cref="Arm64.Assembler"/> has the same instructions for arm64.
@@ -71,6 +74,9 @@ public class Assembler
     /// <summary>The assembler for this process's processor.</summary>
     public static Assembler Create() =>
         System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? new Arm64.Assembler() : new Assembler();
+
+    /// <summary>Conditional jumps reach any distance. On arm64 they only reach one megabyte without it (<see cref="JumpTooFarException"/>).</summary>
+    public bool LongJumps;
 
     byte[] _buffer = new byte[4096];
     int _pc;

@@ -546,16 +546,17 @@ public static class FutexEmulation
                 }
                 else
                 {
-                    long deadline = Environment.TickCount64 + (long)Math.Ceiling(relTimeoutMs);
+                    // (Not Environment.TickCount64, which moves every 15 ms on Windows: the wait could end early.)
+                    long start = System.Diagnostics.Stopwatch.GetTimestamp();
                     while (waiter.Waiting)
                     {
-                        long remaining = deadline - Environment.TickCount64;
+                        double remaining = relTimeoutMs - System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                         if (remaining <= 0)
                         {
                             timedOut = true;
                             break;
                         }
-                        StackGuard.WaitFor(s_mutex, (int)Math.Min(remaining, int.MaxValue));
+                        StackGuard.WaitFor(s_mutex, (int)Math.Min(Math.Ceiling(remaining), int.MaxValue));
                     }
                 }
             }

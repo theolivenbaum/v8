@@ -111,6 +111,7 @@ jobs:
             test/webkit
             test/test262
             include
+            tools
       - uses: actions/checkout@v4
         with:
           repository: theolivenbaum/test262

@@ -64,6 +64,7 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
 
     // Reset for each pass.
     Masm _ = null!;
+    bool _longJumps;
     Val?[] _regs = new Val?[32];
     uint _locked, _temps;
     int _pos, _slots, _outgoing;
@@ -102,7 +103,8 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
         };
         for (int pass = 0; ; pass++)
         {
-            Generate();
+            try { Generate(); }
+            catch (V8Sharp.Codegen.X64.JumpTooFarException) when (!_longJumps) { _longJumps = _again = true; }
             if (!_again) break;
             if (pass == 20) throw Unsupported("no allocation after 20 passes");
         }
@@ -534,6 +536,7 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
     void Generate()
     {
         _ = new Masm();
+        _.A.LongJumps = _longJumps;
         _notes.Clear();
         _again = false;
         _slots = 0; _outgoing = Masm.ShadowSpace; Array.Fill(_saveSlots, -1);

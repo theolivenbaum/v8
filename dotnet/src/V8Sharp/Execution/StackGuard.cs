@@ -107,6 +107,20 @@ public sealed class StackGuard(Isolate isolate)
         if (Volatile.Read(ref _interruptFlags) != 0) Volatile.Write(ref _isolate.RegisterStackInterruptLimit, 0);
     }
 
+    /// <summary>Clears the part of the stack that the next calls will use. (The managed engine has no use for it.)</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    public static void ClearUnusedStack()
+    {
+#if V8SHARP_NATIVE_HEAP
+        Span<byte> below = stackalloc byte[64 << 10];
+        below.Clear();
+        GC.KeepAlive(below[^1] == 0 ? null : s_dummy);
+#endif
+    }
+#if V8SHARP_NATIVE_HEAP
+    static readonly object s_dummy = new();
+#endif
+
     /// <summary>Monitor.Wait, during which another thread can collect garbage (V8: a ParkedScope).</summary>
     public static void WaitFor(object monitor, int milliseconds = Timeout.Infinite)
     {

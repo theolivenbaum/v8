@@ -29,6 +29,29 @@ public class TemporalEngineTest
         Assert.Equal(new IsoDate(275760, 9, 13), IsoCalendar.FromEpochDays(100_000_000));
     }
 
+    [Theory]
+    [InlineData("America/New_York", -3_000_000_000, -17762)]   // local mean time
+    [InlineData("america/new_york", -14_182_980, -14400)]      // 1969-07-20, daylight saving time
+    [InlineData("America/Santiago", 5_668_228_800, -14400)]    // 2149-08-14, from the rule
+    [InlineData("Australia/Lord_Howe", 5_680_000_000, 39600)]  // half an hour of daylight saving time
+    [InlineData("Europe/Dublin", 15_000_000_000, 3600)]        // negative daylight saving time
+    [InlineData("Asia/Kolkata", 0, 19800)]
+    [InlineData("Etc/GMT+5", 0, -18000)]
+    public void NamedTimeZoneOffsets(string name, long epochSeconds, long offset)
+    {
+        TimeZone zone = TimeZone.GetAvailableNamed(name)!;
+        Assert.Equal(name, zone.Identifier, ignoreCase: true);
+        Assert.Equal(offset * 1_000_000_000, zone.GetOffsetNanosecondsFor((Int128)epochSeconds * 1_000_000_000));
+    }
+
+    [Fact]
+    public void UnknownTimeZones()
+    {
+        Assert.Null(TimeZone.GetAvailableNamed("Nope/Zone"));
+        Assert.Null(TimeZone.GetAvailableNamed("America"));
+        Assert.Equal("Etc/UTC", TimeZone.GetAvailableNamed("etc/utc")!.Identifier);
+    }
+
     [Fact]
     public void WeekOfYear()
     {

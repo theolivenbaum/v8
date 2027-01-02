@@ -67,6 +67,9 @@ public static class GCExtension
     {
         public void Run(Isolate isolate)
         {
+            // V8 runs this task without looking at the stack (EmbedderStackState::kNoHeapPointers). The native heap's
+            // collector always does, so what earlier calls left below this frame goes first.
+            StackGuard.ClearUnusedStack();
             isolate.CollectGarbage();
             using (isolate.EnterContext(context))
             {

@@ -20,6 +20,10 @@
     <ProjectReference Include="../../src/V8Sharp.Codegen/V8Sharp.Codegen.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Temporal/tzdata.bin" LogicalName="tzdata.bin" />
+  </ItemGroup>
+
   <!-- The dispatch loop a second time, as StartupLoop (InterpreterLoop.cs). -->
   <Target Name="GenerateStartupLoop" BeforeTargets="CoreCompile" Inputs="Interpreter/InterpreterLoop.cs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)StartupLoop.cs">
     <WriteLinesToFile File="$(IntermediateOutputPath)StartupLoop.cs" Overwrite="true"
