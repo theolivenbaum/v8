@@ -92,7 +92,7 @@ jobs:
           # (Two tests take longer than the usual limit there: regress-crbug-808192, which V8 marks as slow, and
           # regress-1236560, where .NET takes long to unwind a deep stack.)
           - { name: macos-x64, rid: osx-x64, os: macos-15-intel, options: --timeout 240 }
-          - { name: macos-arm64, rid: osx-arm64, os: macos-latest }
+          - { name: macos-arm64, rid: osx-arm64, os: macos-15 }
     name: conformance ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
