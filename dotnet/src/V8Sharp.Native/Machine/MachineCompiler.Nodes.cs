@@ -97,7 +97,7 @@ sealed unsafe partial class MachineCompiler
     Arg Word(HeapObject o) => Constant(o);
 
     static readonly Dictionary<string, HelperStub> s_helpers = [];
-    static HelperStub Helper(string name) { lock (s_helpers) return s_helpers.TryGetValue(name, out HelperStub s) ? s : s_helpers[name] = Helpers.Maglev(name); }
+    static HelperStub Helper(string name) { lock (s_helpers) return s_helpers.TryGetValue(name, out HelperStub s) ? s : s_helpers[name] = Machine.WithFront(name, Helpers.Maglev(name)); }
 
     /// <summary>The registers C# functions change (the rest are saved by them).</summary>
     static bool IsVolatile(int r) => r is not (3 or 12 or 15);

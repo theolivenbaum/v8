@@ -10,7 +10,18 @@ namespace V8Sharp.Machine;
 
 public static unsafe partial class Machine
 {
-    static readonly Dictionary<nint, nint> s_withLoads = [];
+    static readonly Dictionary<nint, nint> s_withLoads = [], s_fronts = [];
+
+    /// <summary>The helper with its common case in machine code (<see cref="FrontStubs"/>).</summary>
+    public static HelperStub WithFront(string name, HelperStub stub)
+    {
+        if (stub.Address == 0) return stub;
+        lock (s_fronts)
+        {
+            if (!s_fronts.TryGetValue(stub.Address, out nint front)) s_fronts[stub.Address] = front = FrontStubs.Generate(name, stub.Address);
+            return front == 0 ? stub : stub with { Address = front };
+        }
+    }
 
     /// <summary>The entry for a helper that loads a named property: it looks in the isolate's table of loads first.</summary>
     public static HelperStub WithLoads(System.Reflection.MethodInfo method, HelperStub stub)
@@ -30,7 +41,7 @@ public static unsafe partial class Machine
             }
         bool keyed = method.Name == nameof(Baseline.BaselineBuiltins.GetKeyedPropertySlow);
         bool named = method.Name == nameof(Baseline.BaselineBuiltins.GetNamedPropertySlow);
-        if (stub.Address == 0 || !keyed && !named && method.Name != nameof(Maglev.MaglevBuiltins.LoadICMegamorphic)) return stub;
+        if (stub.Address == 0 || !keyed && !named && method.Name != nameof(Maglev.MaglevBuiltins.LoadICMegamorphic)) return WithFront(method.Name, stub);
         lock (s_withLoads)
         {
             if (!s_withLoads.TryGetValue(stub.Address, out nint address)) s_withLoads[stub.Address] = address = GenerateLoad(stub.Address, keyed, keyed || named ? 4 : 5);

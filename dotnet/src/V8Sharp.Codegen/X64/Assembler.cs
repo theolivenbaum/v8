@@ -104,8 +104,47 @@ public sealed class Assembler
         if (rex != 0x40 || (byteRegs && ((reg is >= 4 and <= 7) || (rm is >= 4 and <= 7)))) Emit(rex);
     }
 
+    /// <summary>
+    /// Whether the floating-point instructions are encoded for AVX (V8's AvxMacro). .NET's code uses AVX where the
+    /// processor has it, and on many processors an SSE instruction after it, or AVX after SSE, waits dozens of
+    /// cycles while the upper halves of the registers are saved or restored.
+    /// </summary>
+    public bool Avx { get; init; } = System.Runtime.Intrinsics.X86.Avx.IsSupported;
+
+    /// <summary>The VEX prefix, in the place of the mandatory prefix, REX, and the first opcode bytes.</summary>
+    void EmitVex(int prefix, bool w, int reg, int index, int rm, ReadOnlySpan<byte> op, int source)
+    {
+        int map = op[1] == 0x3A ? 3 : 1, pp = prefix switch { 0x66 => 1, 0xF3 => 2, _ => 3 };
+        // The instructions with a third operand take the upper half of the result from it, and arithmetic its first value.
+        int vvvv = (map == 3 ? 0x51 : op[1]) switch
+        {
+            0x58 or 0x5C or 0x59 or 0x5E or 0x57 or 0x54 or 0x2A or 0x67 => reg,
+            0x51 or 0x5A => source >= 0 ? source : reg,
+            _ => 0,
+        };
+        int last = (~vvvv & 15) << 3 | pp;
+        if (map == 1 && !w && index < 8 && rm < 8)
+        {
+            Emit(0xC5);
+            Emit((reg < 8 ? 0x80 : 0) | last);
+        }
+        else
+        {
+            Emit(0xC4);
+            Emit((reg < 8 ? 0x80 : 0) | (index < 8 ? 0x40 : 0) | (rm < 8 ? 0x20 : 0) | map);
+            Emit((w ? 0x80 : 0) | last);
+        }
+        Emit(op[^1]);
+    }
+
     void EmitRR(int prefix, bool w, int reg, int rm, bool byteRegs, ReadOnlySpan<byte> op)
     {
+        if (Avx && prefix != 0 && op[0] == 0x0F)
+        {
+            EmitVex(prefix, w, reg, 0, rm, op, rm);
+            Emit(0xC0 | (reg & 7) << 3 | (rm & 7));
+            return;
+        }
         if (prefix != 0) Emit(prefix);
         EmitRex(w, reg, 0, rm, byteRegs);
         foreach (byte b in op) Emit(b);
@@ -114,10 +153,14 @@ public sealed class Assembler
 
     void EmitRM(int prefix, bool w, int reg, Operand m, ReadOnlySpan<byte> op, bool byteRegs = false)
     {
-        if (prefix != 0) Emit(prefix);
         int idx = m.Index == Register.no_reg ? 0 : (int)m.Index;
-        EmitRex(w, reg, idx, (int)m.Base, byteRegs);
-        foreach (byte b in op) Emit(b);
+        if (Avx && prefix != 0 && op[0] == 0x0F) EmitVex(prefix, w, reg, idx, (int)m.Base, op, -1);
+        else
+        {
+            if (prefix != 0) Emit(prefix);
+            EmitRex(w, reg, idx, (int)m.Base, byteRegs);
+            foreach (byte b in op) Emit(b);
+        }
         int bas = (int)m.Base & 7;
         int mod = m.Disp == 0 && bas != 5 ? 0 : m.Disp is >= -128 and <= 127 ? 1 : 2;
         if (m.Index == Register.no_reg && bas != 4)

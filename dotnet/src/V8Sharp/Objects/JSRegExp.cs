@@ -8,6 +8,7 @@
 // strings V8 keeps in the trusted RegExpData object.
 using System.Buffers;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using V8Sharp.RegExp;
 
 namespace V8Sharp.Objects;
@@ -99,9 +100,18 @@ public sealed class RegExpMatchInfo : HeapObject
 {
     public const int kMinCapacity = 2;
 
+#if V8SHARP_NATIVE_HEAP
+    // (An array of the heap, which machine code writes to; its elements are ints.)
+    CharPair[] _captures;
+    ref int At(int index) => ref Unsafe.As<CharPair, int>(ref _captures[index]);
+
+    RegExpMatchInfo(int capacity) : base(InstanceType.RegExpMatchInfoType) => _captures = new CharPair[capacity];
+#else
     int[] _captures;
+    ref int At(int index) => ref _captures[index];
 
     RegExpMatchInfo(int capacity) : base(InstanceType.RegExpMatchInfoType) => _captures = new int[capacity];
+#endif
 
     /// <summary>RegExpMatchInfo::number_of_capture_registers.</summary>
     public int NumberOfCaptureRegisters;
@@ -115,13 +125,13 @@ public sealed class RegExpMatchInfo : HeapObject
     public int Capacity => _captures.Length;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Capture(int index) => _captures[index];
+    public int Capture(int index) => At(index);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void SetCapture(int index, int value) => _captures[index] = value;
+    public void SetCapture(int index, int value) => At(index) = value;
 
     /// <summary>The capture registers, NumberOfCaptureRegisters long.</summary>
-    public ReadOnlySpan<int> Captures => _captures.AsSpan(0, NumberOfCaptureRegisters);
+    public ReadOnlySpan<int> Captures => MemoryMarshal.CreateReadOnlySpan(ref At(0), NumberOfCaptureRegisters);
 
     public static int CaptureStartIndex(int captureIndex) => captureIndex * 2;
     public static int CaptureEndIndex(int captureIndex) => captureIndex * 2 + 1;
@@ -143,7 +153,8 @@ public sealed class RegExpMatchInfo : HeapObject
         int requiredCapacity = JSRegExp.RegistersForCaptureCount(captureCount);
         if (requiredCapacity > matchInfo._captures.Length)
         {
-            Array.Resize(ref matchInfo._captures, requiredCapacity);
+            // (The captures of the last match are written next: none to copy.)
+            matchInfo._captures = new RegExpMatchInfo(requiredCapacity)._captures;
         }
         matchInfo.NumberOfCaptureRegisters = requiredCapacity;
         return matchInfo;

@@ -93,48 +93,30 @@ what they need from `LookupIterator` and `Elements`.
 - **Stop or rethink if** more than one line in ten had to change by hand, or those built-ins are slower
   than today.
 
-**Result so far: the whole engine is translated and runs.** Instead of three built-ins,
+**Result: passed, by a different route.** Instead of three built-ins,
 `tools/V8Sharp.NativeTranslator` turns all of `src/V8Sharp` and the shell into code for the native heap, using
 the compiler's own type information. Heap classes become 32-bit references with generated layouts,
-constructors, type numbers and dispatch. The only hand-written runtime is `src/V8Sharp.Native/Ref.cs`.
+constructors, type numbers and dispatch. The runtime under it (heap, collector, arrays, values) is written by
+hand in `src/V8Sharp.Native`.
 
-- **Hand work:** 195,000 lines translate without a compile error. Three small edits in the engine's source
-  were needed; the first estimate was 0.75% of the lines.
-- **mjsunit with `--jitless`:** 8,272 of 8,845 as expected. 70 tests fail that pass in the default configuration.
-  41 of them fail on today's engine with `--jitless` too, 28 need a collector (weak references,
-  `gc()`), and `wasm/atomics64-stress` fails on some runs (not explained yet).
-- **Speed, interpreter only, against today's** (ms, two runs each, nine small loops):
-
-| | today | translated |
-|---|---|---|
-| integer loop | 109, 97 | 231, 227 |
-| allocate objects | 27, 27 | 29, 26 |
-| read fields | 43, 39 | 119, 113 |
-| calls | 44, 43 | 109, 103 |
-| array push and read | 53, 59 | 74, 83 |
-| sort with a comparator | 31, 28 | 39, 39 |
-| build a string | 24, 19 | 38, 39 |
-| split, map, join | 10, 10 | 17, 17 |
-| JSON round trip | 9, 10 | 13, 12 |
-
-**Still open in stage 0**
-
-1. Speed. Values still take 16 bytes, and arrays and strings are still .NET objects reached through a table
-   (about 80 fields). Why the plain integer loop is 2.2x slower is not known; it touches neither.
-2. The collector. Nothing is freed: a process stops at 2.5 GB. Needs the arrays of values in native memory,
-   roots for statics and for C# objects that hold values, and then the stress runs.
-3. test262 and the unit tests have not run on the translated engine.
+- **Hand work:** 195,000 lines translate without a compile error, with a handful of edits in the engine's source.
+- **Values** are 32 bits; arrays, strings and objects are in the native heap.
+- **Collector:** mark-sweep, non-moving, with conservative stack scanning. Marking and sweeping run on up to four
+  threads. Roots in C# (statics, fields, lambdas) are found through generated tracing code and reflection.
+- **Speed** of the interpreter is about today's (estimate: 1.03x on Octane, not yet one full run).
 
 To build and test it: `tools/V8Sharp.NativeTranslator/build-native.sh`, then
-`dotnet build -c Release tools/V8Sharp.TestRunner.Native -o <dir>` and run it with `--extra-flags --jitless` and
+`dotnet build -c Release tools/V8Sharp.TestRunner.Native -o <dir>` and run it with
 `V8SHARP_TESTS_PER_WORKER=25`.
 
-**Consequence for stage 1.** Editing the engine by hand would be slower and less safe than translating it:
+### Stage 1: make the engine independent of the representation
+
+**Replaced by the translator.** Editing the engine by hand would be slower and less safe than translating it:
 with structs, `ReferenceEquals(a, b)` is always false and `x is { } y` always true, without an error.
 So the second layer is generated from the engine's source at build time. The engine's source changes
-only where the translator has no rule, and today's engine keeps compiling from the same files.
-
-### Stage 1: make the engine independent of the representation
+only where the translator has no rule, and today's engine keeps compiling from the same files. The analyzer's
+job (values the collector cannot see) is done by the translator, which generates the tracing for every type
+that can hold a value, and by the stress runs. The original text follows.
 
 In the engine itself, with today's objects underneath. Factories instead of `new`, conversions instead of
 casts, instance-type switches instead of virtual calls, no value-holding fields outside traced types. The

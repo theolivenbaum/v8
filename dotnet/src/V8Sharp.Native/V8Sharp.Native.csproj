@@ -24,6 +24,8 @@
     <SuppressAotAnalysisWarnings>true</SuppressAotAnalysisWarnings>
   </PropertyGroup>
   <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <!-- How often each block of the engine runs, recorded on six programs (profile.sh). -->
+    <MibcFile Include="$(MSBuildThisFileDirectory)engine.mibc" Condition="'$(EngineProfile)' != 'false' and Exists('$(MSBuildThisFileDirectory)engine.mibc')" />
     <TrimmerRootAssembly Include="V8Sharp;V8Sharp.Base;V8Sharp.Parsing;V8Sharp.RegExp;V8Sharp.Wasm;V8Sharp.Codegen;System.Collections" />
   </ItemGroup>
   <ItemGroup>

@@ -145,7 +145,7 @@ static class Skeleton
         }
         b.Append("} }\n");
         // What machine code needs to know: type numbers, sizes and field offsets, as Class_Field (a slot number for a .NET reference).
-        b.Append("/// <summary>The layout of the heap classes, for the code generators.</summary>\npublic static class Layout {\n");
+        b.Append("/// <summary>The layout of the heap classes, for the code generators. A field that holds a .NET object is a _handle (Ref.SlotOf), not an address.</summary>\npublic static class Layout {\n");
         static string Flat(INamedTypeSymbol t) => (t.ContainingType is { } c ? Flat(c) + "_" : "") + t.Name;
         foreach (var x in heap)
         {
@@ -154,7 +154,7 @@ static class Skeleton
             b.Append($"public const int {name}__Type = {first}, {name}__Last = {last}, {name}__Size = {e.SizeOf(x)};\n");
             for (INamedTypeSymbol? y = x; y is not null && e.IsHeapType(y); y = y.BaseType)
                 foreach (var (m, _) in e.Fields(y))
-                    if (SymbolEqualityComparer.Default.Equals(y, x) || !x.GetMembers(m.Name).Any()) b.Append($"public const int {name}_{m.Name} = {e.SlotOf(m).Offset};\n");
+                    if (SymbolEqualityComparer.Default.Equals(y, x) || !x.GetMembers(m.Name).Any()) b.Append($"public const int {name}_{m.Name}{(e.SlotOf(m).Managed ? "_handle" : "")} = {e.SlotOf(m).Offset};\n");
         }
         b.Append("} }\n");
     }

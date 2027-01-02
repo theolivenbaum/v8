@@ -618,7 +618,7 @@ public sealed class FeedbackCell : HeapObject
     public static readonly FeedbackCell ManyClosuresCell = new() { _closures = kManyClosures };
 
     // The cell's map in V8: no_closures_cell, one_closure_cell, many_closures_cell.
-    const byte kManyClosures = 2;
+    internal const byte kManyClosures = 2;
     byte _closures;
 
     /// <summary>The cell's map is one_closure_cell_map: a single closure was created with it.</summary>

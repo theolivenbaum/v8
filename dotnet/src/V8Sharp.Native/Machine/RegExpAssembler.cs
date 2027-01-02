@@ -410,9 +410,11 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         if (m->RegExpMap == regexp.Map.Ptr && m->RegExpMatchInfo == RegExpMatchInfo.Get(isolate).Ptr) return;
         var prototype = new JSObject { Ptr = regexp.Map.Prototype.Ptr };
         uint exec = context.Slots[(int)Context.Field.REGEXP_EXEC_FUNCTION_INDEX]._v, fields = Ref.At<uint>(prototype.Ptr, Layout.JSObject__fields);
-        for (int i = 0, n = Ref.At<int>(fields, 4); i < n; i++)
+        // (In the object itself or in its array of fields.)
+        int inObject = prototype.Map.HasInObjectSlots ? prototype.Map.GetInObjectProperties() : 0;
+        for (int i = -inObject, n = fields == 0 ? 0 : Ref.At<int>(fields, 4); i < n; i++)
         {
-            uint at = fields + 8 + 4 * (uint)i;
+            uint at = i < 0 ? prototype.Ptr + Layout.JSObject__Size + 4 * (uint)(i + inObject) : fields + 8 + 4 * (uint)i;
             if (Ref.At<uint>(at, 0) != exec) continue;
             m->RegExpPrototype = prototype.Ptr;
             m->RegExpPrototypeMap = prototype.Map.Ptr;

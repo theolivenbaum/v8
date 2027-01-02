@@ -98,6 +98,10 @@ public class AssemblerX64Test
         (a => a.Cvttsd2si(r8, xmm2), "cvttsd2si r8d,xmm2"),
         (a => a.Cvttsd2siq(rax, xmm13), "cvttsd2si rax,xmm13"),
         (a => a.Roundsd(xmm1, xmm2, Assembler.RoundingMode.kRoundDown), "roundsd xmm1,xmm2,0x9"),
+        (a => a.Packuswb(xmm9, xmm2), "packuswb xmm9,xmm2"),
+        (a => a.Andpd(xmm2, xmm12), "andpd  xmm2,xmm12"),
+        (a => a.Movupd(new Operand(r9, 16, r10, ScaleFactor.times_1), xmm1), "movupd XMMWORD PTR [r9+r10*1+0x10],xmm1"),
+        (a => a.Mulsd(xmm10, new Operand(r14, 8, rax, ScaleFactor.times_1)), "mulsd  xmm10,QWORD PTR [r14+rax*1+0x8]"),
         (a => a.Jmp(rax), "jmp    rax"),
         (a => a.Fld_d(new Operand(rbx, 64)), "fld    QWORD PTR [rbx+0x40]"),
         (a => a.Fstp_d(new Operand(rbx, 72)), "fstp   QWORD PTR [rbx+0x48]"),
@@ -130,10 +134,25 @@ public class AssemblerX64Test
         }
     }
 
-    [Fact]
-    public void EncodingMatchesObjdump()
+    /// <summary>The AVX form of an SSE instruction's text: a v, and the third operand of those that have one.</summary>
+    static string AvxForm(string sse)
     {
-        var a = new Assembler();
+        string[] p = sse.Split(' ', 2, StringSplitOptions.TrimEntries);
+        if (p.Length < 2 || !p[1].Contains("xmm") || p[0].StartsWith('v')) return sse;
+        string[] o = p[1].Split(',');
+        string? third = p[0] switch
+        {
+            "addsd" or "subsd" or "mulsd" or "divsd" or "xorpd" or "andpd" or "cvtsi2sd" or "packuswb" => o[0],
+            "sqrtsd" or "cvtss2sd" or "cvtsd2ss" or "roundsd" => o[1],
+            _ => null,
+        };
+        return $"v{p[0]} {(third is null ? p[1] : $"{o[0]},{third},{string.Join(",", o[1..])}")}";
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public void EncodingMatchesObjdump(bool avx)
+    {
+        var a = new Assembler { Avx = avx };
         var starts = new List<int>();
         foreach ((Action<Assembler> emit, string _) in s_forms)
         {
@@ -154,7 +173,8 @@ public class AssemblerX64Test
         for (int i = 0; i < s_forms.Length; i++)
         {
             Assert.True(byOffset.TryGetValue(starts[i], out string? text), $"no instruction at {starts[i]:x} for {s_forms[i].Expected}");
-            Assert.Equal(s_forms[i].Expected, text);
+            if (avx) Assert.Equal(AvxForm(s_forms[i].Expected), string.Join(" ", text!.Split(' ', StringSplitOptions.RemoveEmptyEntries)) is var t && t.StartsWith('v') ? t : text);
+            else Assert.Equal(s_forms[i].Expected, text);
         }
     }
 
