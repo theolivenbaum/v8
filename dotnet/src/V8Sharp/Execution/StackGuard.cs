@@ -107,6 +107,26 @@ public sealed class StackGuard(Isolate isolate)
         if (Volatile.Read(ref _interruptFlags) != 0) Volatile.Write(ref _isolate.RegisterStackInterruptLimit, 0);
     }
 
+    /// <summary>Monitor.Wait, during which another thread can collect garbage (V8: a ParkedScope).</summary>
+    public static void WaitFor(object monitor, int milliseconds = Timeout.Infinite)
+    {
+#if V8SHARP_NATIVE_HEAP
+        Ref.Wait(() => Monitor.Wait(monitor, milliseconds));
+#else
+        Monitor.Wait(monitor, milliseconds);
+#endif
+    }
+
+    /// <summary>Thread.Join, likewise.</summary>
+    public static void WaitFor(Thread thread)
+    {
+#if V8SHARP_NATIVE_HEAP
+        Ref.Wait(thread.Join);
+#else
+        thread.Join();
+#endif
+    }
+
     public bool CheckTerminateExecution() => CheckInterrupt(InterruptFlag.TERMINATE_EXECUTION);
     public void RequestTerminateExecution() => RequestInterrupt(InterruptFlag.TERMINATE_EXECUTION);
     public void ClearTerminateExecution() => ClearInterrupt(InterruptFlag.TERMINATE_EXECUTION);
@@ -126,6 +146,9 @@ public sealed class StackGuard(Isolate isolate)
     {
         int flags = Interlocked.Exchange(ref _interruptFlags, 0);
         SyncInterruptLimit();
+#if V8SHARP_NATIVE_HEAP
+        if ((flags & (int)InterruptFlag.GLOBAL_SAFEPOINT) != 0) Ref.Safepoint();
+#endif
         if ((flags & (int)InterruptFlag.TERMINATE_EXECUTION) != 0)
         {
             return _isolate.TerminateExecution();

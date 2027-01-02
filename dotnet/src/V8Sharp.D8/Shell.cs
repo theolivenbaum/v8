@@ -30,7 +30,8 @@ public sealed class Shell
     public static int Run(string[] args)
     {
         FlagList flags = FlagList.Default.Clone();
-        var sources = new List<(string Kind, string Value)>();
+        var groups = new List<List<(string Kind, string Value)>> { new() };
+        List<(string Kind, string Value)> sources = groups[0];
         bool bundle = false;
         bool enableTracing = false;
         string? traceConfig = null;
@@ -49,6 +50,11 @@ public sealed class Shell
             {
                 // Treat the next file as a JSON file.
                 sources.Add(("json", args[++i]));
+            }
+            else if (arg == "--isolate")
+            {
+                // The sources from here on run in an isolate and on a thread of their own.
+                if (sources.Count > 0) groups.Add(sources = []);
             }
             else if (arg == "--bundle")
             {
@@ -82,6 +88,24 @@ public sealed class Shell
             }
         }
 
+        // SourceGroup::StartExecuteInThread for every group but the first, which
+        // runs on this thread (Shell::RunMain).
+        var results = new int[groups.Count];
+        var threads = new List<Thread>();
+        for (int i = 1; i < groups.Count; i++)
+        {
+            int group = i;
+            var thread = new Thread(() => results[group] = RunIsolate(flags.Clone(), groups[group], bundle, enableTracing, traceConfig), 256 * 1024 * 1024);
+            threads.Add(thread);
+            thread.Start();
+        }
+        results[0] = RunIsolate(flags, groups[0], bundle, enableTracing, traceConfig);
+        foreach (Thread thread in threads) StackGuard.WaitFor(thread);
+        return Array.Find(results, static r => r != 0);
+    }
+
+    static int RunIsolate(FlagList flags, List<(string Kind, string Value)> sources, bool bundle, bool enableTracing, string? traceConfig)
+    {
         Isolate isolate = Isolate.New(flags);
         using (isolate.Enter())
         {

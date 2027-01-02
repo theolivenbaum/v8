@@ -169,6 +169,7 @@ public sealed partial class Isolate
         RegisterStack = GC.AllocateArray<JSValue>(Math.Min(kRegisterStackSize, RegisterStackLimit + 1024), pinned: true);
 #if V8SHARP_NATIVE_HEAP
         Ref.Enable();
+        Ref.AddStackGuard(StackGuard);
         // (What returned frames left above the top is garbage.)
         Ref.AddRegisterStack(RegisterStack, () => Math.Max(RegisterStackTop, Maglev.MachineHooks.RegisterTop?.Invoke(this) ?? 0));
 #endif

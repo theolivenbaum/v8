@@ -8,3 +8,4 @@ small-operations.js 162132800
 stores.js 1576498743
 holders.js 3636466548
 interrupts.js 2886537225
+closures.js 175757651

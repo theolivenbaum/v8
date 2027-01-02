@@ -9,8 +9,9 @@
 // hands to Track where they are made. A .NET object is read as raw words, so
 // a word that looks like a reference keeps the object it points into.
 //
-// Simplified against V8: one generation, stop-the-world, and a collection runs
-// only while a single thread has used the heap.
+// Simplified against V8: one generation, stop-the-world. Threads stop where they
+// allocate, at interrupt checks and in Wait (V8's safepoints, src/heap/safepoint.cc);
+// one that does none of these for a while makes the collector give up for now.
 using System.Collections;
 using System.Numerics;
 using System.Reflection;
@@ -56,9 +57,7 @@ public static unsafe partial class Ref
     /// <summary>A thread's allocation area. (In a class without a static constructor, so that reaching it is a load or two.)</summary>
     struct Area { public uint Top, End; [ThreadStatic] public static Area Current; }
     [ThreadStatic] static uint t_open;                      // the number of this thread's area in s_open, or 0
-    static readonly List<WeakReference<Thread>> s_threads = [];
     [ThreadStatic] static bool t_known;
-    [ThreadStatic] static nint t_stackBase;
 
     /// <summary>How many collections have run.</summary>
     public static int Collections { get; private set; }
@@ -86,6 +85,7 @@ public static unsafe partial class Ref
     {
         size = (size + 7) & ~7;
         if (!t_known) EnterThread();
+        if (s_stopping) Safepoint();
         if (s_stress > 0 ? ++s_stressCount % s_stress == 0 : s_allocated > s_limit) Collect();
         else if (IsFull(1)) Collect();
         if (size > kMaxRegular) return AllocateLarge(type, size);
@@ -131,6 +131,7 @@ public static unsafe partial class Ref
     internal static uint AllocateInArea(int size, ref uint top, ref uint end, ref uint open)
     {
         if (!t_known) EnterThread();
+        if (s_stopping) Safepoint();
         if (s_stress > 0 ? ++s_stressCount % s_stress == 0 : s_allocated > s_limit || IsFull(1)) Collect();
         lock (s_lock)
         {
@@ -235,6 +236,7 @@ public static unsafe partial class Ref
     static uint AllocateLarge(uint type, long size)
     {
         if (!t_known) EnterThread();
+        if (s_stopping) Safepoint();
         int n = (int)((size + kPageSize - 1) >> kPageBits);
         if (s_allocated > s_limit || IsFull(n)) Collect();
         lock (s_lock)
@@ -251,13 +253,15 @@ public static unsafe partial class Ref
 
     static void EnterThread()
     {
+        // (A compiler thread holds references only while it compiles, and no collection runs then.)
+        if (t_compiling) return;
         t_known = true;
         Platform.GetStackBounds(out _, out byte* high);
-        t_stackBase = (nint)high;
-        lock (s_lock)
+        t_thread = new(Thread.CurrentThread) { StackBase = (nint)high };
+        lock (s_threads)
         {
-            // (A compiler thread holds references only while it compiles, and no collection runs then.)
-            if (!t_compiling) s_threads.Add(new(Thread.CurrentThread));
+            while (s_stopping) Monitor.Wait(s_threads);
+            s_threads.Add(t_thread);
         }
     }
 
@@ -333,13 +337,13 @@ public static unsafe partial class Ref
     public static void AddRegisterStack<T>(HeapArray<T> a, Func<int> used) where T : unmanaged { lock (s_new) s_registerStacks.Add((a.Ptr, used)); }
 
     /// <summary>Holds collections off: code that keeps references in objects nobody tracks (the parser's tree).</summary>
-    public static int s_noCollection = 1;                   // (until the first isolate: static initializers depend on each other)
-    static int s_enabled;
-    public static void Enable() { if (!t_known) EnterThread(); if (Interlocked.Exchange(ref s_enabled, 1) == 0) { FindStatics(); Interlocked.Decrement(ref s_noCollection); } }
+    [ThreadStatic] static int t_noCollection;
+    static int s_enabled;                                   // (by the first isolate: static initializers depend on each other)
+    public static void Enable() { if (!t_known) EnterThread(); if (Interlocked.Exchange(ref s_enabled, 1) == 0) FindStatics(); }
     public readonly struct NoCollectionScope : IDisposable
     {
-        public NoCollectionScope() => Interlocked.Increment(ref s_noCollection);
-        public void Dispose() => Interlocked.Decrement(ref s_noCollection);
+        public NoCollectionScope() => t_noCollection++;
+        public void Dispose() => t_noCollection--;
     }
 
     // ---- Collection ------------------------------------------------------------------------------------
@@ -347,26 +351,133 @@ public static unsafe partial class Ref
     static readonly Stack<uint> s_work = new();
     static ulong* s_starts, s_marks;                        // a bit per 8 bytes: an object starts there, and was reached
     static readonly int[] s_startsEpoch = new int[kPages], s_pageMarked = new int[kPages]; // the collection that last built the bits, or marked something there
-    static FieldInfo[]? s_statics;
+    static FieldInfo[]? s_statics, s_threadStatics;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool Collect()
     {
         if (t_compiling) return false;
         if (!t_known) EnterThread();
-        if (s_noCollection != 0) return false;
-        lock (s_lock)
-        {
-            s_threads.RemoveAll(static t => !t.TryGetTarget(out Thread? x) || !x.IsAlive);
-            if (s_threads.Count > 1) return false;
-        }
+        if (s_statics is null || t_noCollection != 0) return false;
+        if (!StopThreads()) return false;
         lock (s_compilers)
         {
             s_collecting = true;
             while (s_compiling > 0) Monitor.Wait(s_compilers);
         }
-        try { Collecting(); } finally { lock (s_compilers) { s_collecting = false; Monitor.PulseAll(s_compilers); } }
+        try { Collecting(); } finally
+        {
+            lock (s_compilers) { s_collecting = false; Monitor.PulseAll(s_compilers); }
+            ResumeThreads();
+        }
         return true;
+    }
+
+    // ---- Threads ---------------------------------------------------------------------------------------
+
+    /// <summary>A thread that uses the heap.</summary>
+    sealed class HeapThread(Thread thread)
+    {
+        public readonly WeakReference<Thread> Thread = new(thread);
+        public nint StackBase;
+        /// <summary>Where its stack ends while it is stopped or waits; else 0.</summary>
+        public nint Top;
+        /// <summary>It did not stop in time; nobody waits for it until it reaches a safepoint again.</summary>
+        public bool Busy;
+        public object?[]? Locals;
+        public int LocalCount;
+        /// <summary>The values of its [ThreadStatic] fields, which other threads cannot read.</summary>
+        public object?[] Statics = [];
+    }
+    static readonly List<HeapThread> s_threads = [];
+    [ThreadStatic] static HeapThread? t_thread;
+    static volatile bool s_stopping;
+    static readonly List<WeakReference<StackGuard>> s_guards = [];
+
+    /// <summary>An isolate whose JavaScript is interrupted when its thread has to stop.</summary>
+    public static void AddStackGuard(StackGuard g) { lock (s_threads) { s_guards.RemoveAll(static x => !x.TryGetTarget(out _)); s_guards.Add(new(g)); } }
+
+    /// <summary>Waits until the other threads stand still. False if another one collected meanwhile, or if one does not stop.</summary>
+    static bool StopThreads()
+    {
+        if (s_stopping) { Safepoint(); return false; }
+        lock (s_threads)
+        {
+            if (s_stopping) goto other;
+            s_threads.RemoveAll(static t => !t.Thread.TryGetTarget(out Thread? x) || !x.IsAlive);
+            if (s_threads.Count == 1) { s_stopping = true; return true; }
+            if (s_threads.Exists(static t => t.Busy)) { GiveUp(); return false; }
+            s_stopping = true;
+            foreach (WeakReference<StackGuard> w in s_guards) if (w.TryGetTarget(out StackGuard? g)) g.RequestInterrupt(StackGuard.InterruptFlag.GLOBAL_SAFEPOINT);
+            long deadline = Environment.TickCount64 + kPatience;
+            while (s_threads.Exists(static t => t.Top == 0 && t != t_thread))
+            {
+                long left = deadline - Environment.TickCount64;
+                if (left > 0) { Monitor.Wait(s_threads, (int)left); continue; }
+                foreach (HeapThread t in s_threads) t.Busy = t.Top == 0 && t != t_thread;
+                if (s_trace) Console.Error.WriteLine($"[gc: {s_threads.Count(static t => t.Busy)} of {s_threads.Count} threads do not stop]");
+                s_stopping = false;
+                Monitor.PulseAll(s_threads);
+                GiveUp();
+                return false;
+            }
+            return true;
+        }
+    other:
+        Safepoint();
+        return false;
+        static void GiveUp() => s_limit = Volatile.Read(ref s_allocated) + kMinLimit;
+    }
+    const int kPatience = 250;                              // ms
+
+    static void ResumeThreads() { lock (s_threads) { s_stopping = false; Monitor.PulseAll(s_threads); } }
+
+    /// <summary>Stops here while another thread collects.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Safepoint()
+    {
+        // (A compiler thread is waited for by itself. The parser's tree is not traced: a little later.)
+        if (t_compiling || t_noCollection != 0 || t_thread is null) return;
+        if (!s_stopping) { t_thread.Busy = false; return; }
+        Wait(static () => { });
+    }
+
+    [ThreadStatic] static Action? t_wait;
+    [ThreadStatic] static System.Runtime.ExceptionServices.ExceptionDispatchInfo? t_failure;
+
+    /// <summary>Runs something that may block and does not use the heap (V8's ParkedScope): collections do not wait for it.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Wait(Action blocking)
+    {
+        if (!t_known) EnterThread();
+        if (t_thread is null || t_thread.Top != 0 || t_noCollection != 0) { blocking(); return; }
+        t_wait = blocking;
+        Platform.IterateStack(&Waiting);
+        if (t_failure is { } failure) { t_failure = null; failure.Throw(); }
+    }
+
+    [UnmanagedCallersOnly]
+    static void Waiting(nint sp)
+    {
+        HeapThread me = t_thread!;
+        Action blocking = t_wait!;
+        t_wait = null;
+        // (The statics first: reading them makes boxes.)
+        object?[] statics = s_threadStatics is { Length: > 0 } fields ? Array.ConvertAll(fields, static f => f.GetValue(null)) : [];
+        lock (s_threads)
+        {
+            (me.Statics, me.Locals, me.LocalCount, me.Busy) = (statics, t_locals, t_localCount, false);
+            me.Top = sp;
+            Monitor.PulseAll(s_threads);
+        }
+        try { blocking(); } catch (Exception e) { t_failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e); }
+        lock (s_threads)
+        {
+            while (s_stopping) Monitor.Wait(s_threads);
+            me.Top = 0;
+            me.Locals = null;
+            me.Statics = [];
+        }
     }
 
     // ---- Compiler threads ----
@@ -566,6 +677,13 @@ public static unsafe partial class Ref
         Reached("statics");
         double statics = s_trace ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
         for (int i = 0; i < t_localCount; i++) TraceObject(t_locals![i]);
+        foreach (HeapThread t in s_threads)
+        {
+            if (t == t_thread) continue;
+            for (int i = 0; i < t.LocalCount; i++) TraceObject(t.Locals![i]);
+            foreach (object? x in t.Statics) TraceObject(x);
+            ScanStack(t.Top, t.StackBase);
+        }
         // Most of what is new was a helper on the stack: let .NET say which are gone.
         bool many = s_new.Count + s_newBoxes.Count > 1000;
         if (s_traceRoots) Console.Error.WriteLine($"new {s_new.Count}, boxes {s_newBoxes.Count}\n" + string.Join("\n", s_new.GroupBy(static x => x.GetType()).OrderByDescending(static g => g.Count()).Take(12).Select(static g => $"  new {g.Count()} {g.Key}")));
@@ -625,10 +743,12 @@ public static unsafe partial class Ref
     internal static bool TraceValue(object? x) { int n = s_work.Count; TraceObject(x); return s_work.Count > n; }
 
     [UnmanagedCallersOnly]
-    static void ScanStack(nint sp)
+    static void ScanStack(nint sp) => ScanStack(sp, t_thread!.StackBase);
+
+    static void ScanStack(nint sp, nint stackBase)
     {
         uint cage = (uint)((ulong)s_base >> 32);
-        for (ulong* p = (ulong*)sp, end = (ulong*)t_stackBase; p < end; p++)
+        for (ulong* p = (ulong*)sp, end = (ulong*)stackBase; p < end; p++)
         {
             ulong w = *p;
             uint low = (uint)w, high = (uint)(w >> 32);
@@ -800,6 +920,7 @@ public static unsafe partial class Ref
                     if (!f.IsLiteral && f.FieldType.IsValueType && HoldsReference(f.FieldType, 0)) { found.Add(f); any = true; }
                 if (any) RuntimeHelpers.RunClassConstructor(t.TypeHandle);
             }
+        s_threadStatics = [.. found.Where(static f => f.IsDefined(typeof(ThreadStaticAttribute)))];
         s_statics = [.. found];
     }
     static readonly List<Assembly> s_rootAssemblies = [];

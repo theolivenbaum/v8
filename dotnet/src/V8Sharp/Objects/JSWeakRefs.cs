@@ -594,7 +594,7 @@ namespace V8Sharp
                     long wait = Math.Min(earliest, waitUntil) - System.Diagnostics.Stopwatch.GetTimestamp();
                     if (wait <= 0) break;
                     double waitMs = Math.Ceiling(wait * 1000.0 / frequency);
-                    Monitor.Wait(_foregroundTasks, (int)Math.Min(waitMs, int.MaxValue));
+                    StackGuard.WaitFor(_foregroundTasks, (int)Math.Min(waitMs, int.MaxValue));
                 }
                 long current = System.Diagnostics.Stopwatch.GetTimestamp();
                 for (int i = 0; i < _delayedTasks.Count; i++)

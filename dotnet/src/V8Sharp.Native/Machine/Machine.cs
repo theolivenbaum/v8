@@ -244,16 +244,20 @@ namespace V8Sharp.Machine
             };
         }
 
-        /// <summary>A prototype changed, or objects may have moved out of their addresses (a collection).</summary>
-        static void ClearLoads()
+        static void ClearLoads(MachineIsolate* m)
         {
-            lock (s_lock)
-                foreach (MachineState s in s_states)
-                {
-                    s.Block->RegExpMap = 0;
-                    if (s.Block->LoadCount != 0) { s.Block->LoadCount = 0; new Span<LoadEntry>(s.Block->Loads, LoadEntry.kCount).Clear(); new Span<StoreEntry>(s.Block->Stores, LoadEntry.kCount).Clear(); }
-                }
+            m->RegExpMap = 0;
+            if (m->LoadCount == 0) return;
+            m->LoadCount = 0;
+            new Span<LoadEntry>(m->Loads, LoadEntry.kCount).Clear();
+            new Span<StoreEntry>(m->Stores, LoadEntry.kCount).Clear();
         }
+
+        /// <summary>A prototype changed: one of the current isolate's (the code of others reads its tables meanwhile).</summary>
+        static void ClearLoads() { if (Isolate.Current.MachineState is MachineState s) ClearLoads(s.Block); }
+
+        /// <summary>A collection: objects may be gone, and others be at their addresses.</summary>
+        static void ClearAllLoads() { lock (s_lock) foreach (MachineState s in s_states) ClearLoads(s.Block); }
 
         static MachineState StateOf(MachineIsolate* m) => s_states[m->Index];
 
@@ -806,7 +810,7 @@ namespace V8Sharp.Machine
             MachineHooks.CacheStore = CacheStore;
             MachineHooks.RegExpTested = static (isolate, regexp) => RegExpAssembler.Tested(isolate, BlockOf(isolate), regexp);
             MachineHooks.LoadsChanged = ClearLoads;
-            Ref.s_moreRoots = static () => { ClearLoads(); foreach (MachineState s in s_states) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); } };
+            Ref.s_moreRoots = static () => { ClearAllLoads(); foreach (MachineState s in s_states) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); } };
             // (Diagnosis: where JavaScript exceptions come from.)
             if (Environment.GetEnvironmentVariable("V8SHARP_TRACE_THROW") is not null)
                 AppDomain.CurrentDomain.FirstChanceException += static (_, e) =>

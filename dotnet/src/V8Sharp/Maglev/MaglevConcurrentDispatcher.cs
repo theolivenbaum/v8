@@ -544,7 +544,7 @@ public sealed class MaglevConcurrentDispatcher
     {
         lock (_inFlightLock)
         {
-            while (_inFlight > 0) Monitor.Wait(_inFlightLock);
+            while (_inFlight > 0) StackGuard.WaitFor(_inFlightLock);
         }
     }
 

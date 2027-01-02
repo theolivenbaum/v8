@@ -542,7 +542,7 @@ public static class FutexEmulation
             {
                 if (double.IsPositiveInfinity(relTimeoutMs))
                 {
-                    while (waiter.Waiting) Monitor.Wait(s_mutex);
+                    while (waiter.Waiting) StackGuard.WaitFor(s_mutex);
                 }
                 else
                 {
@@ -555,7 +555,7 @@ public static class FutexEmulation
                             timedOut = true;
                             break;
                         }
-                        Monitor.Wait(s_mutex, (int)Math.Min(remaining, int.MaxValue));
+                        StackGuard.WaitFor(s_mutex, (int)Math.Min(remaining, int.MaxValue));
                     }
                 }
             }

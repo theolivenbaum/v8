@@ -16,5 +16,19 @@ while read -r name expected <&3; do
     if [ "$actual" = "$expected" ]; then echo "ok $name ($mode) ${i}"; else echo "WRONG $name ($mode)"; head -c 1500 "$out"; failed=1; fi
   done
 done 3< "$here/expected.txt"
+# Several isolates at once (d8's --isolate), each on its own thread: together they print the lines that each prints alone.
+together=(contexts.js loads.js stores.js reductions.js closures.js)
+args=()
+for name in "${together[@]}"; do "$@" "$here/$name" 2>&1; done | tr -d '\r' | LC_ALL=C sort > "$out.alone"
+for name in "${together[@]}"; do args+=(--isolate "$here/$name"); done
+for mode in 0 2000; do
+  V8SHARP_GC_STRESS=$mode "$@" "${args[@]}" > "$out" 2>&1 &
+  pid=$!
+  for ((i = 0; i < 10 * limit; i++)); do kill -0 $pid 2>/dev/null || break; sleep 0.2; done
+  if kill -9 $pid 2>/dev/null; then echo "HANGS isolates ($mode)"; failed=1; wait $pid 2>/dev/null; continue; fi
+  tr -d '\r' < "$out" | LC_ALL=C sort > "$out.together"
+  if cmp -s "$out.alone" "$out.together"; then echo "ok isolates ($mode) $i"; else echo "WRONG isolates ($mode)"; diff "$out.alone" "$out.together" | head -c 1500; failed=1; fi
+done
+rm -f "$out.alone" "$out.together"
 rm -f "$out"
 exit $failed
