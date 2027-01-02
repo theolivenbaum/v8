@@ -1068,8 +1068,8 @@ public sealed class KeyedStoreIC : IC
         else if (obj._obj.AsJSObject() is { } receiver && !key.IsNumber && !Map.IsCustomElementsReceiverMap(receiver.Map) &&
                  key.HeapObjectOrNull.AsName() is { } name)
         {
-            if (name.AsJSString() is { IsInternalized: false } keyString) name = isolate.StringTable.TryLookupExisting(keyString)!;
-            if (name is not null && !(name.AsJSString() is { } nameString && nameString.AsArrayIndex(out _)) &&
+            if (name.AsJSString() is { IsInternalized: false } keyString) name = isolate.Factory.InternalizeString(keyString);
+            if (!(name.AsJSString() is { } nameString && nameString.AsArrayIndex(out _)) &&
                 TryStoreGenericProperty(isolate, receiver, name, value))
             {
                 return;
@@ -1106,10 +1106,45 @@ public sealed class KeyedStoreIC : IC
         }
         NameDictionary properties = receiver.PropertyDictionary;
         InternalIndex entry = properties.FindEntry(name);
-        if (!entry.IsFound) return false;
+        if (!entry.IsFound) return TryAddDictionaryProperty(isolate, receiver, map, properties, name, value);
         PropertyDetails entryDetails = properties.DetailsAt(entry);
         if (entryDetails.Kind != PropertyKind.Data || entryDetails.IsReadOnly) return false;
         properties.ValueAtPut(entry, value);
+        return true;
+    }
+
+    /// <summary>
+    /// EmitGenericPropertyStore's addition to a dictionary, after LookupPropertyOnPrototypeChain: no prototype
+    /// has an accessor or a read-only property of the name.
+    /// </summary>
+    static bool TryAddDictionaryProperty(Isolate isolate, JSObject receiver, Map map, NameDictionary properties, Name name, JSValue value)
+    {
+        if (!map.IsExtensible || name.AsSymbol() is { IsPrivate: true }) return false;
+        for (HeapObject? holder = map.Prototype; holder.AsJSReceiver() is { } prototype; holder = prototype.Map.Prototype)
+        {
+            Map holderMap = prototype.Map;
+            if (Map.IsSpecialReceiverMap(holderMap) || Map.IsCustomElementsReceiverMap(holderMap)) return false;
+            PropertyDetails details;
+            if (holderMap.IsDictionaryMap)
+            {
+                NameDictionary dictionary = prototype.PropertyDictionary;
+                InternalIndex entry = dictionary.FindEntry(name);
+                if (!entry.IsFound) continue;
+                details = dictionary.DetailsAt(entry);
+            }
+            else
+            {
+                InternalIndex descriptor = holderMap.InstanceDescriptors.Search(name, holderMap);
+                if (!descriptor.IsFound) continue;
+                details = holderMap.InstanceDescriptors.GetDetails(descriptor);
+            }
+            if (details.Kind != PropertyKind.Data || details.IsReadOnly) return false;
+            break;
+        }
+        NameDictionary added = NameDictionary.Add(isolate, properties, name, value,
+            new PropertyDetails(PropertyKind.Data, PropertyAttributes.NONE, PropertyDetails.kConstIfDictConstnessTracking));
+        receiver.SetProperties(added);
+        if (name.IsInteresting()) added.MayHaveInterestingProperties = true;
         return true;
     }
 

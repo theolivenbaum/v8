@@ -53,13 +53,11 @@ public static unsafe partial class Ref
     const long kMinLimit = 64 << 20, kMaxRoom = 256 << 20;
     static long s_room = kMinLimit, s_lastCollection;
 
-    /// <summary>The allocation area while one thread uses the heap (thread statics cost a call each); t_top and t_end afterwards.</summary>
-    static uint s_top, s_end, s_areaEnd;
-    static bool s_shared;
-    [ThreadStatic] static uint t_top, t_end;
+    /// <summary>A thread's allocation area. (In a class without a static constructor, so that reaching it is a load or two.)</summary>
+    struct Area { public uint Top, End; [ThreadStatic] public static Area Current; }
     [ThreadStatic] static uint t_open;                      // the number of this thread's area in s_open, or 0
     static readonly List<WeakReference<Thread>> s_threads = [];
-    [ThreadStatic] static bool t_known, t_first;
+    [ThreadStatic] static bool t_known;
     [ThreadStatic] static nint t_stackBase;
 
     /// <summary>How many collections have run.</summary>
@@ -75,19 +73,10 @@ public static unsafe partial class Ref
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint Allocate(uint type, int size)
     {
-        uint top = s_top, end = top + (((uint)size + 7) & ~7u);
-        if (end > s_end) return AllocateInThread(type, size);
-        s_top = end;
-        *(uint*)(s_base + top) = type;
-        return top;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    static uint AllocateInThread(uint type, int size)
-    {
-        uint top = t_top, end = top + (((uint)size + 7) & ~7u);
-        if (end > t_end) return AllocateSlow(type, size);
-        t_top = end;
+        ref Area area = ref Area.Current;
+        uint top = area.Top, end = top + (((uint)size + 7) & ~7u);
+        if (end > area.End) return AllocateSlow(type, size);
+        area.Top = end;
         *(uint*)(s_base + top) = type;
         return top;
     }
@@ -116,8 +105,7 @@ public static unsafe partial class Ref
                 *(uint*)(s_base + p) = type;
                 return p;
             }
-            // The first thread's area, if it was in the globals.
-            if (t_first && s_areaEnd != 0) { (t_top, t_end) = (s_top, s_areaEnd); s_top = s_end = s_areaEnd = 0; }
+            ref uint t_top = ref Area.Current.Top, t_end = ref Area.Current.End;
             uint end = s_stress > 0 && t_open != 0 ? s_open[t_open].End : t_end;
             if (t_top + (uint)size > end)
             {
@@ -132,7 +120,6 @@ public static unsafe partial class Ref
             t_end = s_stress > 0 ? t_top : end;             // under stress every allocation comes here
             *(uint*)(s_base + top) = type;
             uint next = t_top;
-            if (t_first && !s_shared && s_stress == 0) { (s_top, s_areaEnd, s_end) = (t_top, t_end, t_end); t_top = t_end = 0; }
             if (s_watch != 0 && s_watch >= top && s_watch < next) Console.Error.WriteLine($"[{top:x} {Name(top)} at collection {Collections}]\n{new System.Diagnostics.StackTrace()}");
             return top;
         }
@@ -269,7 +256,6 @@ public static unsafe partial class Ref
         t_stackBase = (nint)high;
         lock (s_lock)
         {
-            if (s_threads.Count == 0) t_first = true; else { s_shared = true; s_end = 0; }
             // (A compiler thread holds references only while it compiles, and no collection runs then.)
             if (!t_compiling) s_threads.Add(new(Thread.CurrentThread));
         }
@@ -394,7 +380,7 @@ public static unsafe partial class Ref
                 s_compiling++;
             }
             t_compiling = true;
-            if (!t_known) EnterThread();                    // (before its first allocation: that must not come from the first thread's area)
+            if (!t_known) EnterThread();
         }
         public void Dispose()
         {
