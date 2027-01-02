@@ -683,13 +683,12 @@ public sealed class CompiledRegExp
         compileData.CompilationTarget = ShouldProduceBytecode ? CompilationTarget.kBytecode
             : CompilationTarget.kNative;
         bool native = compileData.CompilationTarget == CompilationTarget.kNative, succeeded;
-        // (The machine code reads two-byte characters whatever they are.)
         bool machine = native && RegExpEngine.s_machineAssembler is not null;
         bool unsupported = native && !machine && !System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported;
         try
         {
             succeeded = unsupported || RegExpEngine.CompileIrregexp(compileData, Flags, sampleSubject, Source.Length, ref _backtrackLimit,
-                IsLinearExecutable, isOneByte && !machine);
+                IsLinearExecutable, isOneByte);
         }
         catch (NotSupportedException) when (machine) { succeeded = unsupported = true; }
         if (!succeeded)
@@ -716,7 +715,6 @@ public sealed class CompiledRegExp
         if (compileData.CompilationTarget == CompilationTarget.kNative)
         {
             _nativeCode[width] = compileData.NativeCode;
-            if (machine) { _nativeCode[1 - width] = compileData.NativeCode; _bytecode[1 - width] = null; }
             // Reset bytecode to uninitialized. In case we use tier-up we know that
             // tier-up has happened this way.
             _bytecode[width] = null;

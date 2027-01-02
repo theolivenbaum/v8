@@ -434,6 +434,7 @@ public sealed class Assembler
     /// <summary>movq xmm, r64.</summary>
     public void Movq(XMMRegister dst, Register src) => EmitRR(0x66, true, (int)dst, (int)src, false, [0x0F, 0x6E]);
     /// <summary>movq r64, xmm.</summary>
+    public void Packuswb(XMMRegister dst, XMMRegister src) => EmitRR(0x66, false, (int)dst, (int)src, false, [0x0F, 0x67]);
     public void Movq(Register dst, XMMRegister src) => EmitRR(0x66, true, (int)src, (int)dst, false, [0x0F, 0x7E]);
     public void Addsd(XMMRegister dst, XMMRegister src) => Sse(0xF2, (int)dst, (int)src, 0x58);
     public void Subsd(XMMRegister dst, XMMRegister src) => Sse(0xF2, (int)dst, (int)src, 0x5C);

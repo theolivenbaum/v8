@@ -21,6 +21,13 @@ public static unsafe partial class Machine
                 if (!s_withLoads.TryGetValue(stub.Address, out nint test)) s_withLoads[stub.Address] = test = RegExpAssembler.GenerateTest(stub.Address);
                 return test == 0 ? stub : stub with { Address = test };
             }
+        int nameAt = method.Name switch { nameof(Maglev.MaglevBuiltins.StoreICMegamorphic) => 5, nameof(Maglev.MaglevBuiltins.KeyedStoreICMegamorphic) => 4, _ => 0 };
+        if (stub.Address != 0 && nameAt != 0)
+            lock (s_withLoads)
+            {
+                if (!s_withLoads.TryGetValue(stub.Address, out nint store)) s_withLoads[stub.Address] = store = GenerateStore(stub.Address, nameAt == 4, nameAt);
+                return store == 0 ? stub : stub with { Address = store };
+            }
         bool keyed = method.Name == nameof(Baseline.BaselineBuiltins.GetKeyedPropertySlow);
         bool named = method.Name == nameof(Baseline.BaselineBuiltins.GetNamedPropertySlow);
         if (stub.Address == 0 || !keyed && !named && method.Name != nameof(Maglev.MaglevBuiltins.LoadICMegamorphic)) return stub;
@@ -173,6 +180,114 @@ public static unsafe partial class Machine
             a.Movl(Reg.r11, new Operand(Reg.r14, 0, Reg.r10, ScaleFactor.times_1));
             a.Cmpl(Reg.r11, (int)JSValue.TheHole._v); m.Jump(Cond.Equal, slow);
             a.Movl(Reg.rax, Reg.r11);
+            a.Ret();
+        }
+        return m.Finish();
+    }
+
+    /// <summary>(isolate, vector, slot, receiver, key, value) or (isolate, vector, slot, receiver, cache, name, value).</summary>
+    static nint GenerateStore(nint helper, bool keyed, int nameArgument)
+    {
+        var m = new Masm();
+        Assembler a = m.A;
+        int registers = Masm.Windows ? 4 : 6;
+        Reg o = (Reg)Masm.Arguments[3], name = nameArgument < registers ? (Reg)Masm.Arguments[nameArgument] : Reg.rax, entry = Reg.r10, t = Reg.r11, value = Reg.rax;
+        // (With rdx pushed.)
+        void LoadArgument(Reg to, int argument, int pushed)
+        {
+            if (argument < registers) { if (to != (Reg)Masm.Arguments[argument]) a.Movl(to, (Reg)Masm.Arguments[argument]); }
+            else a.Movl(to, new Operand(Reg.rsp, pushed + 8 + 8 * (argument - (Masm.Windows ? 0 : 6))));
+        }
+        Operand Heap(Reg p, int at) => new(Reg.r14, at, p, ScaleFactor.times_1);
+        Operand Entry(int at) => new(entry, at);
+        Label slow = m.NewLabel(), restore = m.NewLabel(), element = m.NewLabel(), fits = m.NewLabel(), smi = m.NewLabel(), map = m.NewLabel(), fields = m.NewLabel(), stored = m.NewLabel(), same = m.NewLabel();
+        LoadArgument(name, nameArgument, 0);
+        if (keyed) { a.Testl(name, 1); m.Jump(Cond.NotZero, element); }
+        CheckReceiver(m, (int)o, slow);
+        a.Movl(t, Heap(o, Layout.JSReceiver_Map));
+        a.Leal(entry, new Operand(t, 0, name, ScaleFactor.times_1));
+        a.Shrl(entry, 3);
+        a.Andl(entry, LoadEntry.kCount - 1);
+        a.Shll(entry, 5);
+        a.Addq(entry, new Operand(Reg.r13, MachineIsolate.kStores));
+        a.Cmpl(t, Entry(4)); m.Jump(Cond.NotEqual, slow);
+        a.Cmpl(name, Entry(0)); m.Jump(Cond.NotEqual, slow);
+        LoadArgument(value, nameArgument + 1, 0);
+        a.Movl(t, Entry(12));
+        a.Testl(t, t); m.Jump(Cond.Equal, fits);
+        a.Cmpl(t, StoreEntry.kSmi); m.Jump(Cond.Equal, smi);
+        a.Testl(value, 1); m.Jump(Cond.NotZero, slow);
+        a.Testl(value, value); m.Jump(Cond.Equal, slow);
+        a.Cmpl(t, StoreEntry.kHeapObject); m.Jump(Cond.NotEqual, map);
+        a.Movzxwl(t, Heap(value, 2)); a.Cmpl(t, (int)InstanceType.HeapNumberType); m.Jump(Cond.Equal, slow);
+        m.Jump(fits);
+        m.Bind(map);
+        a.Movzxwl(t, Heap(value, 2)); a.Cmpl(t, (int)InstanceTypeChecks.FirstJSReceiver); m.Jump(Cond.Below, slow);
+        a.Movl(t, Heap(value, Layout.JSReceiver_Map)); a.Cmpl(t, Entry(12)); m.Jump(Cond.NotEqual, slow);
+        m.Jump(fits);
+        m.Bind(smi);
+        a.Testl(value, 1); m.Jump(Cond.Zero, slow);
+        m.Bind(fits);
+        a.Movl(t, Entry(8));
+        a.Testl(t, t); m.Jump(Cond.Equal, fields);
+        a.Addl(t, o);
+        a.Movl(Heap(t, 0), value);
+        m.Bind(stored);
+        a.Movl(t, Entry(16));
+        a.Testl(t, t); m.Jump(Cond.Equal, same);
+        a.Movl(Heap(o, Layout.JSReceiver_Map), t);
+        m.Bind(same);
+        a.Ret();
+        m.Bind(fields);
+        a.Pushq(Reg.rdx);
+        a.Movl(Reg.rdx, Heap(o, Layout.JSObject__fields));
+        a.Movl(t, Entry(20));
+        a.Cmpl(t, Heap(Reg.rdx, 4)); m.Jump(Cond.AboveEqual, restore);
+        a.Leal(Reg.rdx, new Operand(Reg.rdx, 8, t, ScaleFactor.times_4));
+        a.Movl(Heap(Reg.rdx, 0), value);
+        a.Popq(Reg.rdx);
+        m.Jump(stored);
+        m.Bind(restore);
+        a.Popq(Reg.rdx);
+        m.Bind(slow);
+        a.Movq(Reg.r10, (long)helper);
+        a.Jmp(Reg.r10);
+
+        // KeyedStoreGeneric's EmitGenericElementStore: an element that is there, of an array or an ordinary object.
+        if (keyed)
+        {
+            Label tagged = m.NewLabel(), bounded = m.NewLabel();
+            m.Bind(element);
+            a.Movl(t, name);
+            a.Sarl(t, 1);
+            a.Testl(o, 1); m.Jump(Cond.NotZero, slow);
+            a.Testl(o, o); m.Jump(Cond.Equal, slow);
+            LoadArgument(value, nameArgument + 1, 0);
+            a.Pushq(Reg.rdx);
+            a.Movzxwl(Reg.rdx, Heap(o, 2));
+            a.Cmpl(Reg.rdx, (int)InstanceType.JSObjectType); m.Jump(Cond.Equal, bounded);
+            a.Cmpl(Reg.rdx, (int)InstanceType.JSArrayType); m.Jump(Cond.NotEqual, restore);
+            m.LoadHeapFloat(Masm.FloatScratch, (int)o, Layout.JSArray__length);
+            m.FloatToInt((int)Reg.r10, Masm.FloatScratch);
+            a.Cmpl(t, Reg.r10); m.Jump(Cond.AboveEqual, restore);
+            m.Bind(bounded);
+            a.Movl(Reg.rdx, Heap(o, Layout.JSReceiver_Map));
+            a.Movzxbl(Reg.rdx, Heap(Reg.rdx, Layout.Map_BitField2));
+            a.Shrl(Reg.rdx, 2);
+            a.Cmpl(Reg.rdx, (int)ElementsKind.HOLEY_ELEMENTS); m.Jump(Cond.Above, restore);
+            a.Cmpl(Reg.rdx, (int)ElementsKind.PACKED_ELEMENTS); m.Jump(Cond.AboveEqual, tagged);
+            a.Testl(value, 1); m.Jump(Cond.Zero, restore);
+            m.Bind(tagged);
+            a.Movl(Reg.r10, Heap(o, Layout.JSObject_Elements));
+            a.Movzxwl(Reg.rdx, Heap(Reg.r10, 0)); a.Cmpl(Reg.rdx, Layout.FixedArray__Type); m.Jump(Cond.NotEqual, restore);
+            // (Copy-on-write arrays are marked in the hash field.)
+            a.Cmpl(Heap(Reg.r10, 4), 0); m.Jump(Cond.NotEqual, restore);
+            a.Movl(Reg.r10, Heap(Reg.r10, Layout.FixedArray__data));
+            a.Cmpl(t, Heap(Reg.r10, 4)); m.Jump(Cond.AboveEqual, restore);
+            a.Leaq(Reg.r10, new Operand(Reg.r10, 8, t, ScaleFactor.times_4));
+            a.Cmpl(Heap(Reg.r10, 0), (int)JSValue.TheHole._v); m.Jump(Cond.Equal, restore);
+            a.Movl(Heap(Reg.r10, 0), value);
+            a.Popq(Reg.rdx);
             a.Ret();
         }
         return m.Finish();

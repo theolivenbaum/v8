@@ -1,0 +1,21 @@
+// Loads from dictionary-mode objects, getters and elements, changing while compiled code runs
+const out = []; const p = x => out.push(typeof x === 'symbol' ? 'sym' : String(x));
+function dict(o) { o.__tmp = 1; delete o.__tmp; for (let i = 0; i < 60; i++) { o['k' + i] = i * 3; } for (let i = 0; i < 60; i += 2) delete o['k' + i]; return o; }
+function get(o, k) { return o[k]; } function named(o) { return o.foo; } function named2(o) { return o.bar; } function at(a, i) { return a[i]; }
+const proto = { foo: 'pfoo', m() { return 'm' + this.k1; }, get bar() { return 'bar' + this.k1; } };
+const objs = []; for (let i = 0; i < 12; i++) { const o = dict(Object.create(i % 3 == 0 ? null : proto)); o['own' + i] = i; if (i % 4 == 1) o.foo = 'ofoo' + i; if (i % 4 == 2) Object.defineProperty(o, 'bar', { get() { return 'obar' + i + this.k3; }, configurable: true }); objs.push(o); }
+const fast = []; for (let i = 0; i < 10; i++) { const o = Object.create(proto); for (let j = 0; j < i; j++) o['f' + j] = j; if (i & 1) Object.defineProperty(o, 'foo', { get: function () { return 'gfoo' + i + this.f0; }, configurable: true, enumerable: true }); fast.push(o); }
+const all = objs.concat(fast), keys = ['k1', 'k2', 'k3', 'k59', 'foo', 'bar', 'own3', 'nothere', 'constructor', 'f0', 'toString', '5', 'm'];
+function run(tag) { let h = ''; for (const o of all) { let a = named(o), b = named2(o); h += a + ',' + b + ';'; for (const k of keys) { const v = get(o, k); h += typeof v === 'function' ? 'F' : v; } } return tag + ':' + h; }
+let last = ''; function rounds(tag, n = 400) { for (let r = 0; r < n; r++) { const s = run(tag); if (s !== last) { p(r + ' ' + s); last = s; } } }
+rounds('a'); objs[1].foo = 'changed'; rounds('b'); objs[2].foo = 'added'; rounds('c'); delete objs[1].foo; rounds('d');
+proto.foo = 'pfoo2'; rounds('e'); proto.nothere = 'now'; rounds('f'); delete proto.nothere; rounds('g');
+Object.defineProperty(proto, 'bar', { get() { return 'newbar' + this.k5; }, configurable: true }); rounds('h'); Object.defineProperty(fast[1], 'foo', { value: 'plain', configurable: true }); rounds('i');
+Object.defineProperty(fast[3], 'foo', { get: undefined, set() { }, configurable: true }); rounds('j'); Object.setPrototypeOf(objs[1], { foo: 'otherproto', k2: 'k2p' }); rounds('k'); Object.defineProperty(proto, 'bar', { value: 7 }); rounds('l');
+Object.defineProperty(objs[1], 'foo', { get() { throw new Error('thrown getter ' + this.k1); }, configurable: true }); let errs = 0; for (let i = 0; i < 3000; i++) { try { named(objs[1]); } catch (e) { errs++; if (i == 2999) p(e.message); } } p(errs);
+const thr = [1, 2, 3].map(i => { class T { get foo() { if (i == 2) throw new TypeError('T' + i); return super.toString === undefined ? 0 : i; } } return new T(); }); let es = ''; for (let i = 0; i < 6000; i++) { try { es = named(thr[i % 3]); } catch (e) { es = e.message + e.stack.split('\n').length; } if (i > 5990) p(es); }
+function deep(o, a, b, c, d, e) { const x = a * 2, y = b + 'q', z = c - 0.5; const v = o.foo; return v + x + y + z + d + e; } for (let i = 0; i < 20000; i++) { const s = deep(fast[i % 10], i & 7, 'b', 2.5, 'd', i & 3); if (i > 19980) p(s); }
+const arrs = [[1, 2, 3], [1.5, 2.5], ['a', 'b'], [1, , 3], [], [{}, 2], { 0: 'z', 1: 'y', length: 1 }, 'str', new Uint8Array([7, 8]), Object.freeze([9, 8]), (function () { return arguments; })(4, 5), new Array(5), { 1000: 1 }]; const longer = [1, 2, 3, 4, 5, 6]; longer.length = 2; arrs.push(longer);
+let eh = ''; for (let r = 0; r < 4000; r++) { let s = ''; for (const a of arrs) for (const i of [0, 1, 2, 4, -1, 1.5, 1000]) s += at(a, i) + ','; if (s !== eh) { p(s); eh = s; } if (r == 2000) { arrs[0].pop(); arrs[0].push('pushed'); Array.prototype[2] = 'AP'; } if (r == 3000) delete Array.prototype[2]; }
+function Ctor() { } Object.defineProperty(Ctor.prototype, 'rec', { get() { return this.n > 0 ? { __proto__: Ctor.prototype, n: this.n - 1 }.rec + 1 : 0; } }); function rec(o) { return o.rec; } for (let i = 0; i < 3000; i++) { const o = new Ctor(); o['x' + i % 9] = 1; o.n = i % 30; const v = rec(o); if (i % 500 == 29) p(v); } { const o = new Ctor(); o.n = 1e6; try { p(rec(o)); } catch (e) { p(e.name); } }
+print(out.join('\n'));

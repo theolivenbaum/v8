@@ -1,0 +1,5 @@
+// Latin-1 subjects, by several characters at a time
+let h = 0, n = 0; const words = ['function', 'return', 'var', 'variable', 'if', 'else', 'instanceof', 'in', 'typeof', 'this', 'th\xefs', 'caf\xe9', 'CAF\xc9', 'aaaa', 'abab', 'abcd\xff', '', 'x', '12.5e3', 'funct', 'retur', '\xb5m', 'stra\xdfe', 'STRASSE', 'k\u212a', '\u017fs'];
+const res = ['^(?:function|return|var|if|else|in|instanceof|typeof|this)$', 'func', 'turn', '[a-z]{4}', 'abcd.', 'th[i\xef]s', 'CAF\xc9', '(ab)\\1', '(a)\\1\\1\\1', '\\bin', 'eo.$', '^.{5}$', '\xfb|\xff', '[^a-z]', '\\d+(?:\\.\\d+)?(?:e\\d+)?', 'typ|inst|whil', '\u0100*s', '[\u0100-\u0200a]b', 's{1}', 'k', '\u212a', '\u017f', '\xb5', '\xdf', '\\w\\W', '(?=var)v(a)r(?!i)'];
+for (const f of ['', 'i', 'g', 'gi', 'u', 'iu', 'y', 'm', 's']) for (const r of res) { const re = new RegExp(r, f); for (let k = 0; k < 3; k++) for (const w of words) for (const pad of ['', 'zz ', 'zzz\xe9']) { re.lastIndex = 0; const m = re.exec(pad + w), s = JSON.stringify([m && m.index, m, (pad + w + w).replace(re, '<$&>')]); n++; for (let i = 0; i < s.length; i++) h = h * 31 + s.charCodeAt(i) | 0; } }
+console.log(n, h);

@@ -45,8 +45,10 @@ namespace V8Sharp.Machine
         uint _padding;
         public int* RegExpCaptures;
         public byte* RegExpStack;
+        /// <summary>Stores that compiled code can repeat, as <see cref="Loads"/>.</summary>
+        public StoreEntry* Stores;
 
-        public const int kAllocationTop = 56, kLoads = 72, kRegExpMap = 84, kRegExpPrototype = 88, kRegExpPrototypeMap = 92, kRegExpExecAt = 96, kRegExpExec = 100, kRegExpMatchInfo = 104, kRegExpCaptures = 112, kRegExpStack = 120, kAllocationEnd = 60, kIncoming = 52, kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
+        public const int kAllocationTop = 56, kLoads = 72, kRegExpMap = 84, kRegExpPrototype = 88, kRegExpPrototypeMap = 92, kRegExpExecAt = 96, kRegExpExec = 100, kRegExpMatchInfo = 104, kRegExpCaptures = 112, kRegExpStack = 120, kStores = 128, kAllocationEnd = 60, kIncoming = 52, kContext = 0, kPending = 4, kStackLimit = 8, kTop = 16, kSegment = 24, kRegisterTop = 32, kRegisterLimit = 40;
     }
 
     /// <summary>
@@ -64,6 +66,22 @@ namespace V8Sharp.Machine
             MachineHooks.kConstant => 0, MachineHooks.kUnlessInDictionary => kUnlessInDictionary, MachineHooks.kGetter => kGetter, _ => kAccessorPair,
         };
         public static uint IndexOf(uint name, uint map) => (name + map >> 3) & kCount - 1;
+    }
+
+    /// <summary>
+    /// A store of a named property to the objects with a map: into a slot in the object, or (offset 0) an element
+    /// of its array of fields; then the object gets the new map, if there is one.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential, Size = 32)]
+    public struct StoreEntry
+    {
+        public uint Name, Map;
+        public int Offset;
+        /// <summary>What the field holds: anything, Smis, objects that are no numbers, or only objects with this map.</summary>
+        public uint Check;
+        public uint NewMap;
+        public int Index;
+        public const int kAny = 0, kSmi = 1, kHeapObject = 2;
     }
 
     /// <summary>One entry into machine code and the machine frames above it.</summary>
@@ -189,6 +207,7 @@ namespace V8Sharp.Machine
                 EnsureStubs();
                 var block = (MachineIsolate*)NativeMemory.AllocZeroed((nuint)sizeof(MachineIsolate));
                 block->Loads = (LoadEntry*)NativeMemory.AllocZeroed((nuint)(LoadEntry.kCount * sizeof(LoadEntry)));
+                block->Stores = (StoreEntry*)NativeMemory.AllocZeroed((nuint)(LoadEntry.kCount * sizeof(StoreEntry)));
                 block->RegExpCaptures = (int*)NativeMemory.Alloc(4 * 64);
                 block->RegExpStack = (byte*)NativeMemory.Alloc(RegExpAssembler.kStackSize);
                 block->Index = s_states.Count;
@@ -213,6 +232,18 @@ namespace V8Sharp.Machine
             };
         }
 
+        static void CacheStore(Isolate isolate, Name name, Map map, int storageIndex, int check, Map fieldClass, Map newMap)
+        {
+            MachineIsolate* m = BlockOf(isolate);
+            m->LoadCount++;
+            bool inObject = storageIndex < JSObject.kPropertyArrayStorageBase;
+            m->Stores[LoadEntry.IndexOf(name.Ptr, map.Ptr)] = new StoreEntry
+            {
+                Name = name.Ptr, Map = map.Ptr, Check = fieldClass.Ptr != 0 ? fieldClass.Ptr : (uint)check, NewMap = newMap.Ptr,
+                Offset = inObject ? MachineCompiler.InObject(storageIndex) : 0, Index = inObject ? 0 : storageIndex - JSObject.kPropertyArrayStorageBase,
+            };
+        }
+
         /// <summary>A prototype changed, or objects may have moved out of their addresses (a collection).</summary>
         static void ClearLoads()
         {
@@ -220,7 +251,7 @@ namespace V8Sharp.Machine
                 foreach (MachineState s in s_states)
                 {
                     s.Block->RegExpMap = 0;
-                    if (s.Block->LoadCount != 0) { s.Block->LoadCount = 0; new Span<LoadEntry>(s.Block->Loads, LoadEntry.kCount).Clear(); }
+                    if (s.Block->LoadCount != 0) { s.Block->LoadCount = 0; new Span<LoadEntry>(s.Block->Loads, LoadEntry.kCount).Clear(); new Span<StoreEntry>(s.Block->Stores, LoadEntry.kCount).Clear(); }
                 }
         }
 
@@ -769,6 +800,7 @@ namespace V8Sharp.Machine
         {
             InterpreterFrameRecord.MachineFrames = new Frames();
             MachineHooks.CacheLoad = CacheLoad;
+            MachineHooks.CacheStore = CacheStore;
             MachineHooks.RegExpTested = static (isolate, regexp) => RegExpAssembler.Tested(isolate, BlockOf(isolate), regexp);
             MachineHooks.LoadsChanged = ClearLoads;
             Ref.s_moreRoots = static () => { ClearLoads(); foreach (MachineState s in s_states) { Ref.MarkRoot(s.Block->Context); Ref.MarkRoot(s.Block->Incoming); } };

@@ -66,15 +66,22 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
     void Branch(Condition c, Target? to) => _a.J(c, To(to));
     Operand Slot(int register) { _registers = Math.Max(_registers, register + 1); return new(rbp, -8 * (register + 2)); }
     static Operand Backtracks => new(rbp, -8);
-    Operand Char(int offset) => new(end, offset * CharSize, pos, CharSize == 1 ? ScaleFactor.times_1 : ScaleFactor.times_2);
+    Operand Char(int offset) => new(end, offset * 2, pos, ScaleFactor.times_2);
 
     void Load(int offset, int characters)
     {
-        switch (characters * CharSize)
+        // (Strings have two bytes a character whatever is in them. Code for Latin1 subjects wants one byte each.)
+        switch (characters)
         {
-            case 1: _a.Movzxbl(cc, Char(offset)); break;
-            case 2: _a.Movzxwl(cc, Char(offset)); break;
-            case 4: _a.Movl(cc, Char(offset)); break;
+            case 1: _a.Movzxwl(cc, Char(offset)); break;
+            case 2:
+                _a.Movl(cc, Char(offset));
+                if (CharSize == 2) break;
+                _a.Movl(rax, cc); _a.Shrl(rax, 8); _a.Orl(cc, rax); _a.Andl(cc, 0xFFFF);
+                break;
+            case 4 when CharSize == 1:
+                _a.Movsd(XMMRegister.xmm0, Char(offset)); _a.Packuswb(XMMRegister.xmm0, XMMRegister.xmm0); _a.Movq(rax, XMMRegister.xmm0); _a.Movl(cc, rax);
+                break;
             default: throw new InvalidOperationException("characters");
         }
     }
@@ -176,7 +183,7 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         _a.Movq(rax, pos);
         _a.Movq(Reg.rcx, rax); _a.Movq(Reg.rdi, end); _a.Movq(Reg.r8, start1);
         _a.Movq(Reg.rsi, Slot(startReg)); _a.Movq(Reg.rdx, Slot(startReg + 1));
-        _a.Movl(Reg.r9, (backward ? 1 : 0) | ignoreCase << 1 | CharSize << 3);
+        _a.Movl(Reg.r9, (backward ? 1 : 0) | ignoreCase << 1 | 2 << 3);
         _a.Movq(rax, (nint)(delegate* unmanaged<byte*, long, long, long, long, int, long>)&Compare); _a.Call(rax);
         for (int i = live.Length - 1; i >= 0; i--) _a.Popq(live[i]);
         _a.Cmpq(rax, int.MinValue); Branch(Condition.equal, onNoMatch);
@@ -302,7 +309,7 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         if (!_forExec) _a.Movq(Backtracks, -kMaxBacktracks);
         _a.Movq(rax, Reg.rdi); _a.Movq(tmp, Reg.rsi);                                // characters, length
         _a.Movq(start1, tmp); _a.Negq(start1);                                      // -length
-        _a.Leaq(end, new Operand(rax, 0, tmp, CharSize == 1 ? ScaleFactor.times_1 : ScaleFactor.times_2));
+        _a.Leaq(end, new Operand(rax, 0, tmp, ScaleFactor.times_2));
         _a.Leaq(pos, new Operand(start1, 0, Reg.rdx)); _a.Subq(start1, 1);
         Label first = _a.NewLabel(), ready = _a.NewLabel();
         _a.Testl(Reg.rdx, Reg.rdx); _a.J(Condition.equal, first);

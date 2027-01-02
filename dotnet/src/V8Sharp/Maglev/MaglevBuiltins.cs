@@ -459,6 +459,9 @@ public static class MaglevBuiltins
                 return;
             }
         }
+#if V8SHARP_NATIVE_HEAP
+        if (key._obj.AsName() is { } name) CacheStoreForMachine(isolate, obj, name);
+#endif
         IC.KeyedStoreIC.Store(isolate, fv, slot, obj, key, value);
     }
 
@@ -1062,6 +1065,48 @@ public static class MaglevBuiltins
         if (found.AsLoadHandler() is { } handler) CacheForMachine(isolate, name, map, handler);
     }
 
+    /// <summary>
+    /// A store that takes the slow path: the next one like it may not have to. It is one of a writable field
+    /// (KeyedStoreIC.TryStoreGenericProperty) or of a new property with a transition (StoreIC.TryStoreGenericTransition).
+    /// </summary>
+    internal static void CacheStoreForMachine(Isolate isolate, JSValue receiver, Name name)
+    {
+        if (ICMaps.AsJSObject(receiver._obj) is not { } obj) return;
+        Map map = obj.Map;
+        if (map.IsDictionaryMap || map.IsPrototypeMap || !Map.HasOrdinaryNamedLookup(map) || LookupIterator.IsNameForProtector(name)) return;
+        if (name.AsSymbol() is { } symbol ? symbol.IsPrivate
+            : !name.IsUniqueName || !Name.IsHashFieldComputed(name.RawHashField) || Name.IsIntegerIndex(name.RawHashField)) return;
+        DescriptorArray descriptors = map.InstanceDescriptors;
+        InternalIndex descriptor = descriptors.Search(name, map.NumberOfOwnDescriptors);
+        Map? transition = null;
+        if (!descriptor.IsFound)
+        {
+            transition = TransitionsAccessor.SearchTransition(isolate, map, name, PropertyKind.Data, PropertyAttributes.NONE);
+            if (transition is null || transition.IsDeprecated || transition.IsDictionaryMap || transition.IsPrototypeMap || !transition.IsPrototypeValidityCellValid()) return;
+            descriptors = transition.InstanceDescriptors;
+            descriptor = transition.LastAdded();
+        }
+        PropertyDetails details = descriptors.GetDetails(descriptor);
+        if (details.Kind != PropertyKind.Data || details.IsReadOnly || details.Location != PropertyLocation.Field ||
+            transition is null && details.Constness != PropertyConstness.Mutable)
+        {
+            return;
+        }
+        int check;
+        Map? fieldClass = null;
+        if (details.Representation.IsTagged) check = 0;
+        else if (details.Representation.IsSmi) check = 1;
+        else if (details.Representation.IsHeapObject)
+        {
+            check = 2;
+            HeapObject type = descriptors.GetFieldType(descriptor);
+            if (FieldType.IsClass(type)) fieldClass = FieldType.AsClass(type);
+            else if (!FieldType.IsAny(type)) return;
+        }
+        else return;
+        MachineHooks.CacheStore?.Invoke(isolate, name, map, FieldIndex.ForDetails(transition ?? map, details).StorageIndex, check, fieldClass, transition);
+    }
+
     /// <summary>A keyed load that took the slow path: the next one like it may not have to.</summary>
     internal static void CacheKeyedForMachine(Isolate isolate, JSValue receiver, JSValue key)
     {
@@ -1110,6 +1155,9 @@ public static class MaglevBuiltins
     [MethodImpl(Outline)]
     public static void StoreICMegamorphic(Isolate isolate, FeedbackVector fv, int slot, JSValue receiver, StubCache cache, Name name, JSValue value)
     {
+#if V8SHARP_NATIVE_HEAP
+        CacheStoreForMachine(isolate, receiver, name);
+#endif
         if (ICMaps.AsJSObject(receiver._obj) is { } obj && cache.Get(name, obj.Map).AsStoreHandler() is { } handler &&
             Baseline.BaselineBuiltins.TryStoreOwnField(obj, handler, value))
         {

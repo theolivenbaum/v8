@@ -319,6 +319,11 @@ public static class MachineHooks
     /// </summary>
     public static Action<Isolate, Name, Map, int, JSValue>? CacheLoad;
     /// <summary>
+    /// The same for a store to a field: what it holds (0 anything, 1 Smis, 2 objects that are no numbers, or objects with
+    /// the first map) and the map that the object has afterwards, if it is another.
+    /// </summary>
+    public static Action<Isolate, Name, Map, int, int, Map?, Map?>? CacheStore;
+    /// <summary>
     /// The value is the property's; that of objects whose own dictionary does not have it; what calling it returns; what
     /// calling the getter of this pair returns. (Objects with a dictionary and no value: only if the dictionary has it.)
     /// </summary>

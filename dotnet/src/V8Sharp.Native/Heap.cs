@@ -631,6 +631,7 @@ public static unsafe partial class Ref
 
     static void Trace()
     {
+        if (!s_checking) { Marker.Trace(); return; }
         uint arrayType = Dispatch.ArrayType;
         while (s_work.TryPop(out uint p))
         {
@@ -813,39 +814,24 @@ public static unsafe partial class Ref
         var open = new HashSet<uint>();
         foreach (Span32 x in s_open.Values) open.Add(x.Start >> kPageBits);
         if (s_mediumTop < s_mediumEnd) open.Add(s_mediumTop >> kPageBits);
-        for (uint page = (uint)s_pageCount - 1; page > 0; page--)
+        // Each worker takes the next few pages; the holes are kept in the order of the pages.
+        int chunks = (s_pageCount + kSweepPages - 1) / kSweepPages, taken = 0;
+        var results = new SweptPages[chunks];
+        Marker.Parallel(s_pageCount > 4 * kSweepPages ? int.MaxValue : 1, _ =>
         {
-            if (s_pageKind[page] != 1) continue;
-            uint start = page << kPageBits, end = start + kPageSize, hole = start;
-            if (open.Contains(page))
+            for (int i; (i = Interlocked.Increment(ref taken) - 1) < chunks;)
             {
-                for (uint p = start; p < end;)
-                {
-                    uint size = SizeAt(p);
-                    bool unused = *(ushort*)(s_base + p) == 0;
-                    if (unused || IsMarked(p))
-                    {
-                        if (!unused) live += size;
-                        Hole(hole, p);
-                        hole = p + size;
-                    }
-                    p += size;
-                }
+                var swept = results[i] = new SweptPages();
+                uint last = (uint)(s_pageCount - i * kSweepPages);
+                for (uint page = last; page-- > Math.Max(1, (int)last - kSweepPages);) SweepPage(page, open, swept);
             }
-            else
-            {
-                if (s_pageMarked[page] != Collections) { s_pageKind[page] = 0; s_freePages++; continue; }
-                ulong* marks = s_marks + (start >> 9);
-                for (uint word = 0; word < kPageSize / 512; word++)
-                    for (ulong w = marks[word]; w != 0; w &= w - 1)
-                    {
-                        uint p = start + (word << 9) + (uint)BitOperations.TrailingZeroCount(w) * 8, size = SizeAt(p);
-                        live += size;
-                        if (p > hole) Hole(hole, p);
-                        hole = p + size;
-                    }
-            }
-            Hole(hole, end);
+        });
+        foreach (SweptPages swept in results)
+        {
+            live += swept.Live;
+            s_freePages += swept.Free;
+            s_spans.AddRange(swept.Spans);
+            s_bigSpans.AddRange(swept.BigSpans);
         }
         foreach (var (p, size) in s_large)
         {
@@ -865,12 +851,50 @@ public static unsafe partial class Ref
         return live;
     }
 
-    static void Hole(uint from, uint to)
+    const int kSweepPages = 16;
+    sealed class SweptPages { public long Live; public int Free; public readonly List<Span32> Spans = [], BigSpans = []; }
+
+    static void SweepPage(uint page, HashSet<uint> open, SweptPages swept)
+    {
+        if (s_pageKind[page] != 1) return;
+        uint start = page << kPageBits, end = start + kPageSize, hole = start;
+        if (open.Contains(page))
+        {
+            for (uint p = start; p < end;)
+            {
+                uint size = SizeAt(p);
+                bool unused = *(ushort*)(s_base + p) == 0;
+                if (unused || IsMarked(p))
+                {
+                    if (!unused) swept.Live += size;
+                    Hole(swept, hole, p);
+                    hole = p + size;
+                }
+                p += size;
+            }
+        }
+        else
+        {
+            if (s_pageMarked[page] != Collections) { s_pageKind[page] = 0; swept.Free++; return; }
+            ulong* marks = s_marks + (start >> 9);
+            for (uint word = 0; word < kPageSize / 512; word++)
+                for (ulong w = marks[word]; w != 0; w &= w - 1)
+                {
+                    uint p = start + (word << 9) + (uint)BitOperations.TrailingZeroCount(w) * 8, size = SizeAt(p);
+                    swept.Live += size;
+                    if (p > hole) Hole(swept, hole, p);
+                    hole = p + size;
+                }
+        }
+        Hole(swept, hole, end);
+    }
+
+    static void Hole(SweptPages swept, uint from, uint to)
     {
         if (from >= to) return;
         Close(from, to);
         uint size = to - from;
-        if (size >= kMinSpan) (size > 4 * kMediumObject ? s_bigSpans : s_spans).Add(new(from, to));
+        if (size >= kMinSpan) (size > 4 * kMediumObject ? swept.BigSpans : swept.Spans).Add(new(from, to));
     }
 
     /// <summary>Frees the slots of dead objects; before anything else, while their headers still tell.</summary>
