@@ -17,14 +17,15 @@
     <PublishReadyToRunComposite Condition="'$(SelfContained)' == 'true'">true</PublishReadyToRunComposite>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/V8Sharp/V8Sharp.csproj" />
+    <ProjectReference Include="$(V8SharpEngineProject)" />
     <ProjectReference Include="../../src/V8Sharp.Oracle/V8Sharp.Oracle.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="../Shared/NitroBackend.cs" />
     <PackageReference Include="Microsoft.ClearScript.V8" />
-    <PackageReference Include="NitroJIT" />
+    <!-- Another compiler for the IL that the managed engine makes. -->
+    <Compile Include="../Shared/NitroBackend.cs" Condition="'$(V8SharpEngine)' == 'managed'" />
+    <PackageReference Include="NitroJIT" Condition="'$(V8SharpEngine)' == 'managed'" />
   </ItemGroup>
 
 </Project>

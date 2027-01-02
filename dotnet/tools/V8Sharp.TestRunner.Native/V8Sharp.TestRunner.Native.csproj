@@ -1,12 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The test runner over the translated engine (../V8Sharp.NativeTranslator/build-native.sh first). -->
+  <!-- The test runner over the translated engine (src/V8Sharp.Native), the default one. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>V8Sharp.TestRunner</AssemblyName>
     <RootNamespace>V8Sharp.TestRunner</RootNamespace>
     <IsPackable>false</IsPackable>
     <ServerGarbageCollection>false</ServerGarbageCollection>
-    <Native>$(MSBuildThisFileDirectory)../../artifacts/native</Native>
+    <!-- (The engine is a program as well: its shell.) -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
   </PropertyGroup>
   <!-- dotnet publish -p:PublishAot=true: the suites on the form that the engine ships in (as src/V8Sharp.Native). -->
   <PropertyGroup Condition="'$(PublishAot)' == 'true'">
@@ -22,7 +23,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../V8Sharp.TestRunner/**/*.cs" Exclude="../V8Sharp.TestRunner/obj/**;../V8Sharp.TestRunner/bin/**;../V8Sharp.TestRunner/Engines/V8SharpEngine.cs;../V8Sharp.TestRunner/Engines/IJsEngine.cs" />
-    <Reference Include="$(Native)/V8Sharp.dll" />
+    <ProjectReference Include="../../src/V8Sharp.Native/V8Sharp.Native.csproj" />
     <ProjectReference Include="../../src/V8Sharp.Oracle/V8Sharp.Oracle.csproj" />
     <ProjectReference Include="../../src/V8Sharp.Parsing/V8Sharp.Parsing.csproj" />
     <ProjectReference Include="../../src/V8Sharp.RegExp/V8Sharp.RegExp.csproj" />

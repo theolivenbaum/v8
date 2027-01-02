@@ -19,7 +19,8 @@ static class Check
         return 0;
     }
 
-    public static void Run(Engine e, string? output)
+    /// <summary>Translates the engine and compiles the result; the number of errors.</summary>
+    public static int Run(Engine e, string? output)
     {
         var options = (CSharpParseOptions)e.Compilation.SyntaxTrees.First().Options;
         var done = e.Compilation.SyntaxTrees.Where(static t => Path.GetFileName(t.FilePath) != "NativeValue.cs").AsParallel().AsOrdered().Select(tree =>
@@ -53,5 +54,6 @@ static class Check
         if (output is not null) File.WriteAllLines(Path.Combine(output, "errors.txt"), errors.Select(static x => $"{Path.GetFileName(x.Location.SourceTree?.FilePath)}:{x.Location.GetLineSpan().StartLinePosition.Line + 1} {x.Id} {x.GetMessage()}").Order());
         Console.WriteLine("\nhazards:");
         foreach (var g in done.SelectMany(static d => d.Hazards).GroupBy(static h => h.What).OrderByDescending(static g => g.Count())) Console.WriteLine($"  {g.Count(),5} {g.Key}");
+        return errors.Count;
     }
 }

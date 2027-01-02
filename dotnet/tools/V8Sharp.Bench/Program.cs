@@ -16,22 +16,16 @@ namespace V8Sharp.Bench;
 public static partial class Program
 {
     /// <summary>
-    /// CPU time of the calling thread in milliseconds (Linux: the first field
-    /// of /proc/thread-self/schedstat, in nanoseconds), or NaN elsewhere.
+    /// CPU time of the calling thread in milliseconds, or NaN on Windows.
     /// </summary>
-    public static double ThreadCpuTimeMs()
-    {
-        try
-        {
-            string stat = File.ReadAllText("/proc/thread-self/schedstat");
-            int space = stat.IndexOf(' ');
-            return long.Parse(space < 0 ? stat : stat[..space], CultureInfo.InvariantCulture) / 1e6;
-        }
-        catch (IOException)
-        {
-            return double.NaN;
-        }
-    }
+    public static double ThreadCpuTimeMs() =>
+        OperatingSystem.IsWindows() || clock_gettime(OperatingSystem.IsMacOS() ? 16 : 3, out Timespec t) != 0 ? double.NaN : t.Seconds * 1e3 + t.Nanoseconds / 1e6;
+
+    struct Timespec { public long Seconds, Nanoseconds; }
+
+    /// <summary>With CLOCK_THREAD_CPUTIME_ID. (/proc/thread-self/schedstat only moves every 4 ms on newer kernels.)</summary>
+    [System.Runtime.InteropServices.DllImport("libc")]
+    static extern int clock_gettime(int clock, out Timespec time);
 
     /// <summary>Octane 2.0 benchmarks, in the order of Octane's run.js.</summary>
     static readonly string[] OctaneBenchmarks =

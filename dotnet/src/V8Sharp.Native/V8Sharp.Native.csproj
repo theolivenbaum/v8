@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The engine and its shell over the native heap: generated from src/V8Sharp and src/V8Sharp.D8 by
-       tools/V8Sharp.NativeTranslator (run tools/V8Sharp.NativeTranslator/build-native.sh), plus Ref.cs. -->
+  <!-- The engine and its shell over the native heap: the files here, and the source that tools/V8Sharp.NativeTranslator
+       generates from src/V8Sharp and src/V8Sharp.D8. The build runs the translator when one of its inputs changed. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <!-- The name the engine's own libraries open their internals to. -->
@@ -29,11 +29,39 @@
     <TrimmerRootAssembly Include="V8Sharp;V8Sharp.Base;V8Sharp.Parsing;V8Sharp.RegExp;V8Sharp.Wasm;V8Sharp.Codegen;System.Collections" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="$(Generated)/**/*.cs" />
     <ProjectReference Include="../V8Sharp.Base/V8Sharp.Base.csproj" />
     <ProjectReference Include="../V8Sharp.Parsing/V8Sharp.Parsing.csproj" />
     <ProjectReference Include="../V8Sharp.RegExp/V8Sharp.RegExp.csproj" />
     <ProjectReference Include="../V8Sharp.Wasm/V8Sharp.Wasm.csproj" />
     <ProjectReference Include="../V8Sharp.Codegen/V8Sharp.Codegen.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EngineSource Include="../V8Sharp/**/*.cs" Exclude="../V8Sharp/obj/**;../V8Sharp/bin/**" />
+    <EngineSource Include="../V8Sharp.D8/*.cs;../../tools/V8Sharp.TestRunner/Engines/V8SharpEngine.cs;../../tools/V8Sharp.TestRunner/Engines/IJsEngine.cs" />
+    <EngineSource Include="../../tools/V8Sharp.NativeTranslator/*.cs;../V8Sharp/V8Sharp.csproj;$(MSBuildProjectFullPath)" />
+    <EngineSource Include="../V8Sharp.Base/**/*.cs;../V8Sharp.Parsing/**/*.cs;../V8Sharp.RegExp/**/*.cs;../V8Sharp.Wasm/**/*.cs;../V8Sharp.Codegen/**/*.cs" Exclude="../*/obj/**;../*/bin/**" />
+  </ItemGroup>
+  <!-- After the libraries are built, so that nothing builds them twice at a time. The translator reads the Release build for no
+       particular platform, whatever this project is built for. -->
+  <Target Name="GenerateEngine" AfterTargets="ResolveProjectReferences" BeforeTargets="CoreCompile" Inputs="@(EngineSource)" Outputs="$(Generated).stamp">
+    <PropertyGroup>
+      <NotForTheTranslator>RuntimeIdentifier;SelfContained;PublishAot;PublishReadyToRun;PublishReadyToRunComposite;OutDir;OutputPath;_CommandLineDefinedOutputPath;_CommandLineDefinedSelfContained;PublishDir;NoBuild;Suite</NotForTheTranslator>
+      <TranslatorDirectory>$(MSBuildThisFileDirectory)../../tools/V8Sharp.NativeTranslator/</TranslatorDirectory>
+    </PropertyGroup>
+    <MSBuild Projects="../V8Sharp/V8Sharp.csproj;$(TranslatorDirectory)V8Sharp.NativeTranslator.csproj" Targets="Restore" Properties="Configuration=Release;MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" RemoveProperties="$(NotForTheTranslator)" />
+    <MSBuild Projects="../V8Sharp/V8Sharp.csproj;$(TranslatorDirectory)V8Sharp.NativeTranslator.csproj" Targets="Build" Properties="Configuration=Release" RemoveProperties="$(NotForTheTranslator)" />
+    <RemoveDir Directories="$(Generated)" />
+    <MakeDir Directories="$(Generated)" />
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(TranslatorDirectory)bin/Release/net11.0/V8Sharp.NativeTranslator.dll&quot; check &quot;$(MSBuildThisFileDirectory)../..&quot; &quot;$(Generated)&quot; > &quot;$(Generated).txt&quot;" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="TranslatorResult" />
+    </Exec>
+    <Error Condition="'$(TranslatorResult)' != '0'" Text="The translated engine does not compile; see $(Generated).txt" />
+    <!-- This build makes its own assembly attributes and global usings. -->
+    <ItemGroup><OfTheSource Include="$([System.IO.Directory]::GetFiles('$(Generated)/obj/Release/net11.0', '*.cs'))" Exclude="$(Generated)/obj/Release/net11.0/StartupLoop.cs" /></ItemGroup>
+    <Delete Files="@(OfTheSource)" />
+    <Touch Files="$(Generated).stamp" AlwaysCreate="true" />
+  </Target>
+  <Target Name="IncludeEngine" DependsOnTargets="GenerateEngine" BeforeTargets="CoreCompile">
+    <ItemGroup><Compile Include="$(Generated)/**/*.cs" /></ItemGroup>
+  </Target>
 </Project>

@@ -1,10 +1,8 @@
 using Microsoft.ClearScript;
 using Microsoft.ClearScript.V8;
-using V8Sharp.Builtins;
-using V8Sharp.Codegen;
-using V8Sharp.Common;
-using V8Sharp.Objects;
+using V8Sharp.Hosting;
 using V8Sharp.Oracle;
+using ScriptEngine = V8Sharp.Hosting.ScriptEngine;
 
 namespace V8Sharp.Bench;
 
@@ -58,15 +56,16 @@ sealed class OracleHost : IBenchHost
 }
 
 /// <summary>
-/// V8Sharp in-process, with the V8 flags of one mode (the tiers: Ignition
-/// only, Ignition + baseline IL). The d8 surface is installed from API
-/// functions, as d8 does; scripts run on a thread with d8's deep stack.
+/// V8Sharp in-process, with the V8 flags of one mode. Written against the host API, so it builds with either
+/// engine (Directory.Build.props, V8SharpEngine). Scripts run on a thread with d8's deep stack.
 /// </summary>
 sealed class V8SharpHost : IBenchHost
 {
-    readonly Isolate _isolate;
+    readonly ScriptEngine _engine;
     readonly string _workDir;
+#if !V8SHARP_NATIVE_HEAP
     readonly TierProfiler? _profiler;
+#endif
 
     /// <summary>
     /// @failed-compiles: optimizing compiles that threw. Results do not show
@@ -83,109 +82,58 @@ sealed class V8SharpHost : IBenchHost
     {
         _workDir = workDir;
         Directory.SetCurrentDirectory(workDir);
+#if !V8SHARP_NATIVE_HEAP
         V8Sharp.Tools.NitroBackend.AttachIfRequested(print: true);
-        var flagList = new FlagList();
-        if (flags.Length > 0) flagList.SetFlagsFromString(flags);
-        _isolate = Isolate.New(flagList);
-        using (_isolate.Enter())
+#endif
+        _engine = new ScriptEngine(flags.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        ScriptContext context = _engine.Context;
+        ScriptValue global = context.Global;
+        void Install(ScriptValue target, string name, Func<ScriptValue[], object?> function) =>
+            target[name] = context.CreateFunction(name, (_, args) => function(args));
+        object? Print(ScriptValue[] args) { Console.WriteLine(string.Join(' ', args.AsEnumerable())); return null; }
+        object? Load(ScriptValue[] args)
         {
-            NativeContext context = _isolate.NativeContext;
-            JSGlobalObject global = context.GlobalObject;
-            Install(context, global, "print", Print);
-            Install(context, global, "printErr", Print);
-            Install(context, global, "load", Load);
-            Install(context, global, "read", Read);
-            Install(context, global, "quit", static (Isolate i, in BuiltinArguments a) => JSValue.Undefined);
-            Install(context, global, "cpuTimeMs",
-                static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(Program.ThreadCpuTimeMs()));
-            // octane-steady: compiles queued during the warm-up finish before the
-            // measured runs, so the score is the generated code, not RyuJIT.
-            // V8SHARP_TIER_PROFILE=1: sample the tiers in the measured runs of
-            // octane-steady (tierProfile(on), called by the driver; TierProfiler).
-            if (Environment.GetEnvironmentVariable("V8SHARP_TIER_PROFILE") == "1") _profiler = TierProfiler.Attach(_isolate);
-            Install(context, global, "nowMs",
-                static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(Program.NowMs()));
-            Install(context, global, "settle",
-                static (Isolate i, in BuiltinArguments a) => { Program.Settle(); return JSValue.Undefined; });
-            if (_profiler is not null)
-            {
-                Install(context, global, "tierProfile", (Isolate i, in BuiltinArguments a) =>
-                {
-                    if (a.AtOrUndefined(1).IsTrue) _profiler.Resume(); else _profiler.Pause();
-                    return JSValue.Undefined;
-                });
-            }
-            Install(context, global, "waitForCompilations",
-                static (Isolate i, in BuiltinArguments a) => { i.WaitForBackgroundCompilation(); return JSValue.Undefined; });
-            // The methods .NET has compiled, in any tier (lumen/suites.js: the
-            // warm-up ends when this stops growing).
-            Install(context, global, "compiledMethods",
-                static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(System.Runtime.JitInfo.GetCompiledMethodCount()));
-            // Bytes the CLR allocated on this thread (micro/cpu.js prints bytes per iteration).
-            Install(context, global, "allocatedBytes",
-                static (Isolate i, in BuiltinArguments a) => JSValue.FromNumber(GC.GetAllocatedBytesForCurrentThread()));
-            // octane-steady: the CLR heap's work over the measured runs (MB
-            // allocated, collections per generation, pause time), printed as
-            // @gc lines by gcReport; gcMark starts the window.
-            Install(context, global, "gcMark",
-                static (Isolate i, in BuiltinArguments a) => { GcWindow.Mark(); return JSValue.Undefined; });
-            Install(context, global, "gcReport",
-                static (Isolate i, in BuiltinArguments a) => { GcWindow.Report(); ReportFailedCompiles(); return JSValue.Undefined; });
-            JSObject d8 = _isolate.Factory.NewJSObject(context.ObjectFunction);
-            JSObject file = _isolate.Factory.NewJSObject(context.ObjectFunction);
-            Install(context, file, "execute", Load);
-            Install(context, file, "read", Read);
-            JSObject.SetOwnPropertyIgnoreAttributes(_isolate, d8, _isolate.Factory.InternalizeString("file"), file,
-                PropertyAttributes.DONT_ENUM);
-            JSObject.SetOwnPropertyIgnoreAttributes(_isolate, global, _isolate.Factory.InternalizeString("d8"), d8,
-                PropertyAttributes.DONT_ENUM);
+            string path = args[0].ToString();
+            context.Evaluate(File.ReadAllText(Path.Combine(_workDir, path)), path);
+            return null;
         }
-    }
+        object? Read(ScriptValue[] args) => File.ReadAllText(Path.Combine(_workDir, args[0].ToString()));
 
-    void Install(NativeContext context, JSObject target, string name, BuiltinFunction callback)
-    {
-        var data = new FunctionTemplateInfo(callback);
-        SharedFunctionInfo info = _isolate.Factory.NewSharedFunctionInfo(_isolate.Factory.InternalizeString(name), data,
-            Builtin.HandleApiCallOrConstruct, 0, false);
-        info.BuiltinId = Builtin.HandleApiCallOrConstruct;
-        info.LanguageMode = LanguageMode.Strict;
-        info.Native = true;
-        info.UpdateFunctionMapIndex();
-        JSFunction function = _isolate.Factory.NewFunction(info, context, context.StrictFunctionWithoutPrototypeMap);
-        JSObject.SetOwnPropertyIgnoreAttributes(_isolate, target, _isolate.Factory.InternalizeString(name), function,
-            PropertyAttributes.DONT_ENUM);
-    }
-
-    static JSValue Print(Isolate isolate, in BuiltinArguments args)
-    {
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < args.ArgcWithoutReceiver; i++)
+        Install(global, "print", Print);
+        Install(global, "printErr", Print);
+        Install(global, "load", Load);
+        Install(global, "read", Read);
+        Install(global, "quit", static _ => null);
+        Install(global, "cpuTimeMs", static _ => Program.ThreadCpuTimeMs());
+        Install(global, "nowMs", static _ => Program.NowMs());
+        Install(global, "settle", static _ => { Program.Settle(); return null; });
+        // octane-steady: compiles queued during the warm-up finish before the
+        // measured runs, so the score is the generated code, not the compiler.
+        Install(global, "waitForCompilations", _ => { _engine.Isolate.WaitForBackgroundCompilation(); return null; });
+        // The methods .NET has compiled, in any tier (lumen/suites.js: the
+        // warm-up ends when this stops growing).
+        Install(global, "compiledMethods", static _ => (double)System.Runtime.JitInfo.GetCompiledMethodCount());
+        // Bytes the CLR allocated on this thread (micro/cpu.js prints bytes per iteration).
+        Install(global, "allocatedBytes", static _ => (double)GC.GetAllocatedBytesForCurrentThread());
+        // octane-steady: the CLR heap's work over the measured runs (MB
+        // allocated, collections per generation, pause time), printed as
+        // @gc lines by gcReport; gcMark starts the window.
+        Install(global, "gcMark", static _ => { GcWindow.Mark(); return null; });
+        Install(global, "gcReport", static _ => { GcWindow.Report(); ReportFailedCompiles(); return null; });
+#if !V8SHARP_NATIVE_HEAP
+        // V8SHARP_TIER_PROFILE=1: sample the tiers in the measured runs of
+        // octane-steady (tierProfile(on), called by the driver; TierProfiler).
+        if (Environment.GetEnvironmentVariable("V8SHARP_TIER_PROFILE") == "1")
         {
-            if (i > 0) sb.Append(' ');
-            sb.Append(ObjectOps.ToString(isolate, args.Arguments[i]).ToString());
+            _profiler = TierProfiler.Attach(_engine.Isolate);
+            Install(global, "tierProfile", args => { if (args[0].ToBoolean()) _profiler.Resume(); else _profiler.Pause(); return null; });
         }
-        Console.WriteLine(sb.ToString());
-        return JSValue.Undefined;
-    }
-
-    JSValue Load(Isolate isolate, in BuiltinArguments args)
-    {
-        string path = ObjectOps.ToString(isolate, args.AtOrUndefined(1)).ToString();
-        Run(File.ReadAllText(Path.Combine(_workDir, path)), path);
-        return JSValue.Undefined;
-    }
-
-    JSValue Read(Isolate isolate, in BuiltinArguments args)
-    {
-        string path = ObjectOps.ToString(isolate, args.AtOrUndefined(1)).ToString();
-        return isolate.Factory.NewStringFromUtf16(File.ReadAllText(Path.Combine(_workDir, path)));
-    }
-
-    void Run(string source, string name)
-    {
-        JSFunction function = Compiler.CompileScript(_isolate, _isolate.Factory.NewStringFromUtf16(source),
-            _isolate.Factory.NewStringFromUtf16(name));
-        Compiler.RunScript(_isolate, function);
+#endif
+        ScriptValue d8 = context.CreateObject(), file = context.CreateObject();
+        Install(file, "execute", Load);
+        Install(file, "read", Read);
+        d8["file"] = file;
+        global["d8"] = d8;
     }
 
     void RunOnLargeStack(string source, string name)
@@ -193,21 +141,13 @@ sealed class V8SharpHost : IBenchHost
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            using (_isolate.Enter())
+            try
             {
-                try
-                {
-                    Run(source, name);
-                    Execution.PerformMicrotaskCheckpoint(_isolate);
-                }
-                catch (JavaScriptException e)
-                {
-                    failure = new InvalidOperationException(name + ": uncaught " + ObjectOps.ToString(_isolate, e.Value));
-                }
-                catch (Exception e)
-                {
-                    failure = e;
-                }
+                _engine.Evaluate(source, name);
+            }
+            catch (Exception e)
+            {
+                failure = e is ScriptException ? new InvalidOperationException(name + ": uncaught " + e.Message, e) : e;
             }
         }, 256 * 1024 * 1024);
         thread.Start();
@@ -220,10 +160,12 @@ sealed class V8SharpHost : IBenchHost
 
     public void Dispose()
     {
+#if !V8SHARP_NATIVE_HEAP
         if (_profiler is null) return;
         _profiler.Stop();
         int top = int.TryParse(Environment.GetEnvironmentVariable("V8SHARP_TIER_PROFILE_TOP"), out int t) ? t : 40;
-        using (_isolate.Enter()) _profiler.Report(Console.Out, top);
+        using (_engine.Isolate.Enter()) _profiler.Report(Console.Out, top);
+#endif
     }
 }
 

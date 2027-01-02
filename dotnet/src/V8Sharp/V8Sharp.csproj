@@ -8,6 +8,7 @@
     <!-- The cctest/unittest ports reach into engine internals, as V8's tests do. -->
     <InternalsVisibleTo Include="V8Sharp.Tests" />
     <InternalsVisibleTo Include="V8Sharp.NativeHeap" />
+    <InternalsVisibleTo Include="V8Sharp.Bench" />
     <InternalsVisibleTo Include="V8Sharp.Wasm.Tests" />
   </ItemGroup>
 

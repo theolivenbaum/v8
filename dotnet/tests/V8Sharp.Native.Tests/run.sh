@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Runs a test project on the engine over the native heap: run.sh <project, e.g. V8Sharp.Tests> [test options...]
-# (after tools/V8Sharp.NativeTranslator/build-native.sh)
 set -e
 cd "$(dirname "$0")/../.."
 suite=$1; shift

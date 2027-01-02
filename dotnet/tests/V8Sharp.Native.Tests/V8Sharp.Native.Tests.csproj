@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- A test project over the native heap: -p:Suite=V8Sharp.Tests, translated by tools/V8Sharp.NativeTranslator
-       (run.sh does both). Not in the solution: it needs the native engine in artifacts/native. -->
+       (run.sh does both). Not in the solution: it needs the translated tests. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
@@ -13,6 +13,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <NoWarn>$(NoWarn);CS0162;CS0168;CS0183;CS0184;CS0219;CS0472;CS8073;CS8600;CS8601;CS8602;CS8603;CS8604;CS8605;CS8618;CS8619;CS8620;CS8625;CS8629;CS8714;xUnit2000;xUnit2002;xUnit2003;xUnit2004;xUnit2005;xUnit2024</NoWarn>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
     <Artifacts>$(MSBuildThisFileDirectory)../../artifacts</Artifacts>
     <BaseIntermediateOutputPath>$(Artifacts)/native-tests-obj/$(Suite)/</BaseIntermediateOutputPath>
     <OutputPath>$(Artifacts)/native-tests-bin/$(Suite)/</OutputPath>
@@ -23,7 +24,7 @@
     <Compile Include="$(Artifacts)/native-tests/$(Suite)/**/*.cs" />
     <Compile Include="shared/*.cs" Exclude="shared/IsolateMemoryTest.cs" />
     <Compile Include="shared/IsolateMemoryTest.cs" Condition="'$(Suite)' == 'V8Sharp.Tests'" />
-    <Reference Include="$(Artifacts)/native/V8Sharp.dll" />
+    <ProjectReference Include="../../src/V8Sharp.Native/V8Sharp.Native.csproj" GlobalPropertiesToRemove="Suite" />
     <ProjectReference Include="../../src/V8Sharp.Oracle/V8Sharp.Oracle.csproj" />
     <ProjectReference Include="../../src/V8Sharp.Parsing/V8Sharp.Parsing.csproj" />
     <ProjectReference Include="../../src/V8Sharp.RegExp/V8Sharp.RegExp.csproj" />
@@ -32,7 +33,7 @@
     <ProjectReference Include="../../src/V8Sharp.Base/V8Sharp.Base.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(Suite)' == 'V8Sharp.AsmJs.Tests' Or '$(Suite)' == 'V8Sharp.Conformance.Tests' Or '$(Suite)' == 'V8Sharp.Lumen.Tests'">
-    <ProjectReference Include="../../tools/V8Sharp.TestRunner.Native/V8Sharp.TestRunner.Native.csproj" />
+    <ProjectReference Include="../../tools/V8Sharp.TestRunner.Native/V8Sharp.TestRunner.Native.csproj" GlobalPropertiesToRemove="Suite" />
   </ItemGroup>
   <ItemGroup Condition="'$(Suite)' == 'V8Sharp.Lumen.Tests'">
     <Compile Include="../../tools/V8Sharp.Diff/*.cs" Exclude="../../tools/V8Sharp.Diff/Program.cs" />
