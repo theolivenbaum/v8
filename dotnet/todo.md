@@ -16,6 +16,9 @@ The plan and its status are in `docs/native-heap-plan.md`, the differences from 
 - [x] Stage 0 and 1: `tools/V8Sharp.NativeTranslator` turns the engine's source into code over `src/V8Sharp.Native`
 - [x] Stage 2, speed: the interpreter runs Octane 1.13x as fast as today's (47% of V8 `--jitless`)
 - [x] Stage 3, speed: Web Tooling 2.4x today's engine once warm (41% of V8's full JIT)
+- [x] Octane, warm, without regexp, two rounds, one program compiled ahead of time: 1.43x today's engine, 38% of V8's full JIT (Node 22).
+      Level with today's: richards, raytrace, navier-stokes, box2d, zlib. DeltaBlue varies from run to run (1,550 to 3,050 runs/s
+      with the same number of compiles and deopts; the cause is not known)
 - [x] Compiler for x64 (System V and Windows) and arm64; regular expressions in machine code on both
 - [x] Several isolates and threads; `Isolate.Deinit` frees everything; cycles through both heaps are collected
 - [x] Unit tests on the native engine (`tests/V8Sharp.Native.Tests/run.sh`): V8Sharp.Tests, Wasm, AsmJs, Conformance

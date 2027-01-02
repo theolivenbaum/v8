@@ -197,8 +197,8 @@ atomics or other memories than one of 32 bits stay interpreted in it.
 
 **Where it stands.** The host API is `src/V8Sharp/Hosting` (`docs/hosting.md`): handles, no engine types, the same code on both
 engines. There was none before; the test runner and the shell reach into the engine and are compiled with it. The unit tests
-pass on Linux and Windows, on x64 and arm64. Open: full test runs on each platform, and macOS on arm64, for which GitHub has
-not given a machine yet.
+pass on all six platforms. mjsunit, message, webkit (on .NET's JIT and compiled ahead of time) and test262 pass on Linux and
+Windows, on x64 and arm64, and on macOS on arm64. Open: the same on macOS on x64, where the checkout failed in the last full run.
 
 ### Stage 6: switch
 
