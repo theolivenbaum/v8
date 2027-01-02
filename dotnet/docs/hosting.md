@@ -17,6 +17,9 @@ who["name"] = "world";
 double length = context.Global.InvokeMethod("greet", who).AsNumber();
 ```
 
+- **Choosing the engine.** Reference `$(V8SharpEngineProject)`: it is the native engine, or the managed one with
+  `-p:V8SharpEngine=managed` (see `Directory.Build.props`). A program is built for one of them.
+  `tools/V8Sharp.Bench/V8Sharp.Bench.csproj` is an example.
 - **Values.** `ScriptValue` is a handle: the JavaScript value lives as long as the handle does. Engine types (`JSValue`,
   `JSObject`) are not for hosts. On the native heap the collector can't see one that only host memory holds.
 - **Disposing.** `ScriptEngine.Dispose` gives back the engine's memory. An engine that is not disposed keeps it.

@@ -9,6 +9,15 @@ Every performance number in this project is a comparison with real V8 (the
 oracle, V8 14.7 through ClearScript) on the same machine. Numbers taken any
 other way have misled us before; follow all of the rules below.
 
+## Which engine
+
+The native engine (`src/V8Sharp.Native`) is the default and the one to report. Measure it in the form it ships in, one program
+compiled ahead of time, through its shell (`dotnet publish -c Release src/V8Sharp.Native -r linux-x64 -p:PublishAot=true -o
+artifacts/aot`, then the engine `d8sharp@artifacts/aot`). It has no .NET tiers to warm up, but its own compiler still
+compiles in the background, so the warm-up rules stay. `V8Sharp.Bench`'s own `v8sharp` engine is the one it was built
+with; `-p:V8SharpEngine=managed` builds it with the managed engine. Say which engine a number is for. What
+follows about ReadyToRun, the parity build and .NET's tiers is about the managed engine.
+
 ## The one-command way
 
 ```bash
