@@ -122,7 +122,7 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
         }
         _constants.Remove(0);
         foreach (uint c in _constants) Ref.Permanent(c);
-        foreach ((int patch, SiteFrame[] site) in _sites) _.A.PatchInt32(patch, Machine.Add(site));
+        foreach ((int patch, SiteFrame[] site) in _sites) _.A.PatchNumber(patch, Machine.Add(site));
         _machine.Size = _.A.PcOffset;
         code.DeoptPoints = _points.ToArray();
         code.SpeculationFeedback = _speculation.ToArray();
@@ -941,8 +941,7 @@ sealed unsafe partial class MachineCompiler(MaglevCompilationInfo info, MaglevCo
     /// <summary>Notes the functions that are active at a call, for stack walks.</summary>
     void Site(NodeBase n)
     {
-        _.StoreImmediate64(Masm.FramePointer, MachineFrame.kSite, 0x10000);
-        _sites.Add((_.A.PcOffset - 4, SiteOf(n)));
+        _sites.Add((_.StorePatchable(Masm.FramePointer, MachineFrame.kSite), SiteOf(n)));
     }
 
     SiteFrame[] SiteOf(NodeBase n)

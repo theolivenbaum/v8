@@ -99,7 +99,7 @@ namespace V8Sharp.Machine
     /// <summary>Where a value is: a register (0-15 general, 16-31 floating point), a spill slot, or a constant.</summary>
     public readonly record struct Loc(Loc.Kinds Kind, int Index)
     {
-        public enum Kinds : byte { None, Register, Slot, Constant }
+        public enum Kinds : byte { None, Half, Register, Slot, Constant }
         public static Loc R(int r) => new(Kinds.Register, r);
         public static Loc S(int slot) => new(Kinds.Slot, slot);
         public static Loc C(uint value) => new(Kinds.Constant, (int)value);
@@ -187,8 +187,8 @@ namespace V8Sharp.Machine
 
     public static unsafe partial class Machine
     {
-        /// <summary>Whether this process can run machine code for its heap. (The ARM64 backend is not written yet.)</summary>
-        public static bool Supported { get; } = Platform.Supported && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+        /// <summary>Whether this process can run machine code for its heap.</summary>
+        public static bool Supported { get; } = Platform.Supported;
 
         static readonly List<MachineState> s_states = [];
         static readonly List<object?> s_objects = [null];
@@ -600,6 +600,7 @@ namespace V8Sharp.Machine
             m->RegisterLimit = isolate.RegisterStackLimit;
             if (m->StackLimit == 0 || t_stack != m->StackLimit) SetStackLimit(m);
             Context saved = isolate.Context;
+            uint context = m->Context;                  // (of the machine code that called the C# this is called from)
             m->Context = saved.Ptr;
             if (argc < 0 && m->Incoming == 0 && code.TakesNewTarget) { m->Incoming = isolate.MaglevNewTarget._v; isolate.MaglevNewTarget = default; }
             m->Segment = &segment;
@@ -607,6 +608,7 @@ namespace V8Sharp.Machine
             m->Segment = outer;
             if (outer is not null) m->Top = outer->Top;
             m->RegisterTop = registers;
+            m->Context = context;
             isolate.RegisterStackTop = top;             // (C# called from a frame with a window leaves it above that)
             isolate.Context = saved;
             isolate.PopFramesTo(depth);

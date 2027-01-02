@@ -12,7 +12,7 @@ namespace V8Sharp.Machine;
 
 sealed unsafe class FrontStubs
 {
-    readonly Assembler a = new();
+    readonly Assembler a = Assembler.Create();
     readonly Label slow;
     const Reg rax = Reg.rax, r10 = Reg.r10, r11 = Reg.r11, cage = Reg.r14, block = Reg.r13;
     static Reg Argument(int i) => (Reg)Masm.Arguments[i];
@@ -21,7 +21,7 @@ sealed unsafe class FrontStubs
     static int False => (int)JSValue.False._v;
     static int Hole => (int)JSValue.TheHole._v;
 
-    FrontStubs() => slow = a.NewLabel();
+    FrontStubs() { a.EntryPoint(); slow = a.NewLabel(); }
 
     /// <summary>The stub for a function of the helpers, or 0.</summary>
     public static nint Generate(string name, nint helper)
@@ -218,7 +218,7 @@ sealed unsafe class FrontStubs
     /// <summary>String.prototype.slice and substring with numbers (SubString in builtins-string-gen.cc).</summary>
     void Slice(bool substring)
     {
-        Reg s = Argument(1), from = Argument(4), count = Argument(5), x = Argument(0);
+        Reg s = Argument(1), from = Argument(4), count = Argument(5), x = Reg.rdi;                            // (the first argument, or none)
         Label empty = a.NewLabel(), whole = a.NewLabel(), sliced = a.NewLabel(), one = a.NewLabel(), copy = a.NewLabel(), flat = a.NewLabel();
         StringLength(r10, s);
         void Clamp(Reg to, Reg value)

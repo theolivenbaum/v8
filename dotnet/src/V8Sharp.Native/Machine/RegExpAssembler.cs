@@ -34,7 +34,7 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
     public const int kStackSize = 1 << 20;
     const int kMaxBacktracks = 1 << 22;
 
-    readonly Assembler _a = new();
+    readonly Assembler _a = Assembler.Create();
     readonly Dictionary<Target, Label> _labels = new(ReferenceEqualityComparer.Instance);
     readonly List<Target> _backtracks = [];
     readonly Label _entry, _start, _success, _fail, _backtrack, _overflow, _return;
@@ -177,14 +177,13 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
 
     void BackReference(int startReg, bool backward, int ignoreCase, Target? onNoMatch)
     {
-        if (OperatingSystem.IsWindows()) throw new NotSupportedException("back references");
+        if (Masm.Windows) throw new NotSupportedException("back references");
         Reg[] live = [pos, end, stack, output, limit, start1];
         foreach (Reg r in live) _a.Pushq(r);
-        _a.Movq(rax, pos);
-        _a.Movq(Reg.rcx, rax); _a.Movq(Reg.rdi, end); _a.Movq(Reg.r8, start1);
+        _a.Movq(Reg.rcx, pos); _a.Movq((Reg)Masm.Arguments[0], end); _a.Movq(Reg.r8, start1);
         _a.Movq(Reg.rsi, Slot(startReg)); _a.Movq(Reg.rdx, Slot(startReg + 1));
         _a.Movl(Reg.r9, (backward ? 1 : 0) | ignoreCase << 1 | 2 << 3);
-        _a.Movq(rax, (nint)(delegate* unmanaged<byte*, long, long, long, long, int, long>)&Compare); _a.Call(rax);
+        _a.Movq(tmp, (nint)(delegate* unmanaged<byte*, long, long, long, long, int, long>)&Compare); _a.Call(tmp);
         for (int i = live.Length - 1; i >= 0; i--) _a.Popq(live[i]);
         _a.Cmpq(rax, int.MinValue); Branch(Condition.equal, onNoMatch);
         _a.Movq(pos, rax);
@@ -301,6 +300,7 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         // (rdi: characters, rsi: length, rdx: start index, rcx: captures; r13: the isolate's block; on every platform.)
         bool stackUsed = BacktrackStackUsed;
         _a.Bind(_entry);
+        _a.EntryPoint();
         _a.Pushq(rbp); _a.Movq(rbp, rsp);
         // The registers, in reach of the guard page a page at a time.
         int frame = (8 * (_registers + 1) + 15) & ~15;
@@ -329,7 +329,7 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         _a.Bind(_overflow); _a.Movl(rax, -1); _a.Jmp(_return);
         nint* table = (nint*)NativeMemory.Alloc((nuint)(8 * Math.Max(1, _backtracks.Count)));
         _a.Bind(_backtrack);
-        if (stackUsed) { if (!_forExec) { _a.Addq(Backtracks, 1); _a.J(Condition.equal, _overflow); } Pop(rax); _a.Movq(tmp, (long)table); _a.Movq(rax, new Operand(tmp, 0, rax, ScaleFactor.times_8)); _a.Jmp(rax); }
+        if (stackUsed) { if (!_forExec) { _a.Addq(Backtracks, 1); _a.J(Condition.equal, _overflow); } Pop(rax); _a.Movq(tmp, (long)table); _a.Movq(rax, new Operand(tmp, 0, rax, ScaleFactor.times_8)); _a.JmpInside(rax); }
         else _a.Jmp(_fail);
 
         nint address = ExecutableMemory.Add(_a.Code);
@@ -346,8 +346,15 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
     /// <summary>Loads the registers that the code takes its arguments in.</summary>
     static delegate* unmanaged<char*, nint, nint, int*, MachineIsolate*, nint, int> Enter()
     {
-        var a = new Assembler();
-        bool windows = OperatingSystem.IsWindows();
+        Assembler a = Assembler.Create();
+        bool windows = Masm.Windows;
+        if (a is V8Sharp.Codegen.Arm64.Assembler arm)
+        {
+            arm.EnterFromCSharp();
+            a.Movq(Reg.rdi, rax); a.Movq(Reg.r13, Reg.r8); a.Call(Reg.r9);
+            arm.LeaveToCSharp();
+            return (delegate* unmanaged<char*, nint, nint, int*, MachineIsolate*, nint, int>)ExecutableMemory.Add(a.Code);
+        }
         a.Pushq(Reg.r13);
         if (windows)
         {
@@ -432,8 +439,9 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
     /// </summary>
     public static nint GenerateTest(nint helper)
     {
-        var a = new Assembler();
-        bool windows = OperatingSystem.IsWindows();
+        Assembler a = Assembler.Create();
+        a.EntryPoint();
+        bool windows = Masm.Windows;
         Reg m = Reg.r13, cage = Reg.r14, x = Reg.r10, y = Reg.r11, target = windows ? Reg.rdx : Reg.rsi, o = windows ? Reg.r8 : Reg.rdx, s = windows ? Reg.r9 : Reg.rcx;
         Operand Heap(Reg p, int at) => new(cage, at, p, ScaleFactor.times_1);
         Operand Block(int at) => new(m, at);
@@ -493,8 +501,8 @@ sealed unsafe class RegExpAssembler : RegExpMacroAssembler
         a.Bind(again);
         a.Movq(target, new Operand(Reg.rsp, 0)); a.Movq(o, new Operand(Reg.rsp, 8)); a.Movq(s, new Operand(Reg.rsp, 16));
         a.Addq(Reg.rsp, 56);
-        a.Movq(windows ? Reg.rcx : Reg.rdi, m);
         a.Bind(slow);
+        a.Movq((Reg)Masm.Arguments[0], m);
         a.Movq(x, (long)helper);
         a.Jmp(x);
         a.Bind(sliced);

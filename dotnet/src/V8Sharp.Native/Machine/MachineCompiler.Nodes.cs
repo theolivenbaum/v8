@@ -110,7 +110,7 @@ sealed unsafe partial class MachineCompiler
         var moves = new List<(Loc, Loc, bool)>();
         var late = new List<(Loc To, Arg Arg)>();
         ReadOnlySpan<char> kinds = stub.Signature.AsSpan(1);
-        int general = 1, floating = 0, stack = 0, k = 0;
+        int general = 1, floating = 0, stack = 0, eighth = -1, k = 0;
         bool engine = false;
         foreach (char c in kinds)
         {
@@ -120,22 +120,33 @@ sealed unsafe partial class MachineCompiler
             Loc to;
             int register = Masm.Windows ? general + floating < 4 ? general + floating : -1 : isFloat ? floating < Masm.FloatArguments.Length ? floating : -1 : general < Masm.Arguments.Length ? general : -1;
             if (isFloat) floating++; else general++;
-            to = register >= 0 ? Loc.R(isFloat ? Masm.FloatArguments[register] : Masm.Arguments[register]) : new Loc(Loc.Kinds.None, stack++);
+            if (register >= 0) to = Loc.R(isFloat ? Masm.FloatArguments[register] : Masm.Arguments[register]);
+            // (arm64 has an eighth register for arguments, which has no name here: the value waits above the others.)
+            else if (Masm.Arm64 && !isFloat && eighth < 0) to = new Loc(Loc.Kinds.None, eighth = kEighthArgument);
+            else
+            {
+                // (Apple's systems give each argument on the stack only its own size.)
+                int size = OperatingSystem.IsMacOS() && Masm.Arm64 && c is 't' or 'i' or 'b' ? 4 : 8;
+                stack = (stack + size - 1) & -size;
+                to = new Loc(size == 4 ? Loc.Kinds.Half : Loc.Kinds.None, stack);
+                stack += size;
+            }
             Place(moves, late, to, a, isFloat);
         }
         if (k != args.Length) throw new InvalidOperationException($"{n.Opcode}: {args.Length} arguments for a helper of {stub.Signature}");
-        _outgoing = Math.Max(_outgoing, Masm.ShadowSpace + 8 * stack);
+        if (eighth >= 0 && stack > eighth) throw Unsupported("too many arguments");
+        _outgoing = Math.Max(_outgoing, Masm.ShadowSpace + (eighth >= 0 ? eighth + 8 : stack));
         // (Arguments on the stack first: they need no register.)
         for (int i = 0; i < late.Count; i++)
-            if (late[i].To.Kind == Loc.Kinds.None) { LateArgument(late[i].To, late[i].Arg); late.RemoveAt(i--); }
+            if (late[i].To.Kind is Loc.Kinds.None or Loc.Kinds.Half) { LateArgument(late[i].To, late[i].Arg); late.RemoveAt(i--); }
         for (int i = 0; i < moves.Count; i++)
         {
             (Loc to, Loc from, bool isFloat) = moves[i];
-            if (to.Kind != Loc.Kinds.None) continue;
+            if (to.Kind is not (Loc.Kinds.None or Loc.Kinds.Half)) continue;
             int r = from.Kind == Loc.Kinds.Register ? from.Index : isFloat ? Masm.FloatScratch : Masm.Scratch;
             if (from.Kind == Loc.Kinds.Constant) { if (isFloat) _.FloatImmediate(r, _floatConstants[from.Index]); else _.Immediate(r, from.Index); }
             else if (from.Kind == Loc.Kinds.Slot) LoadLoc(r, from, isFloat);
-            _.Store64(Masm.StackPointer, Masm.ShadowSpace + 8 * to.Index, r);
+            Outgoing(to, r);
             moves.RemoveAt(i--);
         }
         for (int r = 0; r < 32; r++) if (_regs[r] is { } v && IsVolatile(r) && v.LastUse > _pos) Need(v);
@@ -143,6 +154,7 @@ sealed unsafe partial class MachineCompiler
         foreach ((Loc to, Arg a) in late) LateArgument(to, a);
         if (engine) { Site(n); _.Store64(Masm.Roots, MachineIsolate.kTop, Masm.FramePointer); }
         _.Move(Masm.Arguments[0], Masm.Roots);
+        if (eighth >= 0) _.LoadEighthArgument(eighth);
         _.Call(stub.Address);
         _temps = _locked = 0;
         for (int r = 0; r < 32; r++) if (IsVolatile(r)) Drop(r);
@@ -181,7 +193,14 @@ sealed unsafe partial class MachineCompiler
             case ArgKind.RegisterRef: WindowAddress(r, a.At!, (int)a.X); break;
             default: _.Load(r, Masm.FramePointer, WindowSlot); _.AddImmediate64(r, WindowIndex(a.At!, (int)a.X)); break;
         }
-        if (to.Kind != Loc.Kinds.Register) _.Store64(Masm.StackPointer, Masm.ShadowSpace + 8 * to.Index, r);
+        if (to.Kind != Loc.Kinds.Register) Outgoing(to, r);
+    }
+
+    const int kEighthArgument = 64;
+    /// <summary>Stores an argument on the stack; the index is the offset.</summary>
+    void Outgoing(Loc to, int r)
+    {
+        if (to.Kind == Loc.Kinds.Half) _.Store(Masm.StackPointer, to.Index, r); else _.Store64(Masm.StackPointer, Masm.ShadowSpace + to.Index, r);
     }
 
     /// <summary>After a call that may have thrown: to the catch block, or out of the function.</summary>

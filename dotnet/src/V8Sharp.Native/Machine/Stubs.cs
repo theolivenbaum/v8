@@ -87,6 +87,7 @@ public static unsafe partial class Machine
         m.LoadHeap(Masm.Result, x, 0);
         a.Ret();
         m.Bind(slow);
+        m.Move(Masm.Arguments[0], Masm.Roots);                      // (the result's register on arm64)
         m.Immediate64(x, helper);
         a.Jmp(Reg.r10);
 
@@ -201,7 +202,7 @@ public static unsafe partial class Machine
     {
         var m = new Masm();
         Assembler a = m.A;
-        int registers = Masm.Windows ? 4 : 6;
+        int registers = Masm.Arguments.Length;
         Reg o = (Reg)Masm.Arguments[3], name = nameArgument < registers ? (Reg)Masm.Arguments[nameArgument] : Reg.rax, entry = Reg.r10, t = Reg.r11, value = Reg.rax;
         // (With rdx pushed.)
         void LoadArgument(Reg to, int argument, int pushed)
@@ -261,6 +262,7 @@ public static unsafe partial class Machine
         m.Bind(restore);
         a.Popq(Reg.rdx);
         m.Bind(slow);
+        m.Move(Masm.Arguments[0], Masm.Roots);
         a.Movq(Reg.r10, (long)helper);
         a.Jmp(Reg.r10);
 
@@ -425,12 +427,17 @@ public static unsafe partial class Machine
         bool windows = Masm.Windows;
 
         // uint entry(code, function, argc, args, count, m)
-        var a = new Assembler();
-        a.Pushq(Reg.rbp); a.Movq(Reg.rbp, Reg.rsp);
-        a.Pushq(Reg.rbx); a.Pushq(Reg.r12); a.Pushq(Reg.r13); a.Pushq(Reg.r14); a.Pushq(Reg.r15);
-        if (windows) { a.Pushq(Reg.rdi); a.Pushq(Reg.rsi); }
+        Assembler a = Assembler.Create();
+        var arm = a as V8Sharp.Codegen.Arm64.Assembler;
         int saved = windows ? 56 : 40, floats = windows ? 160 : 0;
-        a.Subq(Reg.rsp, floats + 8);
+        if (arm is not null) arm.EnterFromCSharp();
+        else
+        {
+            a.Pushq(Reg.rbp); a.Movq(Reg.rbp, Reg.rsp);
+            a.Pushq(Reg.rbx); a.Pushq(Reg.r12); a.Pushq(Reg.r13); a.Pushq(Reg.r14); a.Pushq(Reg.r15);
+            if (windows) { a.Pushq(Reg.rdi); a.Pushq(Reg.rsi); }
+            a.Subq(Reg.rsp, floats + 8);
+        }
         for (int i = 0; i < floats / 16; i++) a.Movsd(new Operand(Reg.rsp, 8 * i), (XMMRegister)(6 + i));
         Reg code = Reg.r10, function = Reg.r11, count = Reg.r12, args = Reg.rbx;
         if (windows)
@@ -440,7 +447,7 @@ public static unsafe partial class Machine
         }
         else
         {
-            a.Movq(code, Reg.rdi); a.Movl(function, Reg.rsi); a.Movl(Reg.rsi, Reg.rdx); a.Movq(args, Reg.rcx);
+            a.Movq(code, (Reg)Masm.Arguments[0]); a.Movl(function, Reg.rsi); a.Movl(Reg.rsi, Reg.rdx); a.Movq(args, Reg.rcx);
             a.Movl(count, Reg.r8); a.Movq(Reg.r13, Reg.r9);
         }
         a.Movq(Reg.r14, (long)Ref.s_base);
@@ -458,12 +465,16 @@ public static unsafe partial class Machine
         a.J(Condition.not_equal, copy);
         a.Movl(Reg.rdi, function);
         a.Call(code);
-        a.Leaq(Reg.rsp, new Operand(Reg.rbp, -saved - floats - 8));
-        for (int i = 0; i < floats / 16; i++) a.Movsd((XMMRegister)(6 + i), new Operand(Reg.rsp, 8 * i));
-        a.Addq(Reg.rsp, floats + 8);
-        if (windows) { a.Popq(Reg.rsi); a.Popq(Reg.rdi); }
-        a.Popq(Reg.r15); a.Popq(Reg.r14); a.Popq(Reg.r13); a.Popq(Reg.r12); a.Popq(Reg.rbx); a.Popq(Reg.rbp);
-        a.Ret();
+        if (arm is not null) arm.LeaveToCSharp();
+        else
+        {
+            a.Leaq(Reg.rsp, new Operand(Reg.rbp, -saved - floats - 8));
+            for (int i = 0; i < floats / 16; i++) a.Movsd((XMMRegister)(6 + i), new Operand(Reg.rsp, 8 * i));
+            a.Addq(Reg.rsp, floats + 8);
+            if (windows) { a.Popq(Reg.rsi); a.Popq(Reg.rdi); }
+            a.Popq(Reg.r15); a.Popq(Reg.r14); a.Popq(Reg.r13); a.Popq(Reg.r12); a.Popq(Reg.rbx); a.Popq(Reg.rbp);
+            a.Ret();
+        }
         nint entry = ExecutableMemory.Add(a.Code);
 
         // The exit's number is in the scratch register.

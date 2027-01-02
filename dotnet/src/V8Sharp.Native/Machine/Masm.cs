@@ -12,23 +12,29 @@ enum Alu { Add, Sub, And, Or, Xor, Mul }
 enum Shift { Left, Right, RightLogical }
 enum FloatOp { Add, Sub, Mul, Div }
 
-/// <summary>x64. Scratch registers: r10, r11, xmm14, xmm15. r13 is the isolate's block, r14 the base of the heap.</summary>
+/// <summary>
+/// Registers have their x64 numbers, on arm64 too (Codegen/Arm64/Assembler.cs). Scratch registers: r10, r11, xmm14,
+/// xmm15. r13 is the isolate's block, r14 the base of the heap.
+/// </summary>
 sealed class Masm
 {
     public const int Scratch = 10, Scratch2 = 11, Roots = 13, Cage = 14, FramePointer = 5, StackPointer = 4, FloatScratch = 30, FloatScratch2 = 31;
     public static readonly int[] General = [0, 1, 2, 6, 7, 8, 9, 3, 12, 15];
     public static readonly int[] FloatRegisters = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29];
     public const int Result = 0, FloatResult = 16;
-    public static readonly bool Windows = OperatingSystem.IsWindows();
+    public static readonly bool Arm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+    /// <summary>Whether C# functions are called as on Windows on x64.</summary>
+    public static readonly bool Windows = OperatingSystem.IsWindows() && !Arm64;
     /// <summary>The argument registers of C# functions.</summary>
-    public static readonly int[] Arguments = Windows ? [1, 2, 8, 9] : [7, 6, 2, 1, 8, 9];
+    public static readonly int[] Arguments = Windows ? [1, 2, 8, 9] : Arm64 ? [0, 6, 2, 1, 8, 9, 7] : [7, 6, 2, 1, 8, 9];
     public static readonly int[] FloatArguments = Windows ? [16, 17, 18, 19] : [16, 17, 18, 19, 20, 21, 22, 23];
     /// <summary>The stack space a caller leaves for its callee (Windows).</summary>
     public static readonly int ShadowSpace = Windows ? 32 : 0;
     /// <summary>The registers of a call between machine functions.</summary>
     public const int CallFunction = 7, CallArgc = 6;
 
-    public readonly Assembler A = new();
+    public readonly Assembler A = Assembler.Create();
+    public Masm() => A.EntryPoint();
 
     static Reg R(int r) => (Reg)r;
     static XMMRegister X(int r) => (XMMRegister)(r - 16);
@@ -74,6 +80,8 @@ sealed class Masm
     public void Store64(int b, int disp, int s) { if (s >= 16) A.Movsd(new Operand(R(b), disp), X(s)); else A.Movq(new Operand(R(b), disp), R(s)); }
     public void StoreImmediate(int b, int disp, int value) => A.Movl(new Operand(R(b), disp), value);
     public void StoreImmediate64(int b, int disp, int value) => A.Movq(new Operand(R(b), disp), value);
+    /// <summary>A number that is known at the end, for PatchNumber at the result.</summary>
+    public int StorePatchable(int b, int disp) => A.StorePatchable(new Operand(R(b), disp));
     public void Address(int d, int b, int disp) => A.Leaq(R(d), new Operand(R(b), disp));
 
     static Operand Heap(int o, int disp) => new(R(Cage), disp, R(o));
@@ -153,6 +161,7 @@ sealed class Masm
     /// <summary>A shift by a register; changes the scratch registers only.</summary>
     public void ShiftBy(Shift op, int d, int a, int by)
     {
+        if (A is V8Sharp.Codegen.Arm64.Assembler arm) { arm.ShiftBy(op == V8Sharp.Machine.Shift.Left ? 0 : op == V8Sharp.Machine.Shift.Right ? 2 : 1, R(d), R(a), R(by)); return; }
         // (the count must be in rcx, which may hold anything)
         A.Movl(R(Scratch), R(a));
         A.Movq(R(Scratch2), Reg.rcx);
@@ -201,7 +210,7 @@ sealed class Masm
     public void FloatToIntExact(int d, int a, Label fail)
     {
         Label nonzero = NewLabel();
-        A.Cvttsd2si(R(d), X(a));
+        A.Cvttsd2siInRange(R(d), X(a));
         A.Xorpd(X(FloatScratch2), X(FloatScratch2)); A.Cvtlsi2sd(X(FloatScratch2), R(d));
         A.Ucomisd(X(FloatScratch2), X(a));
         A.J(Condition.not_equal, fail); A.J(Condition.parity_even, fail);
@@ -213,6 +222,7 @@ sealed class Masm
     /// <summary>A signed division of 32-bit values for a known nonzero divisor; remainder or quotient. Changes the scratch registers.</summary>
     public void Divide(int d, int a, int b, bool remainder)
     {
+        if (A is V8Sharp.Codegen.Arm64.Assembler arm) { arm.Divide(R(d), R(a), R(b), remainder); return; }
         // rax and rdx may hold values: they are kept on the stack around the division.
         A.Movl(R(Scratch), R(a)); A.Movl(R(Scratch2), R(b));
         A.Pushq(Reg.rax); A.Pushq(Reg.rdx);
@@ -221,6 +231,8 @@ sealed class Masm
         A.Popq(Reg.rdx); A.Popq(Reg.rax);
         A.Movl(R(d), R(Scratch));
     }
+
+    public void LoadEighthArgument(int offset) => ((V8Sharp.Codegen.Arm64.Assembler)A).LoadEighthArgument(offset);
 
     /// <summary>Calls; changes only the scratch register before.</summary>
     public void Call(nint address) { A.Movq(R(Scratch2), address); A.Call(R(Scratch2)); }
@@ -232,8 +244,8 @@ sealed class Masm
         return default;
     }
     /// <summary>Reserves the frame; the size is known at the end (<see cref="PatchFrame"/>).</summary>
-    public int ReserveFrame() { A.Subq(Reg.rsp, 1 << 20); return A.PcOffset - 4; }
-    public void PatchFrame(int at, int size) => A.PatchInt32(at, size);
+    public int ReserveFrame() => A.ReservePatchable();
+    public void PatchFrame(int at, int size) => A.PatchNumber(at, size);
     public void Leave() { A.Movq(Reg.rsp, Reg.rbp); A.Popq(Reg.rbp); A.Ret(); }
     public void MoveStack(int by) { if (by < 0) A.Subq(Reg.rsp, -by); else A.Addq(Reg.rsp, by); }
 
