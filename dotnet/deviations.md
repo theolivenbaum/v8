@@ -1079,6 +1079,9 @@ for now, to be revisited when the reason goes away.
   construct stub, which puts the RangeError at about the recursion depth V8
   reaches (12593 vs 12456 plain calls, 4844 vs 4790 constructs). The .NET
   stack is checked with `TryEnsureSufficientExecutionStack` on ordinary entries.
+  Recursion that stays in the runtime (proxies, prototype chains) may take
+  32 x `--stack-size` of .NET stack (`StackGuard.StackCheck`; .NET's frames
+  are larger than V8's, and unwinding them is slow).
   Builtins and the JSON serializer run on the .NET stack, which V8Sharp's
   register-stack limit does not see, so a call to a builtin reserves 12
   register slots (`kBuiltinFrameSlots`, about a builtin exit frame) and each

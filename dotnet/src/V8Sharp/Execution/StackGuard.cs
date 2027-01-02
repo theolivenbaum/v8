@@ -220,7 +220,32 @@ public sealed class StackGuard(Isolate isolate)
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void StackCheck(Isolate isolate)
     {
-        if (HasOverflowed()) isolate.StackOverflow();
+        if (IsOverBudget(isolate) || HasOverflowed()) isolate.StackOverflow();
         if (HasPendingInterrupts) HandleInterrupts();
+    }
+
+    /// <summary>
+    /// How much .NET stack the engine's own recursion may take, as a multiple of --stack-size. JavaScript recursion ends at the
+    /// register stack's limit, but recursion that stays in the runtime (a proxy whose handler inherits from it) takes no
+    /// registers, and would otherwise use all of the thread's stack: a million frames on the shell's 256 MB, which take
+    /// seconds to unwind. The multiple leaves room for the deepest recursion that alternates between JavaScript and builtins.
+    /// </summary>
+    const int kNativeStackBudgetFactor = 32;
+
+    /// <summary>The highest stack address that a check has seen on this thread, about where the thread entered the engine.</summary>
+    [ThreadStatic] static nint t_stackBase;
+
+    static bool IsOverBudget(Isolate isolate)
+    {
+        // The address of a local, as in ParserBase.GetCurrentStackPosition.
+        byte local = 0;
+        nint position = Unsafe.ByteOffset(ref Unsafe.NullRef<byte>(), ref local);
+        nint used = t_stackBase - position;
+        if (used < 0)
+        {
+            t_stackBase = position;
+            return false;
+        }
+        return used > (long)isolate.Flags.stack_size * 1024 * kNativeStackBudgetFactor;
     }
 }
